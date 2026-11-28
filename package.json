@@ -1,0 +1,14 @@
+{
+  "name": "publish-confirmation-tracker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "AMQP-style publish confirmation tracker with per-publish identity, basic.return association, channel generations and backpressure",
+  "engines": {
+    "node": ">=22.6.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts"
+  },
+  "license": "MIT"
+}
