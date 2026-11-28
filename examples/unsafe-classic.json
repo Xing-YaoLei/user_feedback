@@ -1,0 +1,9 @@
+{
+  "replicas": ["A", "B", "C"],
+  "faultDomains": { "A": "A", "B": "B", "C": "C" },
+  "readWeights":  { "A": 1, "B": 1, "C": 1 },
+  "writeWeights": { "A": 1, "B": 1, "C": 1 },
+  "readPolicy":  { "minWeight": 2, "minDomains": 1 },
+  "writePolicy": { "minWeight": 2, "minDomains": 1 },
+  "faultBudget": { "maxDomains": 0, "maxOtherReplicas": 1 }
+}

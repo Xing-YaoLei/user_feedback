@@ -1,0 +1,14 @@
+{
+  "name": "quorum-policy-verifier",
+  "version": "1.0.0",
+  "description": "Exhaustive read/write quorum policy checker for intersection safety and post-failure availability",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.6.0"
+  },
+  "scripts": {
+    "cli": "node src/cli.ts",
+    "test": "node --test --test-reporter=spec test/*.test.ts"
+  }
+}
