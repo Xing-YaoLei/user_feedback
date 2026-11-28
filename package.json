@@ -1,0 +1,14 @@
+{
+  "name": "rendezvous-kernel",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-buffer message channel kernel with multi-branch select for Node.js",
+  "scripts": {
+    "test": "node --test test/kernel.test.ts",
+    "demo": "node examples/demo.ts"
+  },
+  "engines": {
+    "node": ">=22.6.0"
+  }
+}
