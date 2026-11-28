@@ -1,0 +1,10 @@
+{
+  "name": "config-push-state-machine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Per-resource-type config push state machine with atomic ACK/NACK responses",
+  "scripts": {
+    "test": "node --test test/"
+  }
+}
