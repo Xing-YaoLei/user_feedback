@@ -1,0 +1,17 @@
+{
+  "name": "causal-delivery",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Revision-scoped causal delivery engine with vector dependencies and filter-layer skip proofs.",
+  "engines": {
+    "node": ">=22.6.0"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.ts\"",
+    "demo": "node examples/demo.ts"
+  }
+}
