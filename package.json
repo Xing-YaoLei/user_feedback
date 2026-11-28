@@ -1,0 +1,20 @@
+{
+  "name": "dead-letter-transfer-state",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Durable dead-letter transfer state module with per-branch path evidence, idempotent target fan-out, and restart recovery.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.6.0"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./types": "./src/types.ts",
+    "./planner": "./src/planner.ts"
+  },
+  "scripts": {
+    "start": "node src/cli.ts",
+    "test": "node --test test/*.test.ts",
+    "test:watch": "node --test --watch test/*.test.ts"
+  }
+}
