@@ -1,0 +1,14 @@
+{
+  "name": "quorum-result-collector",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "跨故障域的结果汇集器：严格多数阈值 + 最少故障域覆盖的仲裁，只选定一次结果",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node examples/demo.ts",
+    "test": "node --test tests/"
+  }
+}
