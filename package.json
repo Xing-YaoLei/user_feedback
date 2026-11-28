@@ -1,0 +1,11 @@
+{
+  "name": "request-priority-directory",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "请求优先级目录及可运行队列：无环依赖图上的有效优先级继承与按池派发",
+  "scripts": {
+    "start": "node examples/demo.ts",
+    "test": "node --test tests/*.test.ts"
+  }
+}
