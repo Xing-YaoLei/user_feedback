@@ -1,0 +1,13 @@
+{
+  "name": "double-gate-barrier",
+  "version": "1.0.0",
+  "description": "双门屏障协调模块：全员到达才开进入门，全员离开才关退出门并进入下一轮，支持轮次冻结、凭证、破坏与显式重置",
+  "type": "module",
+  "engines": {
+    "node": ">=22.6.0"
+  },
+  "scripts": {
+    "test": "node --test --experimental-strip-types --test-timeout=15000 test/"
+  },
+  "license": "MIT"
+}
