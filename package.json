@@ -1,0 +1,14 @@
+{
+  "name": "hlc-issuer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Hybrid logical clock issuance with durable local state, serialized commits and cancellation-safe persistence.",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "demo": "node examples/scenario.ts"
+  }
+}
