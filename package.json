@@ -1,0 +1,14 @@
+{
+  "name": "federated-bridge-kernel",
+  "version": "1.0.0",
+  "private": true,
+  "description": "联邦消息桥内核：原始身份不变、路径回环检测、复合键去重、幂等持久转发",
+  "type": "module",
+  "engines": {
+    "node": ">=22.6.0"
+  },
+  "scripts": {
+    "test": "node --test --test-reporter=spec \"test/*.test.ts\""
+  },
+  "license": "MIT"
+}
