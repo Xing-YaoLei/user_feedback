@@ -1,6 +1,7 @@
 import { Emitter } from './emitter.ts';
 import { SystemClock } from './clock.ts';
 import {
+  ConditionConflictError,
   CursorExpiredError,
   GenerationConflictError,
   InvalidTokenError,
@@ -22,6 +23,7 @@ import {
   type RevisionRecord,
   type WatchEvent,
   type WatchMessage,
+  type WriteCondition,
 } from './types.ts';
 
 interface SessionInternal {
@@ -327,6 +329,78 @@ export class Registry {
       throw new RegistryError('batch must contain at least one mutation');
     }
     return this.#applyBatch(mutations, { kind: 'client', sessionId }, false);
+  }
+
+  /**
+   * Conditional write: apply one atomic batch only when every key in
+   * `condition.readSet` is unchanged since `condition.observedRevision`.
+   *
+   * Any version written to a read-set key after the observation counts as a
+   * change — removal by lease termination, delete followed by an identical
+   * re-create, or a missing → present → missing round trip all abort the
+   * write. Keys outside the read set may change freely; there is no global
+   * revision comparison, so unrelated writers never force a retry.
+   *
+   * Failure modes (nothing is applied, no revision is consumed, watchers see
+   * no events):
+   *  - {@link ConditionConflictError} carrying the conflicting keys;
+   *  - {@link CursorExpiredError} (`reason: 'compacted'`) when the observed
+   *    revision was compacted away and the condition can no longer be
+   *    verified — the caller must re-read a fresh snapshot.
+   *
+   * On success the batch follows exactly {@link mutate} semantics: one new
+   * revision shared by every event in the batch.
+   */
+  mutateIf(sessionId: string, condition: WriteCondition, mutations: Mutation[]): MutateResult {
+    this.#checkOpen();
+    this.#requireLiveSession(sessionId);
+    if (!Array.isArray(mutations) || mutations.length === 0) {
+      throw new RegistryError('batch must contain at least one mutation');
+    }
+    this.#checkCondition(condition);
+    return this.#applyBatch(mutations, { kind: 'client', sessionId }, false);
+  }
+
+  #checkCondition(condition: WriteCondition): void {
+    if (!condition || typeof condition !== 'object') {
+      throw new RegistryError('condition is required');
+    }
+    const { observedRevision, readSet } = condition;
+    if (!Number.isInteger(observedRevision) || observedRevision < 0) {
+      throw new InvalidTokenError('observedRevision must be a non-negative integer');
+    }
+    if (observedRevision > this.#currentRevision) {
+      throw new InvalidTokenError(
+        `observedRevision ${observedRevision} is ahead of current revision ${this.#currentRevision}`,
+      );
+    }
+    if (!Array.isArray(readSet)) {
+      throw new RegistryError('condition.readSet must be an array of keys');
+    }
+    // History at or below compactedRevision is pruned; an observation that
+    // old can no longer be verified, so the caller must rebuild its snapshot.
+    // observedRevision === compactedRevision is still verifiable: every
+    // version strictly above the compaction target is retained.
+    if (observedRevision < this.#compactedRevision) {
+      throw new CursorExpiredError('condition', 'compacted', this.#rebuildBasis('compacted'));
+    }
+    const conflictKeys = new Set<string>();
+    for (const key of readSet) {
+      if (typeof key !== 'string' || key.length === 0) {
+        throw new RegistryError('condition.readSet keys must be non-empty strings');
+      }
+      // The newest version of a key is always retained (even across
+      // compaction), so its revision decides whether anything happened to
+      // the key after the observation — regardless of whether the change was
+      // a put, a delete, or a delete+recreate round trip.
+      const chain = this.#keys.get(key);
+      if (chain && chain.length > 0 && chain[chain.length - 1]!.revision > observedRevision) {
+        conflictKeys.add(key);
+      }
+    }
+    if (conflictKeys.size > 0) {
+      throw new ConditionConflictError(observedRevision, [...conflictKeys].sort());
+    }
   }
 
   #applyBatch(

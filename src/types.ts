@@ -81,6 +81,24 @@ export interface MutateResult {
   events: EventRecord[];
 }
 
+/**
+ * Guard attached to a conditional write ({@link Registry.mutateIf}).
+ *
+ * The caller observed a snapshot at `observedRevision` and based its decision
+ * on the state of `readSet` keys in that snapshot. The commit aborts when any
+ * of those keys changed since the observation. Keys outside the read set may
+ * change freely; there is no global-revision comparison.
+ */
+export interface WriteCondition {
+  /** Revision of the snapshot the caller's decision was based on. */
+  observedRevision: number;
+  /**
+   * Instance keys the decision depends on. May include keys that were missing
+   * at observation time and read-only dependencies this batch does not write.
+   */
+  readSet: string[];
+}
+
 /** A page of instances read from one immutable snapshot. */
 export interface PageResult {
   instances: Instance[];
@@ -204,15 +222,34 @@ export class GenerationConflictError extends RegistryError {
 export class InvalidTokenError extends RegistryError {}
 
 /**
+ * Thrown by {@link Registry.mutateIf} when a read-set key changed after the
+ * caller's observed revision. Carries the conflicting keys; the failed write
+ * consumed no revision and produced no events.
+ */
+export class ConditionConflictError extends RegistryError {
+  readonly observedRevision: number;
+  /** Sorted, de-duplicated read-set keys that changed since the observation. */
+  readonly conflictKeys: string[];
+  constructor(observedRevision: number, conflictKeys: string[]) {
+    super(
+      `write condition failed at observed revision ${observedRevision}: ` +
+        `changed keys: ${conflictKeys.join(', ')}`,
+    );
+    this.observedRevision = observedRevision;
+    this.conflictKeys = conflictKeys;
+  }
+}
+
+/**
  * Thrown when a cursor references history that no longer exists or a cursor
  * handle has expired. Callers must rebuild: take a fresh snapshot (list) and
  * start a new watch from {@link rebuildBasis}.
  */
 export class CursorExpiredError extends RegistryError {
-  readonly kind: 'page' | 'watch';
+  readonly kind: 'page' | 'watch' | 'condition';
   readonly reason: ExpiryReason;
   readonly rebuildBasis: RebuildBasis;
-  constructor(kind: 'page' | 'watch', reason: ExpiryReason, rebuildBasis: RebuildBasis) {
+  constructor(kind: 'page' | 'watch' | 'condition', reason: ExpiryReason, rebuildBasis: RebuildBasis) {
     super(
       `${kind} cursor expired (${reason}); rebuild from snapshot revision ${rebuildBasis.snapshotRevision}`,
     );

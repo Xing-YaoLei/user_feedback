@@ -9,6 +9,7 @@ export { DiscoveryClient, type ClientOptions, type TraceEntry, type PageTrace } 
 export { ManualClock, SystemClock } from './clock.ts';
 export {
   CursorExpiredError,
+  ConditionConflictError,
   GenerationConflictError,
   InvalidTokenError,
   RegistryClosedError,
@@ -28,4 +29,5 @@ export {
   type WatchEvent,
   type WatchMessage,
   type WatchProgress,
+  type WriteCondition,
 } from './types.ts';

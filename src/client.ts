@@ -2,6 +2,8 @@ import { CursorExpiredError } from './types.ts';
 import { Registry, WatchHandle } from './registry.ts';
 import type {
   Instance,
+  MutateResult,
+  Mutation,
   RebuildBasis,
   WatchMessage,
 } from './types.ts';
@@ -228,6 +230,25 @@ export class DiscoveryClient {
   keepalive(): number {
     if (!this.#watch) throw new Error('client has not been started');
     return this.#watch.keepalive();
+  }
+
+  /**
+   * Conditional batch write guarded by this client's synced revision: the
+   * batch (e.g. a wholesale endpoint replacement) is committed only when
+   * every key in `readSet` is unchanged since the snapshot this client last
+   * synced to. Defaults the read set to every key in the local directory.
+   *
+   * Throws {@link ConditionConflictError} (changed keys — caller may retry
+   * after `pumpWatch()` catches up) or {@link CursorExpiredError} (observed
+   * revision compacted — caller must `resync`).
+   */
+  mutateIfSynced(sessionId: string, mutations: Mutation[], readSet?: string[]): MutateResult {
+    const keys = readSet ?? [...this.#directory.keys()];
+    return this.#registry.mutateIf(
+      sessionId,
+      { observedRevision: this.#syncedRevision, readSet: keys },
+      mutations,
+    );
   }
 
   close(): void {

@@ -15,6 +15,14 @@
 - **历史压缩（compaction）**：压缩保留每个 key 的最新版本（含墓碑）与代次水位；
   超出保留范围的分页/订阅游标返回明确的 `CursorExpiredError` 与重建依据
   （`RebuildBasis`：重新分页的快照修订号 + 新 watch 起点）。
+- **条件写入（compare-and-swap）**：`mutateIf(sessionId, condition, mutations)` 让调用方
+  带上观测修订号 `observedRevision` 与本次决策依赖的实例键 `readSet`（可含观测时缺失的
+  键和本批不写入的只读依赖）。提交时按同一时点核对：读集中任一键在观测之后出现过任何
+  版本（租约终止摘除、删后同数据重建、缺失→存在→缺失）即整批拒绝并抛出携带冲突键列表
+  的 `ConditionConflictError`；读集之外的键可独立推进，无需按全局修订号重试。观测修订
+  号已被压缩（`observedRevision < compactedRevision`）时抛出 `reason: 'compacted'` 的
+  `CursorExpiredError`，提示调用方重新读取快照。条件失败不消耗修订号、订阅者收不到事件；
+  条件通过时沿用 `mutate` 的一批一修订语义。
 - **独立的游标存活与容量限制**：分页游标与 watch 各自有 TTL、容量上限；慢订阅者
   触及积压上限时只驱逐该 watch 并携带重建依据，正常写入与其他订阅者继续推进。
 - **资源回收**：关闭或过期游标后释放其历史占用；所有游标关闭并压缩后
@@ -32,15 +40,16 @@ src/
   scenario.ts   题目要求的完整交错执行场景（可直接 `npm run demo` 运行）
   index.ts      公共导出入口
 test/
-  registry.test.ts   注册表语义单元测试（22 个）
+  registry.test.ts   注册表语义单元测试（25 个）
   client.test.ts     客户端适配器测试（5 个）
-  scenario.test.ts   端到端交错场景断言（10 个）
+  scenario.test.ts   端到端交错场景断言（9 个）
+  condition.test.ts  条件写入（读集核对/冲突键/压缩信号/客户端适配）测试（14 个）
 ```
 
 ## 运行验证
 
 ```bash
-npm test     # node --test，37 个真实断言，失败时非零退出
+npm test     # node --test，53 个真实断言，失败时非零退出
 npm run demo # 打印交错场景的每一步基线、变更批次、恢复位置与最终收敛结果
 ```
 
@@ -117,6 +126,17 @@ client.listInstances();
 重复操作同一 key），任一失败则整批回滚、不分配修订号；校验通过后所有事件共用一个
 新修订号写入 MVCC 版本链并一次性对所有读和 watch 可见。会话过期触发的摘除同样是
 一个独立批次（一个修订号），且会跳过已被其他会话接管的 key。
+
+### 条件写入
+
+`mutateIf(sessionId, { observedRevision, readSet }, mutations[])` 在 `mutate` 的校验
+之前先核对读集：对读集中每个 key，其 MVCC 版本链最新版本的修订号若大于
+`observedRevision`，说明观测之后该键发生过变化（无论 put、delete 还是删除后重建），
+整批写入被拒绝。核对与后续批量提交在同一同步执行窗口内完成，因此判定与写入之间不会
+插入其他变更。`DiscoveryClient.mutateIfSynced(sessionId, mutations, readSet?)` 是调用方
+适配器：以客户端当前已同步的修订号为观测修订号、默认以整个本地目录为读集，典型用法是
+“按同一快照核对一组实例，再批量替换端点”；冲突时先 `pumpWatch()` 追平再重试，收到
+`compacted` 信号时按 `rebuildBasis` 重新 `resync`。
 
 ### 分页快照
 
