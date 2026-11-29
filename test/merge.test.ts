@@ -285,6 +285,212 @@ const stripResult = (r: MergeResult): unknown => ({
   referenceIssues: r.referenceIssues,
 });
 
+test('局部发布：只选路由时定位悬空引用的来源与目标；路由+后端一起选可发布', () => {
+  // 路由改为指向新后端 b2；b2 只有后端区域的分支新增，基线中没有。
+  const base: ConfigNode = {
+    monitoring: { interval: 30, threshold: 5 },
+    routing: { routes: arr(['r1', { name: 'r1', target: ref('b1') }]) },
+    backends: { items: arr(['b1', { url: 'http://b1' }]) },
+    features: { beta: false, mode: 'a' },
+  };
+  const left: ConfigNode = {
+    monitoring: { interval: 10, threshold: 5 },
+    routing: { routes: arr(['r1', { name: 'r1', target: ref('b2') }]) },
+    backends: { items: arr(['b1', { url: 'http://b1' }], ['b2', { url: 'http://b2' }]) },
+    features: { beta: true, mode: 'a' },
+  };
+  const right: ConfigNode = {
+    monitoring: { interval: 30, threshold: 5 },
+    routing: { routes: arr(['r1', { name: 'r1', target: ref('b2') }]) },
+    backends: { items: arr(['b1', { url: 'http://b1' }], ['b2', { url: 'http://b2' }]) },
+    features: { beta: 'on', mode: 'a' },
+  };
+
+  // 基线行为不变：整棵合并时 features.beta 冲突与引用一并暴露
+  const full = mergeConfigs(base, left, right);
+  assert.equal(full.publishable, false);
+  assert.deepEqual(
+    full.valueConflicts.map((c) => c.path),
+    ['/features/beta'],
+  );
+  assert.deepEqual(full.referenceIssues, []);
+
+  // 只选路由：后端区域取共同基线（只有 b1），路由对 b2 的引用成为悬空引用
+  const routingOnly = mergeConfigs(base, left, right, { topLevelKeys: ['routing'] });
+  assert.equal(routingOnly.publishable, false);
+  assert.equal(routingOnly.valueConflicts.length, 0); // 未选区域的冲突不参与本次发布
+  assert.equal(routingOnly.orderConflicts.length, 0);
+  assert.ok(routingOnly.candidate);
+  assert.deepEqual(routingOnly.referenceIssues, [
+    { type: 'dangling-reference', refPath: '/routing/routes/[r1]/target', targetId: 'b2' },
+  ]);
+  // 未选区域原样取基线
+  assert.deepEqual((routingOnly.candidate as Record<string, ConfigNode>).backends, base.backends);
+  assert.deepEqual((routingOnly.candidate as Record<string, ConfigNode>).monitoring, base.monitoring);
+  assert.deepEqual(routingOnly.selectedKeys, ['routing']);
+  assert.deepEqual(routingOnly.baselineKeys, ['backends', 'features', 'monitoring']);
+
+  // 路由与后端一起选：新后端 b2 进入同一快照，引用有效，可发布
+  const withBackends = mergeConfigs(base, left, right, {
+    topLevelKeys: ['routing', 'backends'],
+  });
+  assert.equal(withBackends.publishable, true);
+  assert.deepEqual(withBackends.selectedKeys, ['backends', 'routing']);
+  assert.deepEqual((withBackends.snapshot as Record<string, ConfigNode>).monitoring, base.monitoring);
+  assert.deepEqual((withBackends.snapshot as Record<string, ConfigNode>).features, base.features);
+  assert.deepEqual(
+    ids((withBackends.snapshot as { backends: { items: ConfigNode } }).backends.items),
+    ['b1', 'b2'],
+  );
+
+  // 单向选择时，被引用的后端定义不会从另一侧偷偷进入快照
+  assert.deepEqual((routingOnly.candidate as Record<string, ConfigNode>).backends, base.backends);
+});
+
+test('局部发布：只选监控配置时可发布，未选区域的分支冲突不影响本次发布', () => {
+  const base: ConfigNode = {
+    monitoring: { interval: 30, threshold: 5 },
+    routing: { routes: arr(['r1', { name: 'r1', target: ref('b1') }]) },
+    backends: { items: arr(['b1', { url: 'http://b1' }]) },
+    features: { beta: false, mode: 'a' },
+  };
+  const left: ConfigNode = {
+    monitoring: { interval: 10, threshold: 5 },
+    routing: { routes: arr(['r1', { name: 'r1', target: ref('b2') }]) },
+    backends: { items: arr(['b1', { url: 'http://b1' }], ['b2', { url: 'http://b2' }]) },
+    features: { beta: true, mode: 'a' },
+  };
+  const right: ConfigNode = {
+    monitoring: { interval: 30, threshold: 5 },
+    routing: { routes: arr(['r1', { name: 'r1', target: ref('b2') }]) },
+    backends: { items: arr(['b1', { url: 'http://b1' }], ['b2', { url: 'http://b2' }]) },
+    features: { beta: 'on', mode: 'a' },
+  };
+
+  // 未选区域 features.beta 在左右两侧改成了不同值，整棵合并会冲突
+  const full = mergeConfigs(base, left, right);
+  assert.equal(full.publishable, false);
+  assert.equal(full.valueConflicts.length, 1);
+
+  // 仅选监控：合并出 interval=10，其余键取基线；features 的分支冲突不参与本次发布
+  const monitoringOnly = mergeConfigs(base, left, right, { topLevelKeys: 'monitoring' });
+  assert.equal(monitoringOnly.publishable, true);
+  assert.deepEqual(monitoringOnly.snapshot, {
+    monitoring: { interval: 10, threshold: 5 },
+    routing: base.routing,
+    backends: base.backends,
+    features: base.features,
+  });
+  assert.deepEqual(monitoringOnly.valueConflicts, []);
+  assert.deepEqual(monitoringOnly.referenceIssues, []);
+  assert.deepEqual(monitoringOnly.selectedKeys, ['monitoring']);
+  assert.deepEqual(monitoringOnly.baselineKeys, ['backends', 'features', 'routing']);
+});
+
+test('局部发布沿用稳定 ID / 数组顺序 / 取舍指令规则，冲突定位限定在所选区域', () => {
+  const mk = (order: string[]): ConfigNode => ({
+    list: arr(...order.map((id) => [id, { v: id }] as [string, ConfigNode])),
+  });
+  const base: ConfigNode = { list: mk(['a', 'b', 'c']).list, other: { x: 1 } };
+  const left: ConfigNode = { list: mk(['b', 'a', 'c']).list, other: { x: 2 } };
+  const right: ConfigNode = { list: mk(['a', 'c', 'b']).list, other: { x: 3 } };
+
+  // 仅选 list：顺序关系成环被定位在 /list，未选 other 的值冲突不参与
+  const r1 = mergeConfigs(base, left, right, { topLevelKeys: ['list'] });
+  assert.equal(r1.publishable, false);
+  assert.equal(r1.valueConflicts.length, 0);
+  assert.equal(r1.orderConflicts.length, 1);
+  assert.equal(r1.orderConflicts[0].arrayPath, '/list');
+  assert.deepEqual(r1.orderConflicts[0].cycles[0].elements, ['a', 'c', 'b', 'a']);
+
+  // 同一取舍指令在局部发布中继续生效
+  const r2 = mergeConfigs(base, left, right, {
+    topLevelKeys: ['list'],
+    directives: [{ type: 'order', arrayPath: ['list'], a: 'a', b: 'b', choice: 'right' }],
+  });
+  assert.equal(r2.publishable, true);
+  assert.deepEqual(ids((r2.snapshot as { list: ConfigNode }).list), ['a', 'c', 'b']);
+  assert.deepEqual((r2.snapshot as Record<string, ConfigNode>).other, { x: 1 }); // 基线补全
+
+  // 未选键 never 引入任一侧分支的改动：other 恒等于基线
+  const r3 = mergeConfigs(base, left, right, { topLevelKeys: ['other'] });
+  assert.equal(r3.valueConflicts.length, 1);
+  assert.equal(r3.valueConflicts[0].path, '/other/x');
+  assert.equal(r3.valueConflicts[0].base, 1);
+  assert.equal(r3.valueConflicts[0].left, 2);
+  assert.equal(r3.valueConflicts[0].right, 3);
+});
+
+test('局部发布：键选择去重、接受新增键，且与左右交换无关', () => {
+  const base: ConfigNode = { a: { v: 1 } };
+  const left: ConfigNode = { a: { v: 2 }, fresh: { on: true } };
+  const right: ConfigNode = { a: { v: 3 }, fresh: { on: true } };
+
+  const r1 = mergeConfigs(base, left, right, { topLevelKeys: ['fresh', 'fresh'] });
+  assert.equal(r1.publishable, true);
+  assert.deepEqual(r1.snapshot, { a: { v: 1 }, fresh: { on: true } });
+  assert.deepEqual(r1.selectedKeys, ['fresh']);
+  assert.deepEqual(r1.baselineKeys, ['a']);
+
+  // 未在三侧出现的键不参与合并，也不会凭空出现
+  const r2 = mergeConfigs(base, left, right, { topLevelKeys: ['missing'] });
+  assert.equal(r2.publishable, true);
+  assert.deepEqual(r2.snapshot, { a: { v: 1 } });
+  assert.deepEqual(r2.selectedKeys, []);
+
+  // 左右交换等价
+  const r3 = mergeConfigs(base, right, left, { topLevelKeys: ['fresh'] });
+  assert.deepEqual(r3.snapshot, r1.snapshot);
+  assert.deepEqual(r3.selectedKeys, r1.selectedKeys);
+
+  // 未给出顶层键选择时保持整棵合并与既有字段不变
+  const full = mergeConfigs(base, left, right);
+  assert.equal(full.selectedKeys, undefined);
+  assert.equal(full.baselineKeys, undefined);
+  assert.equal(full.valueConflicts.length, 1);
+  assert.equal(full.valueConflicts[0].path, '/a/v');
+});
+
+test('局部发布压力测试：随机选键时未选区域恒取基线，交换两侧等价', () => {
+  let seed = 987654321;
+  const rand = (): number => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+  const keys = ['m', 'r', 'b', 'f'];
+
+  for (let iter = 0; iter < 40; iter++) {
+    const base: Record<string, ConfigNode> = {};
+    for (const k of keys) base[k] = { v: 0, list: arr([`x-${k}`, { v: 0 }]) };
+    const edit = (side: string): Record<string, ConfigNode> => {
+      const out: Record<string, ConfigNode> = {};
+      for (const k of keys) {
+        if (rand() < 0.15) continue; // 删除整个顶层键
+        const v = rand() < 0.5 ? 1 : 2; // 两侧可能改成不同值 -> 分支冲突
+        out[k] = { v, side, list: arr([`x-${k}`, { v }]) };
+      }
+      return out;
+    };
+    const left = edit('L');
+    const right = edit('R');
+    const chosen = keys.filter(() => rand() < 0.5);
+
+    const opts = { topLevelKeys: chosen };
+    const r1 = mergeConfigs(base, left, right, opts);
+    const r2 = mergeConfigs(base, right, left, opts);
+
+    // 未选键（且基线中存在）恒等于基线值
+    const snap = (r1.candidate ?? null) as Record<string, ConfigNode> | null;
+    for (const k of keys) {
+      if (chosen.includes(k)) continue;
+      if (snap) assert.deepEqual(snap[k], base[k], `baseline key ${k} at iter ${iter}`);
+    }
+    // 交换两侧：候选（若有）与冲突集合等价
+    assert.deepEqual(r2.candidate ?? null, r1.candidate ?? null, `candidate mismatch at iter ${iter}`);
+    assert.deepEqual(swapSides(r2), stripResult(r1), `conflict mismatch at iter ${iter}`);
+  }
+});
+
 test('交错编辑压力测试：确定性随机场景下交换两侧结果等价', () => {
   let seed = 123456789;
   const rand = (): number => {

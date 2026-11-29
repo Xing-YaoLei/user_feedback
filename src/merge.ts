@@ -88,8 +88,24 @@ export interface OrderConflict {
   conflictingPairs: ConflictingPair[];
 }
 
+/** 顶层键选择：单个键或键列表。 */
+export type KeySelection = string | readonly string[];
+
 export interface MergeOptions {
   directives?: Directive[];
+  /**
+   * 本次局部发布参与的顶层配置键。给定后只对这些键做三方合并，
+   * 其余顶层键一律取共同基线（base）的值；缺省时对整棵配置做三方合并。
+   * 局部发布同样遵守稳定 ID、数组顺序与取舍指令规则，且引用检查在
+   * “实际将要发布的组合”（合并后的所选键 + 基线补全的其余键）上进行。
+   */
+  topLevelKeys?: KeySelection;
+  /** topLevelKeys 的别名。 */
+  keys?: KeySelection;
+  /** topLevelKeys 的别名。 */
+  includeKeys?: KeySelection;
+  /** topLevelKeys 的别名。 */
+  scope?: KeySelection;
 }
 
 export interface MergeResult {
@@ -102,6 +118,15 @@ export interface MergeResult {
   valueConflicts: ValueConflict[];
   orderConflicts: OrderConflict[];
   referenceIssues: ReferenceIssue[];
+  /**
+   * 本次局部发布选择的顶层键（去重并按字典序）。仅当调用方给出顶层键选择时存在。
+   * 冲突定位只覆盖这些键所在的区域。
+   */
+  selectedKeys?: string[];
+  /**
+   * 未选择、直接取共同基线的顶层键（按字典序）。仅当调用方给出顶层键选择时存在。
+   */
+  baselineKeys?: string[];
 }
 
 interface MergeCtx {
@@ -116,6 +141,9 @@ interface MergeCtx {
 /**
  * 结构化三方合并。纯函数：调用方针对冲突给出 directives 后再次调用即可重新计算。
  * 左右两侧交换、对象键遍历次序改变，都会得到等价的候选与冲突集合。
+ *
+ * 给出顶层键选择（options.topLevelKeys 等）时做局部发布：只有所选顶层键参与
+ * 三方合并，其余顶层键取共同基线（base），引用检查在实际要发布的组合上进行。
  */
 export function mergeConfigs(
   base: ConfigNode,
@@ -147,13 +175,31 @@ export function mergeConfigs(
     }
   }
 
-  const merged = mergeNode(base, left, right, [], ctx);
+  const selected = resolveKeySelection(
+    options.topLevelKeys ?? options.keys ?? options.includeKeys ?? options.scope,
+  );
+  let merged: MaybeNode;
+  let selectedKeys: string[] | undefined;
+  let baselineKeys: string[] | undefined;
+  if (selected === undefined) {
+    merged = mergeNode(base, left, right, [], ctx);
+  } else {
+    const partial = mergeSelectedTopLevelKeys(base, left, right, selected, ctx);
+    merged = partial.merged;
+    selectedKeys = partial.selectedKeys;
+    baselineKeys = partial.baselineKeys;
+  }
+
   const result: MergeResult = {
     publishable: false,
     valueConflicts: ctx.valueConflicts,
     orderConflicts: ctx.orderConflicts,
     referenceIssues: [],
   };
+  if (selectedKeys !== undefined) {
+    result.selectedKeys = selectedKeys;
+    result.baselineKeys = baselineKeys;
+  }
   if (ctx.valueConflicts.length === 0 && ctx.orderConflicts.length === 0 && merged !== ABSENT) {
     result.candidate = merged;
     result.referenceIssues = checkReferences(merged);
@@ -163,6 +209,55 @@ export function mergeConfigs(
     }
   }
   return result;
+}
+
+function resolveKeySelection(raw: KeySelection | undefined): Set<string> | undefined {
+  if (raw === undefined) return undefined;
+  return new Set(typeof raw === 'string' ? [raw] : raw);
+}
+
+/** 顶层配置视为对象；非对象（含 ABSENT/null）在按键选择时按空对象处理。 */
+function asObjectOrEmpty(node: MaybeNode): ObjectNode {
+  return node !== ABSENT && isObjectNode(node) ? node : {};
+}
+
+/**
+ * 局部发布：所选顶层键走完整三方合并（稳定 ID / 数组顺序 / 取舍指令规则不变），
+ * 其余顶层键原样取共同基线。合并后的整体再统一做引用检查。
+ */
+function mergeSelectedTopLevelKeys(
+  base: ConfigNode,
+  left: ConfigNode,
+  right: ConfigNode,
+  selected: Set<string>,
+  ctx: MergeCtx,
+): { merged: ObjectNode; selectedKeys: string[]; baselineKeys: string[] } {
+  const b = asObjectOrEmpty(base);
+  const l = asObjectOrEmpty(left);
+  const r = asObjectOrEmpty(right);
+  const existing = new Set<string>([...Object.keys(b), ...Object.keys(l), ...Object.keys(r)]);
+  const allKeys = [...new Set([...existing, ...selected])].sort();
+
+  const out: ObjectNode = {};
+  for (const key of allKeys) {
+    let v: MaybeNode;
+    if (selected.has(key)) {
+      // 该区域按普通三方合并规则处理，冲突定位使用稳定的顶层键路径
+      v = mergeNode(getOwn(b, key), getOwn(l, key), getOwn(r, key), [key], ctx);
+    } else {
+      // 未选区域取共同基线：只保留 base 中原有的值，不引入任何一侧的改动
+      const baseline = getOwn(b, key);
+      v = baseline === ABSENT ? ABSENT : structuredClone(baseline);
+    }
+    if (v !== ABSENT) out[key] = v;
+  }
+
+  return {
+    merged: out,
+    // 只报告确实参与合并的键（请求了但三侧都不存在的键不会出现在快照里）
+    selectedKeys: allKeys.filter((k) => selected.has(k) && existing.has(k)),
+    baselineKeys: allKeys.filter((k) => !selected.has(k)),
+  };
 }
 
 function orderKey(arrayPath: Path, a: string, b: string): string {

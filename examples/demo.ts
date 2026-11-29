@@ -56,3 +56,31 @@ const show = (title: string, v: unknown): void => {
   ];
   show('演示3 再去掉 b.link：可发布', mergeConfigs(base, left, right, { directives: d2 }));
 }
+
+// ---- 演示 4：局部发布——按顶层配置键生成发布候选 ----
+{
+  const base = {
+    monitoring: { interval: 30, threshold: 5 },
+    routing: { routes: arr(['r1', { name: 'r1', target: ref('b1') }]) },
+    backends: { items: arr(['b1', { url: 'http://b1' }]) },
+    features: { beta: false },
+  };
+  const left = {
+    monitoring: { interval: 10, threshold: 5 },
+    routing: { routes: arr(['r1', { name: 'r1', target: ref('b2') }]) },
+    backends: { items: arr(['b1', { url: 'http://b1' }], ['b2', { url: 'http://b2' }]) },
+    features: { beta: 'on' }, // 分支冲突，但不在本次发布范围
+  };
+  const right = {
+    monitoring: { interval: 30, threshold: 5 },
+    routing: { routes: arr(['r1', { name: 'r1', target: ref('b2') }]) },
+    backends: { items: arr(['b1', { url: 'http://b1' }], ['b2', { url: 'http://b2' }]) },
+    features: { beta: true },
+  };
+  // 只选监控：可发布，其余键取基线，未选区域的 features 冲突不参与
+  show('演示4 只选 monitoring：可发布', mergeConfigs(base, left, right, { topLevelKeys: ['monitoring'] }));
+  // 只选路由：路由改指向 b2，但 b2 未进入快照 -> 悬空引用（来源 + 目标）
+  show('演示4 只选 routing：悬空引用', mergeConfigs(base, left, right, { topLevelKeys: ['routing'] }));
+  // 路由 + 后端一起选：同一快照内引用有效，可发布
+  show('演示4 routing + backends：可发布', mergeConfigs(base, left, right, { topLevelKeys: ['routing', 'backends'] }));
+}
