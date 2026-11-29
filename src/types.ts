@@ -90,6 +90,102 @@ export interface SourcePositionExplanation {
   blockers: Blocker[];
 }
 
+/**
+ * Impact query: which downstream terminal deliveries are affected by replaying
+ * a corrected offset interval of one source partition generation, and which
+ * source positions the recomputation additionally depends on.
+ */
+export interface SourceImpactQuery {
+  /** Source stage name (must be a `source` stage in the topology). */
+  source: string;
+  partition: number;
+  generation: number;
+  /** Half-open requested offset interval [start, end). */
+  offsets: OffsetRange;
+}
+
+/** Half-open discrete offset interval [start, end). */
+export interface OffsetRange {
+  start: number;
+  end: number;
+}
+
+/**
+ * Why part of the lineage could not be expanded.
+ *
+ * - `unsealed`:         the record is not sealed yet, so more successors may
+ *                       still be declared and downstream terminals can be missing
+ * - `compacted`:        the lineage fact was evicted by compaction; only the
+ *                       per-SPG summary remains, so terminal identities are gone
+ * - `missing`:          a referenced position is absent even though no summary
+ *                       covers it (state inconsistency / lost fact)
+ * - `not-registered`:   the requested offset was never registered
+ */
+export type ImpactGapReason = "unsealed" | "compacted" | "missing" | "not-registered";
+
+/** One evidence gap that makes the reported impact an under-approximation. */
+export interface ImpactGap {
+  /** Position whose expansion stopped; for edge gaps this is the owner record. */
+  record: RecordId;
+  reason: ImpactGapReason;
+  /** Neighbour that could not be expanded, when the gap is about one edge. */
+  neighbor?: RecordId;
+  /** Human-readable explanation. */
+  detail: string;
+}
+
+/**
+ * Per requested offset resolution:
+ *
+ * - `expanded`:      every recorded descendant was walked without a gap
+ * - `filtered`:      sealed with zero successors — proven to produce no output
+ * - `incomplete`:    walked, but at least one branch was unsealed or missing
+ * - `compacted`:     the record itself was evicted; only "it was complete" is known
+ * - `not-registered`:the offset has never been registered for this SPG
+ * - `missing`:       the record is absent without a compaction summary covering it
+ */
+export type ImpactPositionStatus =
+  | "expanded"
+  | "filtered"
+  | "incomplete"
+  | "compacted"
+  | "not-registered"
+  | "missing";
+
+/** Resolution of one requested source offset. */
+export interface ImpactPositionResult {
+  position: RecordId;
+  status: ImpactPositionStatus;
+}
+
+/**
+ * Result of a source impact query.
+ *
+ * `terminals`, `dependencies` and `filtered` are de-duplicated: a position
+ * reached through several split/merge paths is listed once. `gaps` carries the
+ * evidence gaps; `complete` is true only when there are none, i.e. the listed
+ * scope is exact rather than an under-approximation.
+ */
+export interface SourceImpactResult {
+  query: SourceImpactQuery;
+  /** Distinct sink positions the requested inputs can reach. */
+  terminals: RecordId[];
+  /**
+   * Source positions outside the requested interval whose values the
+   * recomputation of the affected outputs also needs (fan-in co-inputs,
+   * traced back through intermediate stages).
+   */
+  dependencies: RecordId[];
+  /** Positions proven to produce no output (sealed with zero successors). */
+  filtered: RecordId[];
+  /** Per-offset resolution, in request order. */
+  positions: ImpactPositionResult[];
+  /** Evidence gaps, de-duplicated. */
+  gaps: ImpactGap[];
+  /** True iff every requested position could be fully expanded with no gap. */
+  complete: boolean;
+}
+
 export interface CompactStats {
   evictedRecords: number;
   remainingRecords: number;

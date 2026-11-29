@@ -28,6 +28,13 @@ export {
   type BlockReason,
   type Blocker,
   type SourcePositionExplanation,
+  type SourceImpactQuery,
+  type SourceImpactResult,
+  type ImpactGap,
+  type ImpactGapReason,
+  type ImpactPositionResult,
+  type ImpactPositionStatus,
+  type OffsetRange,
   type CompactStats,
   type StoreStats,
 } from "./types.ts";

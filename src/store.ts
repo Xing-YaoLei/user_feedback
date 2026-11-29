@@ -28,9 +28,14 @@ import {
   spgKeyOf,
   type Blocker,
   type CompactStats,
+  type ImpactGap,
+  type ImpactPositionResult,
+  type ImpactPositionStatus,
   type LineageStoreOptions,
   type RecordId,
   type SinkReport,
+  type SourceImpactQuery,
+  type SourceImpactResult,
   type SourcePositionExplanation,
   type StoreStats,
   type Topology,
@@ -416,6 +421,225 @@ export class LineageStore {
       state,
       commitFrontier,
       blockers,
+    };
+  }
+
+  /**
+   * Impact of replaying a corrected source offset interval.
+   *
+   * Walks the recorded split/merge lineage forward from every requested source
+   * position and reports:
+   *
+   * - `terminals`:  distinct sink positions reachable from the inputs (a
+   *                 position reached through several paths is listed once);
+   * - `dependencies`: source positions outside the requested interval that the
+   *                 recomputation of those outputs also depends on — i.e. the
+   *                 other inputs of any fan-in that contributed to an affected
+   *                 output, traced back to source positions;
+   * - `filtered`:   sealed zero-successor branches, proven to produce no output;
+   * - `gaps`:       branches that are still unsealed (more terminals may yet
+   *                 exist), lineage that compaction collapsed (terminal
+   *                 identity lost), or requested offsets that were never
+   *                 registered.
+   *
+   * `complete` is true iff there were no gaps; otherwise the result is a
+   * confirmed lower bound plus the evidence gaps that bound it.
+   */
+  getSourceImpact(query: SourceImpactQuery): SourceImpactResult {
+    const { source, partition, generation } = query;
+    if (this.stageKinds.get(source) !== "source") {
+      throw new InvalidLineageError(`${source} is not a source stage`);
+    }
+    const { start, end } = query.offsets;
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start) {
+      throw new InvalidLineageError(
+        `invalid requested offset range [${start}, ${end}) for ${source}`,
+      );
+    }
+    const spg = spgKeyOf({ stage: source, partition, generation });
+    if (!this.spgMeta.has(spg) && !this.spgSummary.has(spg)) {
+      throw new UnknownGenerationError(
+        `no generation ${generation} registered for ${source} partition ${partition}`,
+      );
+    }
+
+    const requested = new Map<string, RecordId>();
+    for (let offset = start; offset < end; offset++) {
+      const id: RecordId = { stage: source, partition, generation, offset };
+      requested.set(recordKey(id), id);
+    }
+
+    const terminals = new Map<string, RecordId>();
+    const dependencies = new Map<string, RecordId>();
+    const filtered = new Map<string, RecordId>();
+    const gaps = new Map<string, ImpactGap>();
+    const positions: ImpactPositionResult[] = [];
+
+    // Walk forward from one requested source position.
+    const expand = (root: InternalRecord): ImpactPositionStatus => {
+      const isSink = (rec: InternalRecord): boolean =>
+        this.stageKinds.get(rec.id.stage) === "sink";
+      // Forward reachability with de-duplication: several paths to the same
+      // record emit it and its descendants only once.
+      const reached = new Map<string, InternalRecord>();
+      const stack: InternalRecord[] = [root];
+      let sawUnsealed = false;
+      let sawCompacted = false;
+      while (stack.length > 0) {
+        const rec = stack.pop() as InternalRecord;
+        const key = recordKey(rec.id);
+        if (reached.has(key)) continue;
+        reached.set(key, rec);
+
+        // A non-sink record that is not sealed has not committed to a full
+        // successor set, so more terminals may yet appear downstream: the scope
+        // cannot be closed. (A sink is already a terminal and cannot gain
+        // successors, so its identity is exact regardless of sealing.)
+        if (!rec.sealed && !isSink(rec)) {
+          sawUnsealed = true;
+          gaps.set(`unsealed:${key}`, {
+            record: { ...rec.id },
+            reason: "unsealed",
+            detail: `${key} is not sealed; downstream terminals of this branch are not final`,
+          });
+          // Still walk the successors declared so far — they are real outputs
+          // that a corrected replay must also update.
+        }
+
+        if (isSink(rec)) {
+          terminals.set(key, { ...rec.id });
+          continue;
+        }
+
+        if (rec.successors.length === 0) {
+          if (rec.sealed) {
+            // Sealed with zero successors: proven filter, no output.
+            filtered.set(key, { ...rec.id });
+          }
+          continue;
+        }
+
+        for (const succId of rec.successors) {
+          const succ = this.records.get(recordKey(succId));
+          if (!succ) {
+            sawCompacted = true;
+            gaps.set(`compacted:${key}:${recordKey(succId)}`, {
+              record: { ...rec.id },
+              reason: "compacted",
+              neighbor: { ...succId },
+              detail:
+                `lineage edge ${key} -> ${recordKey(succId)} was removed by compaction; ` +
+                `downstream terminal identity is unavailable`,
+            });
+            continue;
+          }
+          stack.push(succ);
+        }
+      }
+
+      // Dependency collection: for every record in the affected scope, any
+      // *other* input is needed for recomputation — a sibling branch feeding
+      // the same terminal included. Inputs that are not source positions are
+      // traced back through their own inputs, so `dependencies` is always
+      // expressed in source positions.
+      const stackDeps: InternalRecord[] = [...reached.values()];
+      const queuedDeps = new Set<string>();
+      while (stackDeps.length > 0) {
+        const rec = stackDeps.pop() as InternalRecord;
+        for (const inputId of rec.inputs) {
+          const key = recordKey(inputId);
+          // Requested positions are the replay inputs, never extra dependencies.
+          if (requested.has(key)) continue;
+          if (queuedDeps.has(key)) continue;
+          queuedDeps.add(key);
+          const input = this.records.get(key);
+          if (!input) {
+            // A co-input whose fact was compacted. If it is a source position
+            // it is still a real dependency (identity is known from the edge).
+            if (this.stageKinds.get(inputId.stage) === "source") {
+              dependencies.set(key, { ...inputId });
+            } else {
+              sawCompacted = true;
+              gaps.set(`compacted-dep:${key}`, {
+                record: { ...rec.id },
+                reason: "compacted",
+                neighbor: { ...inputId },
+                detail:
+                  `co-input ${key} needed for recomputation was removed by compaction; ` +
+                  `its upstream source positions are unavailable`,
+              });
+            }
+            continue;
+          }
+          if (this.stageKinds.get(input.id.stage) === "source") {
+            dependencies.set(key, { ...inputId });
+          } else {
+            stackDeps.push(input);
+          }
+        }
+      }
+
+      // Distinguish "scope is a strict lower bound because a branch is still
+      // open" from "part of the lineage is unrecoverable".
+      if (sawUnsealed) return "incomplete";
+      if (sawCompacted) return "compacted";
+      return root.sealed && root.successors.length === 0 ? "filtered" : "expanded";
+    };
+
+    const summaryCoverage = this.spgSummary.get(spg) ?? 0;
+    const maxOffset = this.spgMaxOffset.get(spg);
+
+    for (const [key, id] of requested) {
+      const rec = this.records.get(key);
+      if (!rec) {
+        if (id.offset < summaryCoverage) {
+          // Evicted by compaction: known complete, but its terminal scope is no
+          // longer recoverable from the store.
+          positions.push({ position: { ...id }, status: "compacted" });
+          gaps.set(`compacted-root:${key}`, {
+            record: { ...id },
+            reason: "compacted",
+            detail:
+              `${key} was compacted into the summary (coverage ${summaryCoverage}); ` +
+              `only "already complete" is known, terminal scope cannot be expanded`,
+          });
+        } else if (maxOffset === undefined || id.offset > maxOffset) {
+          positions.push({ position: { ...id }, status: "not-registered" });
+          gaps.set(`not-registered:${key}`, {
+            record: { ...id },
+            reason: "not-registered",
+            detail:
+              maxOffset === undefined
+                ? `${key} is not registered for this generation`
+                : `${key} exceeds the max registered offset ${maxOffset} for ${spg}`,
+          });
+        } else {
+          positions.push({ position: { ...id }, status: "missing" });
+          gaps.set(`missing:${key}`, {
+            record: { ...id },
+            reason: "missing",
+            detail: `${key} is inside registered range but the record fact is absent`,
+          });
+        }
+        continue;
+      }
+
+      positions.push({ position: { ...id }, status: expand(rec) });
+    }
+
+    return {
+      query: {
+        source,
+        partition,
+        generation,
+        offsets: { start, end },
+      },
+      terminals: sortRecords(terminals.values()),
+      dependencies: sortRecords(dependencies.values()),
+      filtered: sortRecords(filtered.values()),
+      positions,
+      gaps: [...gaps.values()],
+      complete: gaps.size === 0,
     };
   }
 
@@ -915,6 +1139,19 @@ function validateTopology(topology: Topology): void {
 
 function topologyEqual(a: Topology, b: Topology): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** Deterministic ordering (stage, partition, generation, offset) for result sets. */
+function sortRecords(records: Iterable<RecordId>): RecordId[] {
+  return [...records]
+    .map((r) => ({ ...r }))
+    .sort(
+      (a, b) =>
+        a.stage.localeCompare(b.stage) ||
+        a.partition - b.partition ||
+        a.generation - b.generation ||
+        a.offset - b.offset,
+    );
 }
 
 // Re-export for callers that want a single import entry point.
