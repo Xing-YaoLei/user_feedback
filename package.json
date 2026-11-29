@@ -1,0 +1,17 @@
+{
+  "name": "renewal-batcher",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Deterministic, generation-safe renewal batching for Node.js",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "example": "node examples/worked-example.ts"
+  },
+  "engines": {
+    "node": ">=22.6"
+  }
+}
