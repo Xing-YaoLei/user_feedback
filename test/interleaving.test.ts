@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { ConnectionLeasePool } from '../src/index.ts';
-import type { AdapterErrorInfo, ConnectionLease } from '../src/index.ts';
+import type { AdapterErrorInfo, ConnectionLease, ConnectionLeasePair } from '../src/index.ts';
 import { Deferred, FakeClock, flush, observe } from './helpers.ts';
 
 /**
@@ -276,6 +276,142 @@ test('capacity invariant holds across randomized interleavings', async () => {
   assert.ok(totals.releaseCompleted > 0, 'no return ever completed its reset');
   assert.ok(totals.createFailed > 0, 'no creation failure was ever surfaced');
   assert.ok(totals.timeout > 0, 'no borrow deadline was ever enforced');
+});
+
+test('paired and single borrows keep capacity invariants across randomized interleavings', async () => {
+  // A pair needs two slots at once, so capacity must be at least two for the
+  // randomized path to exercise real paired grants.
+  for (const seed of [3, 11, 58, 2024]) {
+    const random = mulberry32(seed);
+    const clock = new FakeClock();
+    const adapter = new RecordingAdapter();
+    const capacity = 2 + Math.floor(random() * 3);
+    const pool = new ConnectionLeasePool<TestConnection>({
+      capacity,
+      adapter,
+      clock,
+      maxLifetimeMs: random() < 0.5 ? Infinity : 300,
+      acquireTimeoutMs: 200,
+    });
+
+    const leases: ConnectionLease<TestConnection>[] = [];
+    const pairSample: { granted: number; recycled: number } = { granted: 0, recycled: 0 };
+
+    const trackLeases = (granted: readonly ConnectionLease<TestConnection>[]) => {
+      assert.equal(new Set(granted.map((lease) => lease.connection)).size, granted.length);
+      leases.push(...granted);
+    };
+
+    for (let step = 0; step < 160; step += 1) {
+      const roll = random();
+      const where = `pair seed ${seed} step ${step}`;
+
+      if (roll < 0.22) {
+        const outcome = observe(pool.acquire({ timeoutMs: 200 }));
+        if (adapter.find('create') !== undefined && random() < 0.6) {
+          adapter.settle('create', random() < 0.85);
+        }
+        await flush();
+        if (outcome.settled && outcome.error === undefined) {
+          trackLeases([outcome.value!]);
+        } else if (!outcome.settled) {
+          clock.advance(200);
+          await flush();
+        }
+      } else if (roll < 0.4) {
+        const outcome = observe(pool.acquirePair({ timeoutMs: 200 }));
+        if (adapter.find('create') !== undefined && random() < 0.6) {
+          adapter.settle('create', random() < 0.85);
+        }
+        await flush();
+        if (outcome.settled && outcome.error === undefined) {
+          const pair: ConnectionLeasePair<TestConnection> = outcome.value!;
+          assert.notEqual(pair.first.connection, pair.second.connection, `${where}: a pair shared a connection`);
+          pairSample.granted += 1;
+          trackLeases([pair.first, pair.second]);
+        } else if (!outcome.settled) {
+          clock.advance(200);
+          await flush();
+        }
+      } else if (roll < 0.7 && leases.length > 0) {
+        const index = Math.floor(random() * leases.length);
+        const lease = leases[index];
+        leases.splice(index, 1);
+        const release = observe(lease.release());
+        await flush();
+        if (adapter.find('reset', lease.connection.id) !== undefined && random() < 0.7) {
+          adapter.settle('reset', random() < 0.8);
+        }
+        await flush();
+        if (!release.settled) {
+          adapter.settle('reset');
+          await flush();
+        }
+        if (release.settled && release.error === undefined) {
+          pairSample.recycled += 1;
+        }
+      } else if (roll < 0.85) {
+        const kinds: PendingOp['kind'][] = ['create', 'reset', 'close'];
+        const kind = kinds[Math.floor(random() * kinds.length)];
+        adapter.settle(kind, random() < 0.8);
+        await flush();
+      } else {
+        clock.advance(Math.floor(random() * 120));
+        await flush();
+      }
+
+      assertInvariants(pool, leases, where);
+      const status = pool.status();
+      assert.ok(status.peakUsed <= pool.capacity, `${where}: peak ${status.peakUsed} exceeds capacity`);
+      assert.ok(status.peakUsed >= status.used, `${where}: peak below current usage`);
+      assert.equal(status.used, status.creating + status.leased + status.idle + status.resetting + status.closing);
+    }
+
+    assert.ok(pairSample.granted > 0, `pair seed ${seed}: no pair was ever granted`);
+    assert.ok(adapter.resets.length > 0, `pair seed ${seed}: no connection was ever reset`);
+    assert.ok(adapter.closed.size > 0, `pair seed ${seed}: no connection was ever closed`);
+
+    // Drain and close.
+    clock.advance(1000);
+    await flush();
+    for (let guard = 0; guard < 5000; guard += 1) {
+      if (adapter.pending.length === 0 && leases.length === 0 && pool.status().pendingBorrowers === 0) {
+        break;
+      }
+      for (const lease of [...leases]) {
+        const release = observe(lease.release());
+        await flush();
+        if (release.settled) {
+          leases.splice(leases.indexOf(lease), 1);
+        }
+      }
+      adapter.settle('any');
+      await flush();
+      if (leases.length > 0) {
+        adapter.settle('reset');
+        adapter.settle('close');
+        await flush();
+      }
+      clock.advance(500);
+      await flush();
+    }
+
+    const shutdown = observe(pool.close());
+    for (let guard = 0; guard < 5000 && !shutdown.settled; guard += 1) {
+      adapter.settle('any');
+      await flush();
+    }
+    await shutdown.done;
+
+    assert.equal(shutdown.error, undefined, `pair seed ${seed}: close rejected`);
+    const final = pool.status();
+    assert.equal(final.allResourcesClosed, true, `pair seed ${seed}: pool did not drain`);
+    assert.equal(final.phase, 'closed');
+    assert.equal(final.used, 0);
+    assert.equal(adapter.pending.length, 0, `pair seed ${seed}: operations left pending`);
+    assert.equal(adapter.opened.size, 0, `pair seed ${seed}: connections left open`);
+    assert.equal(adapter.doubleClose, false, `pair seed ${seed}: a connection was closed twice`);
+  }
 });
 
 test('onAdapterError observes adapter failures without breaking accounting', async () => {

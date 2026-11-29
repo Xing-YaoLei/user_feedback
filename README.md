@@ -34,7 +34,8 @@ inside the test process.
 
 - `ConnectionLeasePool` — the pool itself.
 - `PoolAdapter<C>`, `ConnectionLeasePoolOptions<C>`, `AcquireOptions`,
-  `ConnectionLease<C>`, `PoolStatus`, `PoolPhase`, `AdapterErrorInfo<C>`.
+  `ConnectionLease<C>`, `ConnectionLeasePair<C>`, `PoolStatus`, `PoolPhase`,
+  `AdapterErrorInfo<C>`.
 - `Clock`, `TimerHandle`, `systemClock`.
 - The error classes, each with a stable `code`.
 
@@ -61,6 +62,22 @@ try {
 }
 ```
 
+Need a control connection and a data connection at the same time? Use a
+paired borrow — it is granted only when both connections can be handed over
+together, so the pool is never half-occupied by a caller that is still waiting
+for the second one:
+
+```ts
+const pair = await pool.acquirePair({ timeoutMs: 2_000, signal });
+try {
+  use(pair.first.connection);  // e.g. the control connection
+  use(pair.second.connection); // e.g. the data connection
+} finally {
+  await pair.first.release();  // each half is an independent credential
+  await pair.second.release();
+}
+```
+
 ## Contract
 
 ### Construction
@@ -79,8 +96,10 @@ Invalid configuration throws `PoolConfigurationError`.
 ### Capacity accounting
 
 `status()` reports `creating`, `leased`, `idle`, `resetting`, `closing`,
-`retired`, `used`, `available` and `pendingBorrowers`. `used` always equals the
-sum of the five live states and never exceeds `capacity`. A slot is released in
+`retired`, `used`, `available`, `pendingBorrowers` and `peakUsed`. `used` always
+equals the sum of the five live states and never exceeds `capacity`. `peakUsed`
+is the high-water mark of `used` (including in-flight creations); the peak slot
+occupancy can be recomputed from a single `status()` call. A slot is released in
 exactly two situations:
 
 1. `create()` fails (or resolves with no connection) — `createFailures` is
@@ -105,6 +124,32 @@ exactly two situations:
   backed by another in-flight creation receives `ConnectionCreateError`. This
   avoids silently retrying a permanently failing adapter forever; a caller that
   wants another attempt simply calls `acquire()` again.
+
+### Paired borrowing
+
+`acquirePair()` returns two `ConnectionLease<C>` halves in one
+`ConnectionLeasePair<C>` — for a caller that needs, say, a control connection
+and a data connection at the same time.
+
+- Paired and single borrows share **one FIFO queue**. A paired borrow is granted
+  only when two connections can be handed over in the same instant; it never
+  takes a lone connection and parks one half while waiting for the other. A
+  single borrow that arrives after a queued pair waits its turn, even if one
+  connection was briefly free.
+- A pool whose `capacity` is below two can never satisfy a pair, so
+  `acquirePair()` rejects immediately with `InsufficientCapacityError`
+  (`code: 'INSUFFICIENT_CAPACITY'`) and starts no work.
+- A deadline (`timeoutMs`), an `AbortSignal`, or a failed creation started for
+  the pair settles the whole group: the promise rejects once and no half
+  credential escapes. Creations that were already started keep their slots
+  until they reach their normal terminal state (a connection that arrives late
+  becomes idle and serves a later borrow; a failure frees the slot).
+- Each half is an ordinary lease with its own credential (`pair.first` /
+  `pair.second`), returned independently and subject to the same
+  duplicate/stale-credential rules as a single borrow. There is no
+  all-or-nothing release.
+- A pair counts as one entry in `pendingBorrowers` even though its demand may
+  start two creations.
 
 ### Returning
 
@@ -144,7 +189,7 @@ exactly two situations:
 
 ## Verification
 
-`npm test` contains 37 tests across five files:
+`npm test` contains 48 tests across six files:
 
 - `test/behavior.test.ts` — capacity accounting, FIFO order, credentials,
   deadlines, cancellation, lifetime retirement, configuration.
@@ -162,7 +207,15 @@ exactly two situations:
   capacity invariant, lease uniqueness, no double close, and full drain after
   every step. It also asserts that the interesting paths (grants, resets,
   closes, create failures, borrow timeouts) were actually exercised, so the
-  invariant checks are not vacuous.
+  invariant checks are not vacuous. A second randomized test blends paired and
+  single borrows and checks that no pair ever shares one connection.
+- `test/paired.test.ts` — paired borrowing: capacity-one immediate rejection,
+  a pair granted only when both connections can be handed over together, a
+  shared FIFO queue with single borrows, per-half credentials, deadline and
+  cancellation settling the group, pool shutdown, and the capacity-two story
+  where one connection is still resetting while the pair waits and then either
+  a cancellation or the other creation's failure must leave later borrows
+  working, old credentials invalid, and peak slot occupancy recomputable.
 
 Each of these uses `FakeClock` from `test/helpers.ts`; deadlines and lifetimes
 move only when a test calls `advance()`. The test adapter's `create`, `reset`
@@ -173,4 +226,6 @@ public API.
 Two quick source-level checks were also used during development: the
 credential guard was disabled temporarily (suite failed), and the slot was
 freed on reset completion rather than close completion (suite failed, including
-the randomized invariants).
+the randomized invariants). For paired borrowing, temporarily handing a lone
+idle connection to a queued pair (instead of waiting for two) made
+`test/paired.test.ts` fail with a mismatched-grant and a missing half.

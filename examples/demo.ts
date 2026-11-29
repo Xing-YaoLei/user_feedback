@@ -3,12 +3,16 @@
  * pool serialises them. The adapter simulates session state that must be
  * cleared by the reset step before the next caller can use the connection.
  *
+ * It then shows a paired borrow: a capacity-two pool where one caller needs a
+ * control connection and a data connection at the same time.
+ *
  *   npm run demo
  */
 
 import {
   BorrowTimeoutError,
   ConnectionLeasePool,
+  InsufficientCapacityError,
   systemClock,
 } from '../src/index.ts';
 import type { Clock, PoolAdapter } from '../src/index.ts';
@@ -99,3 +103,37 @@ console.log('after work:', {
 console.log('closing pool...');
 await pool.close();
 console.log('after close:', pool.status().phase, 'allResourcesClosed=', pool.status().allResourcesClosed);
+
+// ---------------------------------------------------------------------------
+// Paired borrowing: one caller needs a control and a data session together.
+// ---------------------------------------------------------------------------
+
+const pairPool = new ConnectionLeasePool<Session>({
+  capacity: 2,
+  adapter,
+  clock,
+  acquireTimeoutMs: 1_000,
+});
+
+console.log('\npaired borrow: control + data session at once:');
+const pair = await pairPool.acquirePair({ timeoutMs: 1_000 });
+console.log(`  pair: control #${pair.first.connection.id}, data #${pair.second.connection.id}`);
+await delay(15);
+await pair.first.release();
+console.log('  control returned; data still held:', pair.second.released === false);
+await pair.second.release();
+console.log('  pair fully returned, peak slots:', pairPool.status().peakUsed);
+await pairPool.close();
+
+// A capacity-one pool can never lend two connections at once.
+const tinyPool = new ConnectionLeasePool<Session>({ capacity: 1, adapter, clock });
+try {
+  await tinyPool.acquirePair();
+} catch (error) {
+  if (error instanceof InsufficientCapacityError) {
+    console.log(`\ncapacity one cannot pair: ${error.code} (needs ${error.requiredCapacity})`);
+  } else {
+    throw error;
+  }
+}
+await tinyPool.close();

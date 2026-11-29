@@ -81,6 +81,25 @@ export class LeaseAlreadyReleasedError extends LeaseInvalidError {
   }
 }
 
+/**
+ * A paired borrow was requested from a pool whose capacity cannot ever hold
+ * two connections at the same time. The request is rejected immediately
+ * instead of being queued forever.
+ */
+export class InsufficientCapacityError extends PoolError {
+  readonly requiredCapacity: number;
+  readonly capacity: number;
+
+  constructor(requiredCapacity: number, capacity: number) {
+    super(
+      `A paired borrow needs ${requiredCapacity} connections at once, but the pool capacity is ${capacity}.`,
+      'INSUFFICIENT_CAPACITY',
+    );
+    this.requiredCapacity = requiredCapacity;
+    this.capacity = capacity;
+  }
+}
+
 /** Pool construction received an invalid configuration value. */
 export class PoolConfigurationError extends PoolError {
   constructor(message: string) {

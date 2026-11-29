@@ -4,6 +4,7 @@ import {
   BorrowAbortedError,
   BorrowTimeoutError,
   ConnectionCreateError,
+  InsufficientCapacityError,
   LeaseAlreadyReleasedError,
   LeaseInvalidError,
   PoolClosedError,
@@ -58,6 +59,17 @@ export interface ConnectionLease<C> {
   release(): Promise<void>;
 }
 
+/**
+ * Two connections granted together by one paired borrow (see
+ * `ConnectionLeasePool.acquirePair`). Each half is an ordinary lease with its
+ * own credential; either one can be returned independently, and the two
+ * connections are never shared between halves.
+ */
+export interface ConnectionLeasePair<C> {
+  readonly first: ConnectionLease<C>;
+  readonly second: ConnectionLease<C>;
+}
+
 /** Describes an adapter operation that rejected. */
 export interface AdapterErrorInfo<C> {
   operation: 'create' | 'reset' | 'close';
@@ -107,9 +119,17 @@ export interface PoolStatus {
   used: number;
   /** capacity - used. */
   available: number;
+  /** Number of pending borrow requests (a paired borrow counts once). */
   pendingBorrowers: number;
   /** False from the instant close() is called. */
   acceptingBorrows: boolean;
+  /**
+   * High-water mark of `used` over the lifetime of the pool, including slots
+   * whose creation is still in flight (creating counts against capacity just
+   * like every other state). The peak slot occupancy can therefore be
+   * recomputed from a single status() call.
+   */
+  peakUsed: number;
   /** True only when no connection exists in any state. */
   allResourcesClosed: boolean;
   /** open before close(), closing while resources drain, closed when drained. */
@@ -149,16 +169,19 @@ interface LeaseRecord<C> {
 }
 
 interface Waiter<C> {
+  /** Number of connections this borrow needs at once: 1 or 2. */
+  readonly count: 1 | 2;
   readonly signal: AbortSignal | undefined;
   settled: boolean;
   timer: TimerHandle | undefined;
   hasTimer: boolean;
   abortListener: (() => void) | undefined;
-  resolve: (lease: ConnectionLease<C>) => void;
+  /** Receives exactly `count` leases, all at the same instant. */
+  resolve: (leases: readonly ConnectionLease<C>[]) => void;
   reject: (error: unknown) => void;
 }
 
-type WaiterOutcome<C> = { lease: ConnectionLease<C> } | { error: unknown };
+type WaiterOutcome<C> = { leases: readonly ConnectionLease<C>[] } | { error: unknown };
 
 /**
  * An exclusive lease pool with strict capacity accounting.
@@ -189,6 +212,7 @@ export class ConnectionLeasePool<C> {
   private createFailures = 0;
   private resetFailures = 0;
   private closeFailures = 0;
+  private peakUsed = 0;
 
   constructor(options: ConnectionLeasePoolOptions<C>) {
     if (!Number.isInteger(options.capacity) || options.capacity < 1) {
@@ -220,6 +244,43 @@ export class ConnectionLeasePool<C> {
    * particular borrow.
    */
   acquire(options: AcquireOptions = {}): Promise<ConnectionLease<C>> {
+    return this.enqueue(1, options).then((leases) => leases[0]);
+  }
+
+  /**
+   * Requests exclusive use of two connections at once, e.g. a control
+   * connection and a data connection that must be used together.
+   *
+   * A paired borrow shares the same FIFO queue as `acquire()`. It is granted
+   * only when two connections can be handed over at the same instant, so a
+   * pair never parks one half in the caller's hands while the other is still
+   * missing. Each half is an ordinary, independently returnable lease with its
+   * own credential.
+   *
+   * A capacity below two can never satisfy a pair, so the request rejects
+   * immediately with `InsufficientCapacityError` instead of queueing.
+   * Deadlines, cancellation and creation failure settle the pair as one group.
+   */
+  acquirePair(options: AcquireOptions = {}): Promise<ConnectionLeasePair<C>> {
+    if (this.closingPool) {
+      return Promise.reject(new PoolClosedError());
+    }
+    if (this.capacity < 2) {
+      return Promise.reject(new InsufficientCapacityError(2, this.capacity));
+    }
+
+    return this.enqueue(2, options).then((leases) => ({
+      first: leases[0],
+      second: leases[1],
+    }));
+  }
+
+  /**
+   * Registers a borrow request for `count` connections. All validation and
+   * waiter bookkeeping is shared between single and paired borrows so both
+   * kinds queue in the same FIFO order.
+   */
+  private enqueue(count: 1 | 2, options: AcquireOptions): Promise<readonly ConnectionLease<C>[]> {
     if (this.closingPool) {
       return Promise.reject(new PoolClosedError());
     }
@@ -236,8 +297,9 @@ export class ConnectionLeasePool<C> {
       );
     }
 
-    return new Promise<ConnectionLease<C>>((resolve, reject) => {
+    return new Promise<readonly ConnectionLease<C>[]>((resolve, reject) => {
       const waiter: Waiter<C> = {
+        count,
         signal,
         settled: false,
         timer: undefined,
@@ -347,6 +409,9 @@ export class ConnectionLeasePool<C> {
     }
 
     const used = this.slots.size;
+    if (used > this.peakUsed) {
+      this.peakUsed = used;
+    }
     const phase: PoolPhase = !this.closingPool ? 'open' : used === 0 ? 'closed' : 'closing';
 
     return {
@@ -361,6 +426,7 @@ export class ConnectionLeasePool<C> {
       available: this.capacity - used,
       pendingBorrowers: this.waiters.length,
       acceptingBorrows: !this.closingPool,
+      peakUsed: this.peakUsed,
       allResourcesClosed: used === 0,
       phase,
       resetFailures: this.resetFailures,
@@ -397,23 +463,34 @@ export class ConnectionLeasePool<C> {
         this.waiters.shift();
         continue;
       }
-      const slot = this.takeIdleConnection();
-      if (slot === undefined) {
+      // A paired waiter only leaves the queue once two idle connections can be
+      // handed over together; a single connection is never granted to it.
+      const slots = this.takeIdleConnections(waiter.count);
+      if (slots === undefined) {
         break;
       }
-      this.grant(slot, waiter);
+      this.grant(slots, waiter);
     }
 
     const counts = this.countStates();
-    // After the grant loop there is no idle connection that a waiter can use.
-    // In-flight creations and resets that will finish usable cover the first
-    // waiters in FIFO order. Every waiter beyond that supply needs a new
-    // connection, and its demand is what the new creation is started for.
-    let covered = counts.creating + counts.resettingReady;
-    let needed = this.waiters.length - covered;
+    // After the grant loop the head waiter has no usable idle set. Any idle
+    // connection left over belongs to a paired head that is one short of two,
+    // so it is still supply for that pair. In-flight creations and resets that
+    // will finish usable also cover the first waiters in FIFO order,
+    // connection by connection. Every connection beyond that supply needs a
+    // new connection of its own.
+    const supply = counts.idle + counts.creating + counts.resettingReady;
+    let demand = 0;
+    for (const waiter of this.waiters) {
+      demand += waiter.count;
+    }
+    let needed = demand - supply;
+    let covered = supply;
 
     while (needed > 0 && this.slots.size < this.capacity) {
-      const requester = this.waiters[covered] ?? null;
+      // Attribute the creation to the waiter whose demand occupies this
+      // connection position, so a failure can be pinned on its real requester.
+      const requester = this.waiterAtPosition(covered);
       this.startCreate(requester);
       covered += 1;
       needed -= 1;
@@ -421,10 +498,28 @@ export class ConnectionLeasePool<C> {
   }
 
   /**
-   * Counts the supply that can serve a queued waiter:
-   * idle connections (already excluded by the grant loop), creations in
-   * flight, and resets that will finish usable. Retired or expired resets
-   * are going to be closed instead, so they are not supply.
+   * Returns the waiter whose cumulative demand covers the connection at FIFO
+   * position `position`, or null when every waiter is already backed by
+   * in-flight supply. Positions count connections, so a paired waiter owns
+   * two consecutive positions.
+   */
+  private waiterAtPosition(position: number): Waiter<C> | null {
+    let start = 0;
+    for (const waiter of this.waiters) {
+      if (position < start + waiter.count) {
+        return waiter;
+      }
+      start += waiter.count;
+    }
+    return null;
+  }
+
+  /**
+   * Counts the supply that can serve a queued waiter: idle connections (those
+   * the grant loop could not hand over, i.e. a lone connection in front of a
+   * paired waiter), creations in flight, and resets that will finish usable.
+   * Retired or expired resets are going to be closed instead, so they are not
+   * supply.
    */
   private countStates(): { idle: number; creating: number; resettingReady: number } {
     let idle = 0;
@@ -438,7 +533,13 @@ export class ConnectionLeasePool<C> {
     return { idle, creating, resettingReady };
   }
 
-  private takeIdleConnection(): Slot<C> | undefined {
+  /**
+   * Collects `count` idle connections, closing any expired ones on the way.
+   * Returns undefined without removing anything unless the full set can be
+   * handed over together, so a pair never consumes one half.
+   */
+  private takeIdleConnections(count: 1 | 2): Slot<C>[] | undefined {
+    const found: Slot<C>[] = [];
     for (const slot of [...this.slots.values()]) {
       if (slot.state !== 'idle') {
         continue;
@@ -450,37 +551,50 @@ export class ConnectionLeasePool<C> {
         this.startClose(slot);
         continue;
       }
-      return slot;
+      found.push(slot);
+      if (found.length === count) {
+        return found;
+      }
     }
     return undefined;
   }
 
-  private grant(slot: Slot<C>, waiter: Waiter<C>): void {
-    if (slot.connection === undefined) {
-      throw new Error('Attempted to grant a connection that has no connection instance.');
+  private grant(slots: readonly Slot<C>[], waiter: Waiter<C>): void {
+    if (slots.length !== waiter.count) {
+      throw new Error('Attempted to grant a mismatched number of connections.');
+    }
+    // Build every lease before settling the waiter so a paired borrow resolves
+    // with both credentials at once. Each half keeps its own independent,
+    // individually returnable credential.
+    const leases: ConnectionLease<C>[] = [];
+    for (const slot of slots) {
+      if (slot.connection === undefined) {
+        throw new Error('Attempted to grant a connection that has no connection instance.');
+      }
+
+      const record: LeaseRecord<C> = {
+        id: `lease-${++this.leaseSequence}`,
+        slot,
+        active: true,
+      };
+
+      const lease: ConnectionLease<C> = {
+        id: record.id,
+        connection: slot.connection,
+        get released(): boolean {
+          return !record.active;
+        },
+        release: () => this.releaseLease(record),
+      };
+
+      slot.state = 'leased';
+      slot.lease = record;
+      slot.retired = false;
+      slot.requester = null;
+      leases.push(lease);
     }
 
-    const record: LeaseRecord<C> = {
-      id: `lease-${++this.leaseSequence}`,
-      slot,
-      active: true,
-    };
-
-    const lease: ConnectionLease<C> = {
-      id: record.id,
-      connection: slot.connection,
-      get released(): boolean {
-        return !record.active;
-      },
-      release: () => this.releaseLease(record),
-    };
-
-    slot.state = 'leased';
-    slot.lease = record;
-    slot.retired = false;
-    slot.requester = null;
-
-    this.settleWaiter(waiter, { lease });
+    this.settleWaiter(waiter, { leases });
   }
 
   // ---------------------------------------------------------------------------
@@ -506,6 +620,9 @@ export class ConnectionLeasePool<C> {
       resolveClose: null,
     };
     this.slots.set(slot.id, slot);
+    if (this.slots.size > this.peakUsed) {
+      this.peakUsed = this.slots.size;
+    }
 
     let creation: Promise<C>;
     try {
@@ -850,7 +967,7 @@ export class ConnectionLeasePool<C> {
     if ('error' in outcome) {
       waiter.reject(outcome.error);
     } else {
-      waiter.resolve(outcome.lease);
+      waiter.resolve(outcome.leases);
     }
   }
 }
