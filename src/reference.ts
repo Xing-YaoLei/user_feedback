@@ -10,6 +10,7 @@
 import type { CorrelationEvent, Match } from './types.ts';
 import { sortMatches } from './types.ts';
 import { matchKeyEvents } from './matching.ts';
+import type { WindowResolver } from './window.ts';
 
 export interface ReferenceResult {
   matches: Match[];
@@ -17,9 +18,14 @@ export interface ReferenceResult {
   unmatchedA: string[];
 }
 
+/**
+ * `windowMs` is the constant matching window, or a resolver giving the window
+ * in effect at an A's event time. Passing the same resolver the engine uses
+ * lets the oracle account for windows switched mid-stream.
+ */
 export function referenceMatches(
   events: Iterable<CorrelationEvent>,
-  windowMs: number,
+  windowMs: number | WindowResolver,
 ): ReferenceResult {
   const byKey = new Map<string, CorrelationEvent[]>();
   for (const event of events) {

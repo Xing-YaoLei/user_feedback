@@ -19,11 +19,13 @@ import {
   type Match,
   type MatchDelta,
   type WatermarkResult,
+  type WindowRegistrationResult,
 } from './engine.ts';
 import type { CorrelationEvent } from './types.ts';
 
 export type SubscriptionEvent =
   | { kind: 'provisional'; key: string; delta: MatchDelta }
+  | { kind: 'window'; key: string; effectiveFrom: number; windowMs: number; delta: MatchDelta }
   | { kind: 'final'; key: string; matches: Match[] };
 
 export type SubscriptionUpdate = (update: SubscriptionEvent) => void;
@@ -78,6 +80,28 @@ export class CorrelationSubscription {
       const matches = result.finalized.filter((m) => m.key === this.key);
       if (matches.length > 0) {
         this.listener({ kind: 'final', key: this.key, matches });
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Register a window that takes effect at event time `effectiveFrom`. When the
+   * switch revises this key's provisional matches, a `window` update carries the
+   * retract/add delta just like a provisional revision.
+   */
+  registerWindow(effectiveFrom: number, windowMs: number): WindowRegistrationResult {
+    const result = this.engine.registerWindow(effectiveFrom, windowMs);
+    if (result.status === 'registered') {
+      const delta = filterDelta(result.delta, this.key);
+      if (delta.retracted.length > 0 || delta.added.length > 0) {
+        this.listener({
+          kind: 'window',
+          key: this.key,
+          effectiveFrom,
+          windowMs,
+          delta,
+        });
       }
     }
     return result;

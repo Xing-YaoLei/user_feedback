@@ -26,6 +26,7 @@ export {
   type IngestStatus,
   type IngestResult,
   type WatermarkResult,
+  type WindowRegistrationResult,
   type Snapshot,
   type Stats,
 } from './engine.ts';
@@ -46,6 +47,7 @@ export {
 
 export { matchKeyEvents, type KeyMatchResult } from './matching.ts';
 export { referenceMatches, type ReferenceResult } from './reference.ts';
+export { WindowSchedule, type WindowResolver, type WindowChange } from './window.ts';
 
 export type {
   SubscriptionEvent,

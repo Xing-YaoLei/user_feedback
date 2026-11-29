@@ -22,11 +22,12 @@ import type {
 } from './types.ts';
 import { compareEvents, emptyDelta, sameEventContent, sortMatches } from './types.ts';
 import { matchKeyEvents } from './matching.ts';
+import { WindowSchedule, type WindowChange } from './window.ts';
 
 export interface EngineOptions {
   /** Finite set of legal sources. Watermarks exist for every source. */
   sources: readonly string[];
-  /** Matching window T (event-time units). Must be finite and >= 0. */
+  /** Base matching window T (event-time units). Must be finite and >= 0. */
   windowMs: number;
   /**
    * Maximum number of retained working records (active events, reserved B
@@ -77,16 +78,36 @@ export interface Snapshot {
   all: Match[];
 }
 
+export interface WindowRegistrationResult {
+  status: 'registered' | 'stale' | 'invalid';
+  /** The event time from which the window takes effect (echoed on success). */
+  effectiveFrom: number;
+  /** The window registered (echoed on success). */
+  windowMs: number;
+  /**
+   * Changes to the *provisional* match result caused by the switch. Finalised
+   * matches are never touched. As whose deadline is already behind global
+   * progress are settled results and cannot be re-opened.
+   */
+  delta: MatchDelta;
+  reason?: string;
+}
+
 export interface Stats {
   sources: string[];
   watermarks: Record<string, number>;
   progress: number;
   /**
    * Times strictly below this boundary are guaranteed not to take part in any
-   * future match decision (progress - windowMs). Together with per-source
-   * watermarks this is the reclamation boundary.
+   * future match decision (progress - widestWindow). Together with per-source
+   * watermarks this is the reclamation boundary. Widening the schedule widens
+   * the horizon only while wider As are still live.
    */
   matchingHorizon: number;
+  /** Window in effect at the current global progress. */
+  currentWindowMs: number;
+  /** Registered window changes, in registration order. */
+  windowChanges: WindowChange[];
   /** Distinct retained working records (dedupe entries / active / reserved). */
   records: number;
   maxRecords: number;
@@ -135,11 +156,13 @@ const VALID_TYPES: readonly CorrelationType[] = ['A', 'B', 'C'];
 
 export class CorrelationEngine {
   private readonly sources: string[];
-  private readonly windowMs: number;
   private readonly maxRecords: number;
+  private readonly windows: WindowSchedule;
 
   private readonly watermarks: Map<string, number>;
   private progress = Number.NEGATIVE_INFINITY;
+  /** Highest global progress ever reached (defaults to progress when it moves). */
+  private settledProgress = Number.NEGATIVE_INFINITY;
 
   /** Dedupe / retention records: every accepted event id we still remember. */
   private readonly seen = new Map<string, CorrelationEvent>();
@@ -175,10 +198,11 @@ export class CorrelationEngine {
     }
 
     this.sources = sources;
-    this.windowMs = options.windowMs;
+    this.windows = new WindowSchedule(options.windowMs);
     this.maxRecords = maxRecords;
     this.watermarks = new Map(sources.map((s) => [s, Number.NEGATIVE_INFINITY]));
     this.progress = this.computeProgress();
+    this.settledProgress = this.progress;
   }
 
   // ---------------------------------------------------------------- ingest
@@ -287,6 +311,7 @@ export class CorrelationEngine {
     const before = this.unionIndex();
     this.watermarks.set(source, watermark);
     this.progress = this.computeProgress();
+    if (this.progress > this.settledProgress) this.settledProgress = this.progress;
 
     const finalized = this.finalizeReady();
     const reclaimed = this.reclaim();
@@ -302,6 +327,78 @@ export class CorrelationEngine {
     };
   }
 
+  // ---------------------------------------------------------- window switching
+
+  /**
+   * Register a matching window that takes effect at event time `effectiveFrom`.
+   *
+   * The effective point must lie strictly beyond the current global watermark
+   * (at least one past it): future events with time >= effectiveFrom get the
+   * new window, while As already received with an earlier event time keep the
+   * old one. As on either side still compete for the same B in (time, id) order.
+   *
+   * Registering a window is a pure rule change, so it immediately revises the
+   * *provisional* matches whose A time falls under the new window. An A whose
+   * full deadline (`a.time + window`) is already behind global progress is a
+   * settled result: it was finalised against the then-effective window and is
+   * never re-opened.
+   */
+  registerWindow(effectiveFrom: number, windowMs: number): WindowRegistrationResult {
+    if (!isFiniteNumber(effectiveFrom)) {
+      return {
+        status: 'invalid',
+        effectiveFrom,
+        windowMs,
+        delta: emptyDelta(),
+        reason: 'effectiveFrom must be a finite number',
+      };
+    }
+    if (!isFiniteNumber(windowMs) || windowMs < 0) {
+      return {
+        status: 'invalid',
+        effectiveFrom,
+        windowMs,
+        delta: emptyDelta(),
+        reason: 'windowMs must be a finite number >= 0',
+      };
+    }
+    // A switch point at or behind the settled progress could re-open As whose
+    // deadline the watermark already passed; refuse it.
+    if (effectiveFrom <= this.settledProgress) {
+      return {
+        status: 'stale',
+        effectiveFrom,
+        windowMs,
+        delta: emptyDelta(),
+        reason: `effectiveFrom ${effectiveFrom} must be strictly beyond global watermark ${this.settledProgress}`,
+      };
+    }
+
+    const before = this.unionIndex();
+    this.windows.register(effectiveFrom, windowMs);
+
+    // Re-run every key that owns an A at or after the switch; only provisional
+    // results can move, finalised pairings are untouched.
+    for (const [key, state] of this.keys) {
+      let affected = false;
+      for (const event of state.events.values()) {
+        if (event.type === 'A' && event.time >= effectiveFrom) {
+          affected = true;
+          break;
+        }
+      }
+      if (affected) this.recomputeKey(key);
+    }
+
+    const after = this.unionIndex();
+    return {
+      status: 'registered',
+      effectiveFrom,
+      windowMs,
+      delta: diffIndexes(before, after),
+    };
+  }
+
   // --------------------------------------------------------------- read API
 
   /**
@@ -314,6 +411,7 @@ export class CorrelationEngine {
       this.watermarks.set(source, Number.POSITIVE_INFINITY);
     }
     this.progress = this.computeProgress();
+    if (this.progress > this.settledProgress) this.settledProgress = this.progress;
 
     const finalized = this.finalizeReady();
     const reclaimed = this.reclaim();
@@ -347,7 +445,9 @@ export class CorrelationEngine {
       sources: [...this.sources],
       watermarks: Object.fromEntries(this.watermarks),
       progress: this.progress,
-      matchingHorizon: this.progress - this.windowMs,
+      matchingHorizon: this.horizon(),
+      currentWindowMs: this.windows.windowAt(this.progress),
+      windowChanges: this.windows.changes(),
       records: this.seen.size,
       maxRecords: this.maxRecords,
       activeEvents,
@@ -429,7 +529,7 @@ export class CorrelationEngine {
 
     const { matches } = matchKeyEvents(
       state.events.values(),
-      this.windowMs,
+      (time) => this.windows.windowAt(time),
       state.reservedB.keys(),
     );
     for (const [aId, match] of matches) this.provisional.set(aId, match);
@@ -438,6 +538,10 @@ export class CorrelationEngine {
   /**
    * Freeze every active A whose full matching deadline lies strictly before the
    * global progress. Their provisional result becomes permanent.
+   *
+   * The deadline uses the window in effect at *that A's own* time, so an A on
+   * the old side of a window switch finalises on the old schedule and one on
+   * the new side on the new schedule, independently.
    */
   private finalizeReady(): Match[] {
     const finalized: Match[] = [];
@@ -446,13 +550,18 @@ export class CorrelationEngine {
     }
 
     for (const [key, state] of this.keys) {
-      // Ready As form a prefix of the key's A order: the deadline A.time + T is
-      // monotone in A.time. Finalising a prefix of the greedy assignment cannot
-      // change the choices made for later As, so the stored provisional matches
-      // for those remain valid.
+      // As that are ready no longer necessarily form a prefix of the key's A
+      // order: with per-A windows a later A under a narrow window can finalise
+      // before an earlier A under a wide one. We therefore finalise exactly the
+      // ready As, in canonical (time, id) order, and recompute the survivors --
+      // re-running the greedy assignment with the freed provisional choices and
+      // the reserved Bs reproduces the correct sequence either way.
       const ready: CorrelationEvent[] = [];
       for (const event of state.events.values()) {
-        if (event.type === 'A' && event.time + this.windowMs < this.progress) {
+        if (
+          event.type === 'A' &&
+          event.time + this.windows.windowAt(event.time) < this.progress
+        ) {
           ready.push(event);
         }
       }
@@ -479,16 +588,23 @@ export class CorrelationEngine {
     return finalized;
   }
 
+  /** Conservative reclamation boundary: progress minus the widest window. */
+  private horizon(): number {
+    return this.progress - this.windows.maxWindowMs;
+  }
+
   /**
    * Drop records that can no longer influence any future decision.
    *
-   * Matching horizon H = progress - T. Any event still able to matter for an
-   * unfinalised A must have time >= H, so B/C events below H are dropped. A
-   * dedupe record is dropped only once its source can no longer re-deliver it
-   * (watermark > time) *and* it is past the matching horizon and unreferenced.
+   * Matching horizon H = progress - widestWindow. Any event still able to
+   * matter for an unfinalised A must have time >= H, so B/C events below H are
+   * dropped. A dedupe record is dropped only once its source can no longer
+   * re-deliver it (watermark > time) *and* it is past the matching horizon and
+   * unreferenced. Using the widest window keeps the boundary safe whichever
+   * window a surviving A is on.
    */
   private reclaim(): number {
-    const horizon = this.progress - this.windowMs;
+    const horizon = this.horizon();
     let removed = 0;
 
     for (const state of this.keys.values()) {
