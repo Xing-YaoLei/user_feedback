@@ -1,5 +1,7 @@
 import { hostname } from 'node:os';
 import {
+  BatchConflictError,
+  BatchProofDuplicateError,
   GatewayError,
   IndeterminateError,
   InvalidInputError,
@@ -27,6 +29,12 @@ import {
   sha256Hex,
 } from './util.ts';
 import type {
+  BatchEntryRecord,
+  BatchReconcileEntryInput,
+  BatchReconcileEntryResult,
+  BatchReconcileInput,
+  BatchReconcileResult,
+  BatchRecord,
   DerivedStatus,
   EntryRecord,
   ExecutionAdapter,
@@ -78,6 +86,15 @@ type Plan =
   | { kind: 'wait'; inflight: InflightExecution }
   | { kind: 'execute'; inflight: InflightExecution };
 
+/** A batch entry after structural validation, before snapshot binding. */
+type NormalizedBatchEntry = {
+  ticketId: string;
+  proof: ReconciliationProof;
+  tenant?: string;
+  method?: string;
+  idempotencyKey?: string;
+};
+
 const DEFAULT_OUTCOME_TTL_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -105,6 +122,12 @@ export class IdempotencyGateway {
   private readonly clock: () => Date;
   private readonly logger: (line: string) => void;
   private closed = false;
+  /**
+   * Set when an in-process batch application failed part-way. State on disk
+   * is torn until a restart rolls the pending journal forward, so the gateway
+   * refuses to serve rather than expose a half-applied decision.
+   */
+  private unsettledBatch: string | null = null;
 
   constructor(options: GatewayOptions) {
     if (!options?.stateDirectory) throw new InvalidInputError('stateDirectory is required');
@@ -141,6 +164,13 @@ export class IdempotencyGateway {
 
   private assertOpen(): void {
     if (this.closed) throw new GatewayError('INTERNAL', 'gateway is closed');
+    if (this.unsettledBatch) {
+      throw new GatewayError(
+        'INTERNAL',
+        `batch '${this.unsettledBatch}' was only partly applied; restart so recovery can finish it`,
+        { batchId: this.unsettledBatch },
+      );
+    }
   }
 
   // ---------------------------------------------------------------------
@@ -545,13 +575,40 @@ export class IdempotencyGateway {
   // ---------------------------------------------------------------------
 
   /**
-   * Converts every ticket without a terminal state into `indeterminate`.
-   * Never executes anything. Runs before the gateway accepts traffic.
+   * Roll a partially-applied batch forward, then convert every ticket without
+   * a terminal state into `indeterminate`. Never executes anything. Runs
+   * before the gateway accepts traffic.
+   *
+   * Batch roll-forward happens first: a crash mid-batch can leave some target
+   * tickets already terminal and others still `pending`. Finishing the journal
+   * makes the whole decision visible; only then do we settle anything that is
+   * still pending for unrelated reasons.
    */
   recover(): RecoveryReport {
     const recoveredAt = nowIso(this.clock);
     const indeterminateTicketIds: string[] = [];
+    const rolledForwardBatches: string[] = [];
     const sweptTempFiles = this.store.sweepTmp();
+
+    // Finish any batch that was recorded but not fully applied. A pending
+    // journal is the durable promise of a decision; leaving tickets torn
+    // would let a caller observe half of it.
+    for (const batchId of this.store.listPendingBatchIds()) {
+      const record = this.store.readBatch(sha256Hex(batchId));
+      if (!record || record.status !== 'pending') continue;
+      try {
+        for (const entry of record.entries) this.applyBatchEntry(entry);
+        this.store.writeBatch({ ...record, status: 'applied' });
+        rolledForwardBatches.push(record.batchId);
+        this.logger(`recovery: rolled batch ${record.batchId} forward to completion`);
+      } catch (err) {
+        // Could not finish: keep the journal pending and refuse to serve, so
+        // no caller sees a half-applied decision. The next restart retries.
+        this.unsettledBatch = record.batchId;
+        this.logger(`error: could not roll batch ${record.batchId} forward: ${(err as Error).message}`);
+        throw err;
+      }
+    }
 
     for (const keyHash of this.store.listKeyHashes()) {
       const entry = this.loadEntry(keyHash);
@@ -581,7 +638,7 @@ export class IdempotencyGateway {
         `recovery: ${indeterminateTicketIds.length} ticket(s) marked indeterminate; reconcile with executor proofs`,
       );
     }
-    return { recoveredAt, indeterminateTicketIds, sweptTempFiles };
+    return { recoveredAt, indeterminateTicketIds, sweptTempFiles, rolledForwardBatches };
   }
 
   // ---------------------------------------------------------------------
@@ -778,6 +835,334 @@ export class IdempotencyGateway {
     }
   }
 
+  // ---------------------------------------------------------------------
+  // Batch reconciliation
+  // ---------------------------------------------------------------------
+
+  /**
+   * Applies one operator decision covering several tickets.
+   *
+   * A batch is atomic in what callers can observe:
+   * - Every ticket and proof binding is checked against one state snapshot
+   *   before anything is written. A single bad ticket, a proof id reused
+   *   inside the batch, or an already-used proof id rejects the *whole*
+   *   batch, leaving no trace.
+   * - A valid batch first persists a journal (`batches/<hash>.json`,
+   *   status `pending`) holding every proof and the exact ticket update it
+   *   implies. Only then does the first ticket change. If the process stops
+   *   mid-way, recovery rolls the journal forward before serving traffic, so
+   *   a caller sees either the pre-batch state or the completed decision.
+   * - A batch id is bound to the content it first carried: an identical
+   *   re-send replays the stored decision, different content is
+   *   `BATCH_CONFLICT`.
+   *
+   * Within the batch, `completed` entries restore a result and become
+   * terminal; `not_executed` entries make the ticket eligible for the normal
+   * retry path (a fresh ticket on the next invoke). Nothing is executed here.
+   */
+  reconcileBatch(input: BatchReconcileInput): BatchReconcileResult {
+    this.assertOpen();
+    if (!input || typeof input !== 'object') throw new InvalidInputError('batch input is required');
+    const batchId = assertPlainString(input.batchId, 'batchId');
+    if (!Array.isArray(input.entries) || input.entries.length === 0) {
+      throw new InvalidInputError('batch entries must be a non-empty array');
+    }
+    const batchIdHash = sha256Hex(batchId);
+
+    // Structural validation and normalization is pure: no writes happen here.
+    const normalized = this.normalizeBatch(input.entries);
+    const requestHash = sha256Hex(canonicalJson({ batchId, entries: normalized }));
+
+    // A batch id binds one decision. Re-sending the exact same content is a
+    // replay; anything else is a refusal.
+    const existing = this.store.readBatch(batchIdHash);
+    if (existing) {
+      if (existing.batchId !== batchId || existing.requestHash !== requestHash) {
+        throw new BatchConflictError(batchId, 'batch id was re-sent with different content', {
+          existingRequestHash: existing.requestHash,
+          incomingRequestHash: requestHash,
+        });
+      }
+      // A crash could have left the decision recorded but unfinished.
+      if (existing.status === 'pending') this.applyBatchJournal(existing);
+      return this.batchResultOf(existing, true);
+    }
+
+    // Validate the whole batch against one snapshot before the first write.
+    const record = this.prepareBatch(batchId, batchIdHash, requestHash, normalized);
+
+    // Persist the recoverable batch fact *before* the first ticket changes.
+    this.store.writeBatch(record);
+    this.applyBatchJournal(record);
+    return this.batchResultOf(record, false);
+  }
+
+  private normalizeBatch(entries: BatchReconcileEntryInput[]): NormalizedBatchEntry[] {
+    return entries.map((entry, index) => {
+      if (!entry || typeof entry !== 'object') {
+        throw new InvalidInputError(`batch entry #${index + 1} must be an object`);
+      }
+      const ticketId = assertPlainString(entry.ticketId, `entries[${index}].ticketId`);
+      const proof = this.validateProof(entry.proof);
+      const tenant = entry.tenant !== undefined ? assertPlainString(entry.tenant, `entries[${index}].tenant`) : undefined;
+      const method = entry.method !== undefined ? assertPlainString(entry.method, `entries[${index}].method`) : undefined;
+      const idempotencyKey =
+        entry.idempotencyKey !== undefined
+          ? assertPlainString(entry.idempotencyKey, `entries[${index}].idempotencyKey`)
+          : undefined;
+      return {
+        ticketId,
+        proof,
+        ...(tenant !== undefined ? { tenant } : {}),
+        ...(method !== undefined ? { method } : {}),
+        ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+      };
+    });
+  }
+
+  /**
+   * Full pre-write validation against a single read snapshot. Any failure
+   * throws before the first durable write, so a rejected batch is invisible.
+   */
+  private prepareBatch(
+    batchId: string,
+    batchIdHash: string,
+    requestHash: string,
+    normalized: NormalizedBatchEntry[],
+  ): BatchRecord {
+    // Proof ids are single-use evidence: reusing one inside the batch is a
+    // conflict for the whole batch.
+    const proofIdTickets = new Map<string, string[]>();
+    for (const entry of normalized) {
+      const seen = proofIdTickets.get(entry.proof.proofId) ?? [];
+      seen.push(entry.ticketId);
+      proofIdTickets.set(entry.proof.proofId, seen);
+    }
+    for (const [proofId, ticketIds] of proofIdTickets) {
+      if (ticketIds.length > 1) throw new BatchProofDuplicateError(batchId, proofId, ticketIds);
+    }
+
+    const seenTickets = new Set<string>();
+    for (const entry of normalized) {
+      if (seenTickets.has(entry.ticketId)) {
+        throw new BatchConflictError(batchId, `ticket '${entry.ticketId}' appears more than once in the batch`);
+      }
+      seenTickets.add(entry.ticketId);
+    }
+
+    const decidedAt = nowIso(this.clock);
+    const outcomeExpiresAt = new Date(this.clock().getTime() + this.outcomeTtlMs).toISOString();
+    const entries: BatchEntryRecord[] = [];
+
+    for (const entry of normalized) {
+      const { keyHash, ticket } = this.findTicket(entry);
+      if (ticket.status !== 'indeterminate') {
+        throw new TicketNotIndeterminateError(ticket.ticketId, ticket.status);
+      }
+      this.assertProofBinding(ticket, entry);
+      const contentHash = sha256Hex(canonicalJson(entry.proof));
+      const proofIdHash = sha256Hex(entry.proof.proofId);
+
+      // A proof id is global and single-use. An identical record is a
+      // half-applied attempt we may finish; anything else is a replay.
+      const existingProof = this.store.readProof(proofIdHash);
+      if (existingProof) {
+        const sameBindings =
+          existingProof.proofId === entry.proof.proofId &&
+          existingProof.contentHash === contentHash &&
+          existingProof.ticketId === ticket.ticketId &&
+          existingProof.keyHash === keyHash;
+        if (!sameBindings) throw new ProofReplayedError(ticket.ticketId, entry.proof.proofId);
+      }
+
+      // Attestations are irreversible per ticket: an already-pinned, differing
+      // attestation refuses the batch too.
+      const pinned = this.store.readAttestation(keyHash, ticket.ticketId);
+      if (pinned && (pinned.proofId !== entry.proof.proofId || pinned.contentHash !== contentHash)) {
+        throw new ProofMismatchError(
+          ticket.ticketId,
+          'a different attestation was already recorded for this ticket; attestations are irreversible',
+          { pinnedProofId: pinned.proofId, receivedProofId: entry.proof.proofId },
+        );
+      }
+
+      const reconciliation: ReconciliationRecord = {
+        proofId: entry.proof.proofId,
+        kind: entry.proof.kind,
+        attestedAt: entry.proof.attestedAt ?? decidedAt,
+        recordedAt: decidedAt,
+        note: entry.proof.note ?? null,
+      };
+      const resultingStatus: BatchEntryRecord['resultingStatus'] =
+        entry.proof.kind === 'completed'
+          ? entry.proof.outcome.type === 'success'
+            ? 'succeeded'
+            : 'business_error'
+          : 'not_executed';
+      entries.push({
+        ticketId: ticket.ticketId,
+        keyHash,
+        tenant: ticket.tenant,
+        method: ticket.method,
+        idempotencyKey: ticket.idempotencyKey,
+        proof: entry.proof,
+        proofIdHash,
+        proofContentHash: contentHash,
+        reconciliation,
+        resultingStatus,
+        outcomeStoredAt: entry.proof.kind === 'completed' ? decidedAt : null,
+        outcomeExpiresAt: entry.proof.kind === 'completed' ? outcomeExpiresAt : null,
+      });
+    }
+
+    return {
+      schemaVersion: 1,
+      batchId,
+      batchIdHash,
+      requestHash,
+      recordedAt: decidedAt,
+      status: 'pending',
+      entries,
+    };
+  }
+
+  /**
+   * Writes every entry of the journal and finally marks it applied.
+   *
+   * Each step is idempotent so recovery can safely repeat a partial run. If a
+   * write fails, the journal stays `pending` and the gateway refuses to serve
+   * until a restart rolls it forward — no caller may observe a half-applied
+   * decision.
+   */
+  private applyBatchJournal(record: BatchRecord): void {
+    try {
+      for (const entry of record.entries) this.applyBatchEntry(entry);
+      const applied: BatchRecord = { ...record, status: 'applied' };
+      this.store.writeBatch(applied);
+      record.status = 'applied';
+    } catch (err) {
+      this.unsettledBatch = record.batchId;
+      this.logger(
+        `error: batch ${record.batchId} stopped part-way (${(err as Error).message}); refusing traffic until restart`,
+      );
+      throw err;
+    }
+  }
+
+  private applyBatchEntry(entry: BatchEntryRecord): void {
+    const ticket = this.store.readTicket(entry.keyHash, entry.ticketId);
+    if (!ticket) {
+      throw new StoreCorruptError(
+        this.store.ticketPath(entry.keyHash, entry.ticketId),
+        `batch target ticket ${entry.ticketId} is missing`,
+      );
+    }
+
+    const pinned = this.store.readAttestation(entry.keyHash, entry.ticketId);
+    if (pinned) {
+      if (pinned.proofId !== entry.proof.proofId || pinned.contentHash !== entry.proofContentHash) {
+        throw new ProofMismatchError(
+          ticket.ticketId,
+          'a different attestation was already recorded for this ticket; attestations are irreversible',
+          { pinnedProofId: pinned.proofId, receivedProofId: entry.proof.proofId },
+        );
+      }
+    } else {
+      this.store.writeAttestation({
+        schemaVersion: 1,
+        ticketId: ticket.ticketId,
+        keyHash: entry.keyHash,
+        proofId: entry.proof.proofId,
+        contentHash: entry.proofContentHash,
+        kind: entry.proof.kind,
+        recordedAt: entry.reconciliation.recordedAt,
+      });
+    }
+
+    const existingProof = this.store.readProof(entry.proofIdHash);
+    if (existingProof) {
+      const same =
+        existingProof.proofId === entry.proof.proofId &&
+        existingProof.contentHash === entry.proofContentHash &&
+        existingProof.ticketId === entry.ticketId &&
+        existingProof.keyHash === entry.keyHash;
+      if (!same) throw new ProofReplayedError(ticket.ticketId, entry.proof.proofId);
+    } else {
+      const record: ProofRecord = {
+        schemaVersion: 1,
+        proofId: entry.proof.proofId,
+        proofIdHash: entry.proofIdHash,
+        contentHash: entry.proofContentHash,
+        keyHash: entry.keyHash,
+        ticketId: entry.ticketId,
+        kind: entry.proof.kind,
+        recordedAt: entry.reconciliation.recordedAt,
+        proof: entry.proof,
+      };
+      this.store.writeProof(record);
+    }
+
+    const now = entry.reconciliation.recordedAt;
+    let updated: TicketRecord;
+    if (entry.resultingStatus === 'not_executed') {
+      updated = {
+        ...ticket,
+        status: 'not_executed',
+        outcome: null,
+        outcomeStoredAt: null,
+        outcomeExpiresAt: null,
+        updatedAt: now,
+        reconciliation: entry.reconciliation,
+      };
+    } else {
+      updated = {
+        ...ticket,
+        status: entry.resultingStatus,
+        outcome: entry.proof.kind === 'completed' ? entry.proof.outcome : null,
+        outcomeStoredAt: entry.outcomeStoredAt,
+        outcomeExpiresAt: entry.outcomeExpiresAt,
+        outcomeReclaimedAt: null,
+        reclaimedOutcomeDigest: null,
+        reclaimReason: null,
+        updatedAt: now,
+        reconciliation: entry.reconciliation,
+      };
+    }
+    this.store.writeTicket(updated);
+    try {
+      this.store.deleteIntent(entry.keyHash, entry.ticketId);
+    } catch (err) {
+      this.logger(`warning: could not clear intent for ${entry.ticketId}: ${(err as Error).message}`);
+    }
+  }
+
+  private batchResultOf(record: BatchRecord, replayed: boolean): BatchReconcileResult {
+    const entries: BatchReconcileEntryResult[] = record.entries.map((entry) => {
+      const ticket = this.store.readTicket(entry.keyHash, entry.ticketId);
+      if (!ticket) {
+        throw new StoreCorruptError(
+          this.store.ticketPath(entry.keyHash, entry.ticketId),
+          `batch target ticket ${entry.ticketId} is missing`,
+        );
+      }
+      return {
+        ticketId: entry.ticketId,
+        keyHash: entry.keyHash,
+        proofId: entry.proof.proofId,
+        kind: entry.proof.kind,
+        status: ticket.status,
+        ticket: this.viewOf(ticket),
+      };
+    });
+    return {
+      batchId: record.batchId,
+      requestHash: record.requestHash,
+      replayed,
+      decidedAt: record.recordedAt,
+      entries,
+    };
+  }
+
   private findTicket(input: { ticketId?: unknown; tenant?: string; method?: string; idempotencyKey?: string }): {
     keyHash: string;
     ticket: TicketRecord;
@@ -896,6 +1281,7 @@ export class IdempotencyGateway {
   }
 
   getTicket(ticketId: string): TicketView | null {
+    this.assertOpen();
     try {
       const found = this.findTicket({ ticketId });
       return this.viewOf(found.ticket);

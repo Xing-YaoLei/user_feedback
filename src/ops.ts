@@ -9,13 +9,14 @@
  *   node src/ops.ts --endpoint <endpoint.json> show --ticket <id>
  *   node src/ops.ts --endpoint <endpoint.json> key --tenant t --method m --key k
  *   node src/ops.ts --endpoint <endpoint.json> reconcile --ticket <id> --proof <json|@file>
+ *   node src/ops.ts --endpoint <endpoint.json> reconcile-batch --batch <id> --entries <json|@file>
  *   node src/ops.ts --endpoint <endpoint.json> reclaim --ticket <id> [--reason admin|ttl]
  *   node src/ops.ts --endpoint <endpoint.json> reclaim-expired
  */
 import { readFileSync } from 'node:fs';
 import { GatewayClient } from './client.ts';
 import { asGatewayError, InvalidInputError } from './errors.ts';
-import type { ReconciliationProof } from './types.ts';
+import type { BatchReconcileEntryInput, ReconciliationProof } from './types.ts';
 
 interface Parsed {
   flags: Map<string, string>;
@@ -53,16 +54,29 @@ function required(parsed: Parsed, name: string): string {
   return value;
 }
 
-function readProof(spec: string): ReconciliationProof {
+function readJsonArgument(spec: string, name: string): unknown {
   const text = spec.startsWith('@') ? readFileSync(spec.slice(1), 'utf8') : spec;
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch (err) {
-    throw new InvalidInputError(`--proof must be JSON (or @file): ${(err as Error).message}`);
+    throw new InvalidInputError(`${name} must be JSON (or @file): ${(err as Error).message}`);
   }
+  return parsed;
+}
+
+function readProof(spec: string): ReconciliationProof {
+  const parsed = readJsonArgument(spec, '--proof');
   if (!parsed || typeof parsed !== 'object') throw new InvalidInputError('--proof must be a JSON object');
   return parsed as ReconciliationProof;
+}
+
+function readEntries(spec: string): BatchReconcileEntryInput[] {
+  const parsed = readJsonArgument(spec, '--entries');
+  if (!Array.isArray(parsed)) {
+    throw new InvalidInputError('--entries must be a JSON array of {ticketId, proof} objects (or @file)');
+  }
+  return parsed as BatchReconcileEntryInput[];
 }
 
 export async function runOpsCli(argv: string[]): Promise<number> {
@@ -110,6 +124,14 @@ export async function runOpsCli(argv: string[]): Promise<number> {
           proof: readProof(required(parsed, 'proof')),
         });
         printJson(view);
+        return 0;
+      }
+      case 'reconcile-batch': {
+        const result = await client.reconcileBatch({
+          batchId: required(parsed, 'batch'),
+          entries: readEntries(required(parsed, 'entries')),
+        });
+        printJson(result);
         return 0;
       }
       case 'reclaim': {

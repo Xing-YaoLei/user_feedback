@@ -17,6 +17,8 @@ export type GatewayErrorCode =
   | 'TICKET_NOT_TERMINAL'
   | 'PROOF_MISMATCH'
   | 'PROOF_REPLAYED'
+  | 'BATCH_CONFLICT'
+  | 'BATCH_PROOF_DUPLICATE'
   | 'STORE_CORRUPT'
   | 'STORE_LOCKED'
   | 'WAITER_CANCELLED'
@@ -136,6 +138,33 @@ export class ProofReplayedError extends GatewayError {
       proofId,
     });
     this.name = 'ProofReplayedError';
+  }
+}
+
+/**
+ * A batch id was re-sent with different content. A batch id is permanently
+ * bound to the exact set of proofs it first carried; only a byte-for-byte
+ * identical re-send replays the original decision.
+ */
+export class BatchConflictError extends GatewayError {
+  constructor(batchId: string, message: string, details?: Record<string, unknown>) {
+    super('BATCH_CONFLICT', message, { batchId, ...(details ?? {}) });
+    this.name = 'BatchConflictError';
+  }
+}
+
+/**
+ * The same proof id appears more than once inside one batch. Proof ids are
+ * single-use evidence, so the whole batch is refused before any write.
+ */
+export class BatchProofDuplicateError extends GatewayError {
+  constructor(batchId: string, proofId: string, ticketIds: string[]) {
+    super(
+      'BATCH_PROOF_DUPLICATE',
+      `proof id '${proofId}' appears more than once in batch '${batchId}'; the whole batch was refused`,
+      { batchId, proofId, ticketIds },
+    );
+    this.name = 'BatchProofDuplicateError';
   }
 }
 

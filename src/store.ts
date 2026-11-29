@@ -17,6 +17,7 @@ import { randomBytes } from 'node:crypto';
 import { StoreCorruptError, StoreLockedError } from './errors.ts';
 import type {
   AttestationRecord,
+  BatchRecord,
   EntryRecord,
   ExecutionIntentRecord,
   ProofRecord,
@@ -40,6 +41,7 @@ const OWNER_FILE = 'OWNER.json';
 const KEY_DIR = 'keys';
 const TMP_DIR = 'tmp';
 const PROOF_DIR = 'proofs';
+const BATCH_DIR = 'batches';
 
 interface OwnerRecord {
   pid: number;
@@ -73,6 +75,7 @@ export class TicketStore {
     mkdirSync(join(this.directory, KEY_DIR), { recursive: true });
     mkdirSync(join(this.directory, TMP_DIR), { recursive: true });
     mkdirSync(join(this.directory, PROOF_DIR), { recursive: true });
+    mkdirSync(join(this.directory, BATCH_DIR), { recursive: true });
 
     this.owner = options.acquireOwnerLock === false ? null : this.acquireOwnerLock();
   }
@@ -184,6 +187,11 @@ export class TicketStore {
     return join(this.directory, PROOF_DIR, `${proofIdHash}.json`);
   }
 
+  /** Batch decisions are global: the batch id binds the whole group. */
+  batchPath(batchIdHash: string): string {
+    return join(this.directory, BATCH_DIR, `${batchIdHash}.json`);
+  }
+
   // ---------------------------------------------------------------------
   // Reads
   // ---------------------------------------------------------------------
@@ -206,6 +214,23 @@ export class TicketStore {
 
   readProof(proofIdHash: string): ProofRecord | null {
     return this.readJson<ProofRecord>(this.proofPath(proofIdHash));
+  }
+
+  readBatch(batchIdHash: string): BatchRecord | null {
+    return this.readJson<BatchRecord>(this.batchPath(batchIdHash));
+  }
+
+  /** Batch ids whose journal is `pending` (needs roll-forward on recovery). */
+  listPendingBatchIds(): string[] {
+    const dir = join(this.directory, BATCH_DIR);
+    if (!existsSync(dir)) return [];
+    const pending: string[] = [];
+    for (const name of readdirSync(dir)) {
+      if (!name.endsWith('.json')) continue;
+      const record = this.readJson<BatchRecord>(join(dir, name));
+      if (record && record.status === 'pending') pending.push(record.batchId);
+    }
+    return pending.sort();
   }
 
   private readJson<T>(path: string): T | null {
@@ -276,6 +301,10 @@ export class TicketStore {
 
   writeProof(proof: ProofRecord): void {
     this.writeJsonAtomic(this.proofPath(proof.proofIdHash), proof);
+  }
+
+  writeBatch(batch: BatchRecord): void {
+    this.writeJsonAtomic(this.batchPath(batch.batchIdHash), batch);
   }
 
   deleteIntent(keyHash: string, ticketId: string): void {

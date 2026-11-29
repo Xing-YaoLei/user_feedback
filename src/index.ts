@@ -17,6 +17,8 @@ export {
 export { GatewayClient, RemoteGatewayError, type ClientOptions, type Endpoint } from './client.ts';
 export { TicketStore, type StoreOptions } from './store.ts';
 export {
+  BatchConflictError,
+  BatchProofDuplicateError,
   BusinessError,
   GatewayError,
   IndeterminateError,
@@ -45,6 +47,12 @@ export {
 } from './util.ts';
 export type {
   AdapterExecutionInput,
+  BatchEntryRecord,
+  BatchReconcileEntryInput,
+  BatchReconcileEntryResult,
+  BatchReconcileInput,
+  BatchReconcileResult,
+  BatchRecord,
   DerivedStatus,
   EntryRecord,
   ExecutionAdapter,

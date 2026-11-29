@@ -216,6 +216,93 @@ export interface ReconcileInput {
   idempotencyKey?: string;
 }
 
+/**
+ * One proof inside a batch reconciliation request.
+ *
+ * A batch is the operator's *single decision* about several tickets at once:
+ * it may mix `completed` proofs (restore an already-finished result) with
+ * `not_executed` proofs (unlock a retry). All entries are validated against
+ * the same store snapshot before anything is written, and the whole decision
+ * is either invisible or fully visible to callers.
+ */
+export interface BatchReconcileEntryInput {
+  ticketId: string;
+  proof: ReconciliationProof;
+  /** Optional identity binding, checked against the ticket like reconcile. */
+  tenant?: string;
+  method?: string;
+  idempotencyKey?: string;
+}
+
+export interface BatchReconcileInput {
+  /** Binds the group of proofs; the same id must always carry the same content. */
+  batchId: string;
+  entries: BatchReconcileEntryInput[];
+}
+
+/**
+ * One entry of the durable batch decision. Everything needed to (re)apply the
+ * entry — including the timestamps used for the ticket — is decided once, when
+ * the batch fact is persisted, so a reload or crash repair is deterministic.
+ */
+export interface BatchEntryRecord {
+  ticketId: string;
+  keyHash: string;
+  tenant: string;
+  method: string;
+  idempotencyKey: string;
+  /** Normalized proof exactly as submitted. */
+  proof: ReconciliationProof;
+  /** sha256 of the proof id; the global proof file name. */
+  proofIdHash: string;
+  /** sha256 of the canonical proof body. */
+  proofContentHash: string;
+  /** Reconciliation record to write onto the ticket, verbatim on replay. */
+  reconciliation: ReconciliationRecord;
+  resultingStatus: TicketStatus;
+  outcomeStoredAt: string | null;
+  outcomeExpiresAt: string | null;
+}
+
+/**
+ * The durable batch fact, fsynced *before* the first target ticket changes.
+ *
+ * `pending` means the decision has been recorded but not every ticket has
+ * been updated yet; recovery must roll it forward. `applied` means every
+ * ticket reflects the decision. Either way the record is retained so a
+ * re-send can be answered without re-applying, and a conflicting re-send can
+ * be refused.
+ */
+export interface BatchRecord {
+  schemaVersion: 1;
+  batchId: string;
+  batchIdHash: string;
+  /** sha256 of the canonical request; detects conflicting re-sends. */
+  requestHash: string;
+  recordedAt: string;
+  status: 'pending' | 'applied';
+  entries: BatchEntryRecord[];
+}
+
+export interface BatchReconcileEntryResult {
+  ticketId: string;
+  keyHash: string;
+  proofId: string;
+  kind: ReconciliationProof['kind'];
+  status: TicketStatus;
+  ticket: TicketView;
+}
+
+export interface BatchReconcileResult {
+  batchId: string;
+  requestHash: string;
+  /** True when the identical batch content was already decided. */
+  replayed: boolean;
+  /** The single decision time used for every ticket in the batch. */
+  decidedAt: string;
+  entries: BatchReconcileEntryResult[];
+}
+
 export type DerivedStatus =
   | 'pending'
   | 'indeterminate'
@@ -273,4 +360,6 @@ export interface RecoveryReport {
   recoveredAt: string;
   indeterminateTicketIds: string[];
   sweptTempFiles: string[];
+  /** Batches whose journal was found pending and rolled forward to completion. */
+  rolledForwardBatches: string[];
 }

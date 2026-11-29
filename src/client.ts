@@ -2,6 +2,8 @@ import { connect, type Socket } from 'node:net';
 import { readFileSync } from 'node:fs';
 import { GatewayError, InvalidInputError } from './errors.ts';
 import type {
+  BatchReconcileEntryInput,
+  BatchReconcileResult,
   InvokeResult,
   KeyView,
   ReclaimExpiredResult,
@@ -245,6 +247,19 @@ export class GatewayClient {
       ...(input.method !== undefined ? { method: input.method } : {}),
       ...(input.idempotencyKey !== undefined ? { idempotencyKey: input.idempotencyKey } : {}),
     })) as TicketView;
+  }
+
+  async reconcileBatch(input: { batchId: string; entries: BatchReconcileEntryInput[] }): Promise<BatchReconcileResult> {
+    return (await this.request('reconcileBatch', {
+      batchId: input.batchId,
+      entries: input.entries.map((entry) => ({
+        ticketId: entry.ticketId,
+        proof: entry.proof,
+        ...(entry.tenant !== undefined ? { tenant: entry.tenant } : {}),
+        ...(entry.method !== undefined ? { method: entry.method } : {}),
+        ...(entry.idempotencyKey !== undefined ? { idempotencyKey: entry.idempotencyKey } : {}),
+      })),
+    })) as BatchReconcileResult;
   }
 
   async reclaim(ticketId: string, reason: 'ttl' | 'admin' = 'admin'): Promise<ReclaimResult> {

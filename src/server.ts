@@ -33,6 +33,7 @@ import type { ExecutionAdapter, InvokeInput, ReconciliationProof } from './types
 export type Op =
   | 'invoke'
   | 'reconcile'
+  | 'reconcileBatch'
   | 'reclaim'
   | 'reclaimExpired'
   | 'inspect'
@@ -141,6 +142,22 @@ export function createGatewayServer(options: ServerOptions): GatewayServer {
           method: optionalString(req.method, 'method'),
           idempotencyKey: optionalString(req.idempotencyKey, 'idempotencyKey'),
         });
+      case 'reconcileBatch': {
+        const entries = requireArray(req.entries, 'entries').map((raw, index) => {
+          const entry = requireObject(raw, `entries[${index}]`);
+          return {
+            ticketId: requireString(entry.ticketId, `entries[${index}].ticketId`),
+            proof: requireObject(entry.proof, `entries[${index}].proof`) as unknown as ReconciliationProof,
+            tenant: optionalString(entry.tenant, `entries[${index}].tenant`),
+            method: optionalString(entry.method, `entries[${index}].method`),
+            idempotencyKey: optionalString(entry.idempotencyKey, `entries[${index}].idempotencyKey`),
+          };
+        });
+        return gateway.reconcileBatch({
+          batchId: requireString(req.batchId, 'batchId'),
+          entries,
+        });
+      }
       case 'reclaim':
         return gateway.reclaim(requireString(req.ticketId, 'ticketId'), {
           reason: req.reason === 'ttl' ? 'ttl' : 'admin',
@@ -384,6 +401,11 @@ function requireObject(value: unknown, field: string): Record<string, unknown> {
     throw new InvalidInputError(`${field} must be an object`);
   }
   return value as Record<string, unknown>;
+}
+
+function requireArray(value: unknown, field: string): unknown[] {
+  if (!Array.isArray(value)) throw new InvalidInputError(`${field} must be an array`);
+  return value;
 }
 
 function decodeBody(req: WireRequest): Uint8Array {

@@ -35,6 +35,8 @@ node src/ops.ts --endpoint .tmp/endpoint.json show   --ticket <id>
 node src/ops.ts --endpoint .tmp/endpoint.json key    --tenant t --method m --key k
 node src/ops.ts --endpoint .tmp/endpoint.json reconcile --ticket <id> --proof '{"kind":"completed",...}'
 node src/ops.ts --endpoint .tmp/endpoint.json reconcile --ticket <id> --proof @proof.json
+node src/ops.ts --endpoint .tmp/endpoint.json reconcile-batch --batch <batchId> --entries '[{"ticketId":"tkt_...","proof":{...}},...]'
+node src/ops.ts --endpoint .tmp/endpoint.json reconcile-batch --batch <batchId> --entries @entries.json
 node src/ops.ts --endpoint .tmp/endpoint.json reclaim --ticket <id> [--reason admin|ttl]
 node src/ops.ts --endpoint .tmp/endpoint.json reclaim-expired
 ```
@@ -44,7 +46,7 @@ node src/ops.ts --endpoint .tmp/endpoint.json reclaim-expired
 | 文件 | 用途 |
 | --- | --- |
 | `src/index.ts` | 公共入口：`IdempotencyGateway`、`createGatewayServer`、`GatewayClient`、错误类型 |
-| `src/manager.ts` | 核心状态机：invoke / recover / reconcile / reclaim |
+| `src/manager.ts` | 核心状态机：invoke / recover / reconcile / reconcileBatch / reclaim |
 | `src/store.ts` | 崩溃安全存储：原子写 + fsync、单属主锁、临时文件清扫 |
 | `src/server.ts` | NDJSON RPC 服务与 `runServerCli` |
 | `src/client.ts` | RPC 客户端（含 `startInvoke`/`cancelWaiter` 等待者取消） |
@@ -114,6 +116,27 @@ head）③ 执行意图（`intents/<ticketId>.json`，“可能已执行”的�
 **少见的边界都偏向安全。** 引擎在“可能已执行”与“确定没执行”之间无法区分时，一律
 选择 `indeterminate`（拒绝自动重试），把决定权交给对账证明。
 
+**批量对账是一次决定。** `reconcileBatch({ batchId, entries })` 把运维侧对多张票据的
+一组证明作为**一个决定**提交，可同时包含 `completed`（恢复已完成结果）与
+`not_executed`（放行重试）：
+
+- **写前整体核对。** 所有票据存在性、证明 ID/内容、以及 `tenant/method/idempotencyKey`
+  绑定关系都在**同一份读取快照**上核对；任一不满足（找不到票据、票据非
+  `indeterminate`、绑定不符）→ 整批拒绝，**不写任何东西**。批内重复使用同一
+  `proofId` → `BATCH_PROOF_DUPLICATE`，同样整批拒绝。
+- **先写可恢复的批次事实，再改票据。** 合法批次先把完整决定（每条证明及其对应的票据
+  更新、统一的时间戳）落盘为 `batches/<hash>.json`（`status:'pending'`）并 fsync，
+  然后才写第一张票据；全部写完后标记为 `applied`。票据的 `reconciliation`、
+  `outcomeStoredAt/ExpiresAt` 都取自这份日志，因此重放与崩溃修复都是确定的。
+- **只暴露批前或批后。** 若进程在写完第一张票据后中断，日志仍是 `pending`；重启时
+  `recover()` **先**把日志补完（roll-forward）再处理其它票据，因此调用与查询只能看到
+  整批提交前或完成后的状态。进程内若写中途失败，网关进入拒绝服务状态（`INTERNAL`，
+  提示重启），绝不让调用方读到半批结果。
+- **批次 ID 绑定内容。** 同一 `batchId` 逐字节相同的重发复用原结果（`replayed:true`，
+  同一 `decidedAt`），内容不同 → `BATCH_CONFLICT`。
+- **结果一致。** 批内 `completed` 票据返回证明结果、不再执行；`not_executed` 票据
+  进入现有重试流程（下一次 invoke 建新票据并执行一次）。批量对账本身从不执行副作用。
+
 ## 载荷回收与幂等事实
 
 等待者取消（`cancelWaiter` / `AbortSignal`）只让该等待者收到
@@ -151,6 +174,7 @@ test/idempotency.test.ts   单次执行、并发共享、字节冲突、租户�
 test/crash.test.ts         核心崩溃窗口 + 两份重试 + 回收不放行
 test/crash-matrix.test.ts  四个持久化边界的精确崩溃点 + 对账中途崩溃修复/防篡改
 test/reconcile.test.ts     两种证明、证明全局唯一、绑定校验、回收语义
+test/batch-reconcile.test.ts 批量对账：整批核对/拒绝、批次 ID 绑定、批内证明 ID 冲突、首张票据后崩溃的 roll-forward
 test/attestation.test.ts   证明不可反转、幂等重放、跨票据 ID 复用
 test/cancellation.test.ts  取消单个/全部等待者不影响共享执行与账目
 test/storage.test.ts       原子写、损坏检测、单属主锁、账目重建、执行意图时序
