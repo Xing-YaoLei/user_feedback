@@ -125,6 +125,8 @@ export type AcceptRequestResult = AcceptedRequest | RejectedRequest;
 /** 单连接视角的状态快照。 */
 export interface ConnectionInfo {
   connection: ConnectionId;
+  /** 接纳时确定的连接组。 */
+  group: string;
   status: ConnectionStatus;
   lastAcceptedSeq: number;
   queued: number;
@@ -146,10 +148,14 @@ export interface RequestInfo {
 
 /** 排空进度查询结果——连接关闭与后台执行清理两个维度分别反映。 */
 export interface DrainStatus {
+  /** 全局排空是否已开始（任一组级排空不置位此标志）。 */
   draining: boolean;
-  /** 每次开始排空递增（首个排空 epoch 为 1）。 */
+  /** 每次开始排空（全局或按组）递增（首个排空 epoch 为 1）。 */
   drainEpoch: number;
+  /** 全局排空的绝对截止时间；未发起全局排空时为 null。 */
   deadlineMs: number | null;
+  /** 已发起组级排空的组及其绝对截止时间（重复组排空只缩短）。 */
+  drainedGroups: Record<string, number>;
   connectionsTotal: number;
   connectionsClosed: number;
   /** 适配器尚未退出时（还有连接未关闭）一定为 false。 */
@@ -194,4 +200,15 @@ export interface Scheduler {
   clearTimeout(handle: number | NodeJS.Timeout | object): void;
   /** 微任务，用于把已接纳请求异步泵入执行队列。 */
   queueMicrotask(fn: () => void): void;
+}
+
+/** 按组排空的结果。 */
+export interface GroupDrainResult {
+  group: string;
+  /** 本次组排空的排清代次。 */
+  drainEpoch: number;
+  /** 该组当前生效的绝对截止时间（重复组排空只缩短）。 */
+  deadlineMs: number;
+  /** 本次被纳入排空（存在且尚未关闭）的连接数。 */
+  connections: number;
 }

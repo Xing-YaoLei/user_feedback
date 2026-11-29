@@ -16,6 +16,7 @@ import type {
   CoordinatorOptions,
   DrainStatus,
   ExecutionAdapter,
+  GroupDrainResult,
   RequestContext,
   RequestHandler,
   RequestId,
@@ -24,6 +25,9 @@ import type {
   TerminalKind,
   TransportAdapter,
 } from "./types.ts";
+
+/** 未显式指定连接组时使用的默认组。 */
+const DEFAULT_GROUP = "default";
 
 /**
  * DrainCoordinator —— 代次化的服务端排空控制。
@@ -42,12 +46,17 @@ export class DrainCoordinator {
 
   /** connectionId.id -> 当前代次连接状态（关闭后保留，用于对账与代次守卫）。 */
   private readonly connections = new Map<string, ConnectionState>();
+  /** 接纳时确定的连接组 -> 成员连接 id 集合（连接关闭后仍保留，用于排空期拒绝重注册）。 */
+  private readonly groups = new Map<string, Set<string>>();
+  /** 已发起组级排空的组 -> 该组绝对截止时间（重复组排空只允许缩短）。 */
+  private readonly groupDeadlines = new Map<string, number>();
   private readonly stats: Stats = createStats();
 
   private connectionGeneration = 0;
   private drainEpoch = 0;
+  /** 全局排空标志：仅全局 drain() 置位；组级排空不影响其他组的接纳。 */
   private draining = false;
-  private deadlineMs: number | null = null;
+  private globalDeadlineMs: number | null = null;
   private timer: ReturnType<Scheduler["setTimeout"]> | null = null;
 
   private readonly connectionWaiters = new WaiterList();
@@ -65,10 +74,15 @@ export class DrainCoordinator {
   // ---------------------------------------------------------------- 接纳
 
   /**
-   * 接纳一条新连接。排空开始后原子拒绝所有新连接。
+   * 接纳一条新连接。
+   * @param id 连接逻辑标识。
+   * @param group 连接组，接纳时确定且不可变；默认 {@link DEFAULT_GROUP}。
+   *   全局排空开始、或该组已发起组级排空后，新连接被原子拒绝。
    */
-  acceptConnection(id: string): AcceptConnectionResult {
-    if (this.draining) {
+  acceptConnection(id: string, group: string = DEFAULT_GROUP): AcceptConnectionResult {
+    // 同步判定：全局排空或本组排空都会阻止新连接，且与 acceptRequest 共用同一翻转，
+    // 调用返回后不可能再有同组新连接/RPC 越过接纳边界。
+    if (this.draining || this.groupDeadlines.has(group)) {
       return { ok: false, reason: "draining", drainEpoch: this.drainEpoch };
     }
     if (this.connections.has(id)) {
@@ -78,29 +92,39 @@ export class DrainCoordinator {
     const connection: ConnectionId = { id, generation: this.connectionGeneration };
     const state: ConnectionState = {
       connection,
+      group,
       status: "active",
       closeKind: "none",
       lastAcceptedSeq: 0,
       requests: new Map(),
       goAwaySent: false,
       goAwayInFlight: false,
+      goAwayLastAcceptedSeq: null,
+      goAwayDrainEpoch: null,
       closeInFlight: false,
       expired: false,
+      deadlineMs: null,
     };
     this.connections.set(id, state);
+    let members = this.groups.get(group);
+    if (!members) {
+      members = new Set();
+      this.groups.set(group, members);
+    }
+    members.add(id);
     this.stats.connectionsTotal += 1;
     return { ok: true, connection };
   }
 
   /**
    * 在一条已接纳连接内接纳一个 RPC。
-   * 排空开始后原子拒绝，并在拒绝结果中带回该连接最后已接纳序号。
+   * 全局排空或该连接所属组排空后原子拒绝，并在拒绝结果中带回该连接最后已接纳序号。
    */
   acceptRequest(id: string, handler: RequestHandler): AcceptRequestResult {
+    const conn = this.connections.get(id);
     // 同步状态翻转后，draining 检查与 lastAcceptedSeq 读取之间不会插入排空，
     // 因此“是否越过接纳边界”是原子判定。
-    if (this.draining) {
-      const conn = this.connections.get(id);
+    if (this.draining || (conn && this.groupDeadlines.has(conn.group))) {
       return {
         ok: false,
         reason: conn ? "draining" : "unknownConnection",
@@ -108,7 +132,6 @@ export class DrainCoordinator {
         lastAcceptedSeq: conn ? conn.lastAcceptedSeq : 0,
       };
     }
-    const conn = this.connections.get(id);
     if (!conn) {
       return {
         ok: false,
@@ -326,52 +349,177 @@ export class DrainCoordinator {
   // ---------------------------------------------------------------- 排空
 
   /**
-   * 开始/重复排空。
-   * @param graceMs 宽限毫秒数；重复调用时只允许缩短最终期限（取更早者）。
-   * @returns 本次/当前生效的绝对截止时间。
+   * 开始/重复全局排空。
+   *
+   * 首次调用原子翻转全局接纳边界（新连接与新 RPC 同时停止），并对所有尚未排空的
+   * 连接发出 GOAWAY；已经被组级排空覆盖的连接不重复通知，继续绑定原接纳边界与
+   * 连接代次。重复调用只允许缩短全局期限；每条连接的生效期限取组期限与全局期限
+   * 中的更早者。
+   * @param graceMs 宽限毫秒数。
+   * @returns 当前所有在期连接中最早的生效绝对截止时间；无在期连接时返回全局期限。
    */
   drain(graceMs: number): number {
     const target = this.now() + Math.max(0, graceMs);
-    let timerDirty = false;
     if (!this.draining) {
       // 原子边界：一次同步翻转同时停止新连接与新 RPC 接纳。
       this.draining = true;
       this.drainEpoch += 1;
-      this.deadlineMs = target;
-      timerDirty = true;
+      this.globalDeadlineMs = target;
       for (const conn of this.connections.values()) {
+        this.applyConnectionDeadline(conn);
         this.sendGoAway(conn);
       }
       // 空闲连接在 GOAWAY 落定后即可优雅关闭。
       for (const conn of this.connections.values()) {
         this.maybeGracefulClose(conn);
       }
-    } else if (this.deadlineMs === null || target < this.deadlineMs) {
-      // 重复排空只能缩短最终期限：缩短后必须按新期限重新调度定时器。
-      this.deadlineMs = target;
-      timerDirty = true;
-    }
-    if (timerDirty) {
-      if (this.timer !== null) {
-        this.scheduler.clearTimeout(this.timer);
-        this.timer = null;
+    } else if (this.globalDeadlineMs === null || target < this.globalDeadlineMs) {
+      // 重复全局排空只能缩短最终期限：缩短后逐连接取更早者并重排定时器。
+      this.globalDeadlineMs = target;
+      for (const conn of this.connections.values()) {
+        this.applyConnectionDeadline(conn);
       }
-      this.scheduleTimer();
     }
+    this.rescheduleTimer();
     this.afterMutation();
-    return this.deadlineMs!;
+    return this.earliestEffectiveDeadline() ?? this.globalDeadlineMs!;
+  }
+
+  /**
+   * 按组排空：同步停止该组新连接与新 RPC 的接纳，其他组继续正常接流量。
+   *
+   * 仅对组成员连接发出 GOAWAY，通知边界为各连接**当前最后已接纳序号**并在首次
+   * 通知时冻结；已接纳的排队请求与待写尾块仍按既有生命周期结算。重复组排空只
+   * 允许缩短该组期限。后续全局排空覆盖同一连接时，生效期限取两者更早者，且不
+   * 会重复发出 GOAWAY。
+   * @param group 连接组（与 {@link acceptConnection} 的 group 对应）。
+   * @param graceMs 宽限毫秒数。
+   */
+  drainGroup(group: string, graceMs: number): GroupDrainResult {
+    const target = this.now() + Math.max(0, graceMs);
+    const previous = this.groupDeadlines.get(group);
+    if (previous === undefined) {
+      // 原子边界：组标记翻转后，同组新连接与新 RPC 在同一次同步调用后即被拒绝。
+      this.drainEpoch += 1;
+      this.groupDeadlines.set(group, target);
+    } else if (target < previous) {
+      // 重复组排空只能缩短期限。
+      this.groupDeadlines.set(group, target);
+    }
+
+    let touched = 0;
+    const members = this.groups.get(group);
+    if (members) {
+      for (const id of members) {
+        const conn = this.connections.get(id);
+        if (!conn || conn.status === "closed") continue;
+        touched += 1;
+        this.applyConnectionDeadline(conn);
+        this.sendGoAway(conn);
+        this.maybeGracefulClose(conn);
+      }
+    }
+    this.rescheduleTimer();
+    this.afterMutation();
+    return {
+      group,
+      drainEpoch: this.drainEpoch,
+      deadlineMs: this.groupDeadlines.get(group)!,
+      connections: touched,
+    };
+  }
+
+  /**
+   * 计算并写入单连接的生效截止时间：组期限与全局期限取更早者；
+   * 只允许缩短，已到期（expired）的连接不再参与调度。
+   */
+  private applyConnectionDeadline(conn: ConnectionState): void {
+    if (conn.expired || conn.status === "closed") return;
+    const groupDeadline = this.groupDeadlines.get(conn.group) ?? null;
+    const candidates = [groupDeadline, this.globalDeadlineMs].filter(
+      (v): v is number => v !== null,
+    );
+    if (candidates.length === 0) return;
+    const target = Math.min(...candidates);
+    if (conn.deadlineMs === null || target < conn.deadlineMs) {
+      conn.deadlineMs = target;
+    }
+  }
+
+  /** 当前仍在期（未到期、未关闭）连接中的最早生效期限。 */
+  private earliestEffectiveDeadline(): number | null {
+    let earliest: number | null = null;
+    for (const conn of this.connections.values()) {
+      if (conn.expired || conn.status === "closed" || conn.deadlineMs === null) continue;
+      if (earliest === null || conn.deadlineMs < earliest) earliest = conn.deadlineMs;
+    }
+    return earliest;
+  }
+
+  /**
+   * 统一的截止定时器：始终只调度一个 job，触发时刻为所有在期连接的最早生效期限。
+   * 组级与全局期限共存时，到期只过期到达期限的连接，其余连接等待下一次调度。
+   */
+  private rescheduleTimer(): void {
+    if (this.timer !== null) {
+      this.scheduler.clearTimeout(this.timer);
+      this.timer = null;
+    }
+    const earliest = this.earliestEffectiveDeadline();
+    if (earliest === null) return;
+    const ms = Math.max(0, earliest - this.now());
+    this.timer = this.scheduler.setTimeout(() => this.onTimer(), ms);
+  }
+
+  private onTimer(): void {
+    this.timer = null;
+    const nowMs = this.now();
+    // 可能有多个连接期限相同（同一次组/全局排空），本轮一并过期。
+    for (const conn of [...this.connections.values()]) {
+      if (conn.expired || conn.status === "closed" || conn.deadlineMs === null) continue;
+      if (conn.deadlineMs <= nowMs) {
+        this.expireConnection(conn);
+      }
+    }
+    // 剩余在期连接（更晚的组/全局期限）重新调度。
+    this.rescheduleTimer();
+    this.afterMutation();
+  }
+
+  /** 单连接最终期限到期：取消残留执行并请求强制关闭该连接的传输。 */
+  private expireConnection(conn: ConnectionState): void {
+    // 标记到期：后续任何终态/写出落定都不再触发优雅关闭。
+    conn.expired = true;
+    conn.deadlineMs = null;
+    for (const rs of conn.requests.values()) {
+      if (rs.terminal === null) {
+        // 队列中与执行中的残留请求统一取消（abort），并请求强制关闭。
+        this.setTerminal(conn, rs, "cancelled");
+        if (!rs.abort.signal.aborted) rs.abort.abort(new Error("drain deadline exceeded"));
+      }
+    }
+    if (conn.status !== "closed") {
+      this.forceClose(conn);
+    }
   }
 
   private sendGoAway(conn: ConnectionState): void {
     if (conn.goAwaySent || conn.goAwayInFlight) return;
+    // 首次尝试即冻结接纳边界与排清代次：后续全局排空、适配器失败后的重试
+    // （retryGoAway 或后续排空触发）都继续绑定原边界；连接代次由
+    // conn.connection 身份本身携带，代次守卫拦截旧代次回调。
+    if (conn.goAwayLastAcceptedSeq === null) {
+      conn.goAwayLastAcceptedSeq = conn.lastAcceptedSeq;
+      conn.goAwayDrainEpoch = this.drainEpoch;
+    }
     conn.goAwayInFlight = true;
     this.fireAndForget(
       this.invokeTransport(
         () =>
           this.transport.sendGoAway({
             connection: conn.connection,
-            lastAcceptedSeq: conn.lastAcceptedSeq,
-            drainEpoch: this.drainEpoch,
+            lastAcceptedSeq: conn.goAwayLastAcceptedSeq!,
+            drainEpoch: conn.goAwayDrainEpoch!,
           }),
         () => {
           const live = this.liveConnection(conn.connection);
@@ -384,7 +532,8 @@ export class DrainCoordinator {
           this.maybeGracefulClose(live);
         },
         () => {
-          // GOAWAY 发送失败：复位在途标志，允许 retryGoAway/后续状态变更重试。
+          // GOAWAY 发送失败：仅复位在途标志；冻结的边界/代次保留，
+          // 重试时继续绑定原接纳边界与原排清代次。
           const live = this.liveConnection(conn.connection);
           if (live === conn) live.goAwayInFlight = false;
         },
@@ -392,50 +541,22 @@ export class DrainCoordinator {
     );
   }
 
-  /** 重试发送失败的 GOAWAY（幂等：已成功则无操作）。 */
+  /** 重试发送失败的 GOAWAY（幂等：已成功则无操作；重试继续绑定原接纳边界）。 */
   retryGoAway(id: string): void {
     const conn = this.connections.get(id);
     if (!conn) throw new UnknownConnectionError(id);
     this.sendGoAway(conn);
   }
 
-  private scheduleTimer(): void {
-    if (this.timer !== null || this.deadlineMs === null) return;
-    const ms = Math.max(0, this.deadlineMs - this.now());
-    this.timer = this.scheduler.setTimeout(() => this.expire(), ms);
-  }
-
-  /** 最终期限到期：取消残留执行并请求强制关闭传输。 */
-  private expire(): void {
-    this.timer = null;
-    if (!this.draining) return;
-    this.deadlineMs = null;
-
-    for (const conn of [...this.connections.values()]) {
-      // 标记到期：后续任何终态/写出落定都不再触发优雅关闭。
-      conn.expired = true;
-      for (const rs of conn.requests.values()) {
-        if (rs.terminal === null) {
-          // 队列中与执行中的残留请求统一取消（abort），并请求强制关闭。
-          this.setTerminal(conn, rs, "cancelled");
-          if (!rs.abort.signal.aborted) rs.abort.abort(new Error("drain deadline exceeded"));
-        }
-      }
-      if (conn.status !== "closed") {
-        this.forceClose(conn);
-      }
-    }
-    this.afterMutation();
-  }
-
   // ---------------------------------------------------------------- 关闭
 
   /**
-   * 优雅关闭条件：已排空（GOAWAY 已发出且不在途）、所有请求都已进入唯一终态、
-   * 且没有未完成的写出。handler 返回但尾块未写完时不会关闭。
+   * 优雅关闭条件：该连接已被组级或全局排空覆盖（GOAWAY 已发出且不在途）、
+   * 所有请求都已进入唯一终态、且没有未完成的写出。
+   * handler 返回但尾块未写完时不会关闭。
    */
   private maybeGracefulClose(conn: ConnectionState): void {
-    if (!this.draining) return;
+    if (!this.isConnectionDraining(conn)) return;
     if (conn.expired) return; // 已到期的连接只允许强制关闭。
     if (conn.status !== "active") return;
     if (!conn.goAwaySent || conn.goAwayInFlight) return;
@@ -568,14 +689,15 @@ export class DrainCoordinator {
       this.stats.connectionsTotal > 0 &&
       this.stats.connectionsClosed === this.stats.connectionsTotal;
     const fullyCleaned =
-      this.draining &&
+      this.anyDrainActive() &&
       allConnectionsClosed &&
       executionsPending === 0 &&
       this.stats.transportOpsInFlight === 0;
     return {
       draining: this.draining,
       drainEpoch: this.drainEpoch,
-      deadlineMs: this.deadlineMs,
+      deadlineMs: this.globalDeadlineMs,
+      drainedGroups: Object.fromEntries(this.groupDeadlines),
       connectionsTotal: this.stats.connectionsTotal,
       connectionsClosed: this.stats.connectionsClosed,
       allConnectionsClosed,
@@ -604,6 +726,7 @@ export class DrainCoordinator {
     }
     return {
       connection: conn.connection,
+      group: conn.group,
       status: conn.status,
       lastAcceptedSeq: conn.lastAcceptedSeq,
       queued,
@@ -669,14 +792,26 @@ export class DrainCoordinator {
       }
     }
     this.connections.clear();
+    this.groups.clear();
+    this.groupDeadlines.clear();
     this.draining = false;
-    this.deadlineMs = null;
+    this.globalDeadlineMs = null;
     this.drainEpoch += 1;
     Object.assign(this.stats, createStats());
     this.afterMutation();
   }
 
   // ---------------------------------------------------------------- 内部工具
+
+  /** 该连接是否已被任何一级排空（组级或全局）覆盖。 */
+  private isConnectionDraining(conn: ConnectionState): boolean {
+    return this.draining || this.groupDeadlines.has(conn.group);
+  }
+
+  /** 是否存在任一活跃排空（全局或至少一个组）。 */
+  private anyDrainActive(): boolean {
+    return this.draining || this.groupDeadlines.size > 0;
+  }
 
   private liveConnection(id: ConnectionId): ConnectionState | null {
     const conn = this.connections.get(id.id);
@@ -696,7 +831,7 @@ export class DrainCoordinator {
 
   private isFullyCleaned(): boolean {
     return (
-      this.draining &&
+      this.anyDrainActive() &&
       this.stats.connectionsTotal > 0 &&
       this.stats.connectionsClosed === this.stats.connectionsTotal &&
       this.countPendingExecutions() === 0 &&
@@ -709,11 +844,11 @@ export class DrainCoordinator {
     this.connectionWaiters.reevaluate();
     this.executionWaiters.reevaluate();
     this.cleanedWaiters.reevaluate();
-    // 自然完成（宽限期内全部优雅关闭且无在途操作）后撤销截止定时器。
+    // 自然完成（宽限期内全部优雅关闭且无在途操作）后撤销截止定时器；
+    // 记录的全局/组期限保留用于对账，不再驱动任何动作。
     if (this.isFullyCleaned() && this.timer !== null) {
       this.scheduler.clearTimeout(this.timer);
       this.timer = null;
-      this.deadlineMs = null;
     }
   }
 }

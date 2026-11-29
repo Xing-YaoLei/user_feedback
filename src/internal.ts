@@ -10,6 +10,8 @@ import type {
 /** 模块内部的连接状态（不对外暴露可变部分）。 */
 export interface ConnectionState {
   connection: ConnectionId;
+  /** 接纳时确定的连接组（不可变）；按组排空只影响同组连接。 */
+  group: string;
   status: "active" | "closing" | "closed";
   closeKind: "none" | "graceful" | "force";
   /** 连接内最后已接纳序号（接纳过程中持续推进，排空开始时冻结）。 */
@@ -17,9 +19,18 @@ export interface ConnectionState {
   requests: Map<number, RequestState>;
   goAwaySent: boolean;
   goAwayInFlight: boolean;
+  /** 首次 GOAWAY 冻结的接纳边界；重复通知继续绑定该值。 */
+  goAwayLastAcceptedSeq: number | null;
+  /** 首次 GOAWAY 所属排清代次；重复通知继续绑定原代次。 */
+  goAwayDrainEpoch: number | null;
   closeInFlight: boolean;
   /** 最终期限已到期：该连接只允许强制关闭，不再走优雅关闭路径。 */
   expired: boolean;
+  /**
+   * 该连接当前生效的绝对截止时间：组排空期限与全局排空期限取更早者。
+   * null 表示尚无任何排空期限覆盖本连接。
+   */
+  deadlineMs: number | null;
 }
 
 /** 模块内部的请求状态。 */

@@ -15,10 +15,14 @@
 保证：
 
 - 开始排空时**原子**停止接纳新连接与新 RPC（一次同步翻转，两个维度同时关闭）；
-- 按各连接**最后已接纳序号**发出 GOAWAY 停止接纳通知；
+- 连接在**接纳时确定连接组**，支持**按组排空**：组排空只同步停止该组的新连接与新 RPC，
+  其他组继续正常接流量；后续还可发起覆盖所有连接的**全局排空**；
+- 按各连接**最后已接纳序号**发出 GOAWAY 停止接纳通知，首次通知即冻结接纳边界、
+  排清代次与连接代次；后续全局排空或失败重试的重复通知继续绑定原边界与原代次；
 - 边界之前已接纳的请求（**含仍在队列中的**）继续执行，边界之后的请求拿到**明确拒绝**；
 - **处理函数返回不等于响应完成**：必须执行退出 **且** 尾块 `end()` 落定才允许优雅关闭连接；
-- 重复排空请求**只允许缩短**最终期限；到期取消所有残留执行（abort）并请求**强制关闭**传输；
+- 组期限与全局期限在**连接级取更早者**；重复排空（组或全局）**只允许缩短**最终期限；
+  到期取消所有残留执行（abort）并请求**强制关闭**传输；
 - 每个请求整个生命周期只保留**一个终态**（completed / failed / cancelled / forceClosed）；
 - 进度查询分别反映**连接关闭**与**后台执行清理**两个维度；适配器尚未退出时绝不宣称全部清理；
 - **代次守卫**：旧连接迟到的写出/关闭回调不能扣减新代次的任何计数。
@@ -41,16 +45,28 @@ test/
   generation-guard.test.ts    代次守卫与迟到回调
   interleave.test.ts          接纳/排空/最后一块写出的交错场景
   adapter-failure.test.ts     适配器 reject 的计数回退与重试
+  group-drain.test.ts         接纳时定组、按组排空、组/全局期限取更早者、重复通知绑定原边界
   real-timer.test.ts          默认调度器（真实定时器）端到端
 ```
 
 ## 核心模型
 
-### 身份
+### 身份与连接组
 
 - `ConnectionId = { id, generation }`：连接逻辑标识 + 单调递增代次。
 - `RequestId = { connection: ConnectionId, seq }`：连接内 `seq` 从 1 递增。
-- `drainEpoch`：每次开始排空递增，GOAWAY 通知携带该值。
+- 连接组在 `acceptConnection(id, group)` **接纳时确定且不可变**（默认组为 `"default"`），
+  用于按组排空；`drainEpoch` 在每次开始全局或按组排空时递增，GOAWAY 通知携带该值。
+
+### 两级排空与期限
+
+- `drainGroup(group, graceMs)`：同步停止该组新连接与新 RPC，仅对组成员发 GOAWAY，
+  其他组不受影响；重复调用只缩短该组期限。
+- `drain(graceMs)`：全局排空，停止所有新连接/新 RPC；已被组排空通知过的连接不重复发 GOAWAY。
+- 每条连接维护自己的生效期限，取**组期限与全局期限的更早者**，只缩不延；
+  统一的单定时器始终对准所有在期连接的最早期限，到期只过期对应连接。
+- 首次 GOAWAY 即冻结该连接的接纳边界（最后已接纳序号）、`drainEpoch`，连接代次由
+  `ConnectionId` 携带；之后的自动重发、`retryGoAway()` 等重复通知都继续绑定原值。
 
 ### 请求终态（四选一，只落定一次）
 
@@ -95,8 +111,8 @@ import { createCoordinator } from "./src/index.ts";
 
 const coord = createCoordinator(myTransportAdapter);
 
-// 接纳
-const conn = coord.acceptConnection("conn-1");
+// 接纳（第二个参数为连接组，接纳时确定，默认 "default"）
+const conn = coord.acceptConnection("conn-1", "group-a");
 if (conn.ok) {
   const req = coord.acceptRequest("conn-1", async (ctx) => {
     await ctx.write("chunk");
@@ -105,10 +121,14 @@ if (conn.ok) {
   if (!req.ok) throw new Error(`rejected at seq ${req.lastAcceptedSeq}`);
 }
 
-// 开始排空（宽限 5000ms）；重复调用只会把期限缩得更早
-coord.drain(5000);
+// 先按组排空（宽限 5000ms）：只影响 group-a，其他组继续接纳
+coord.drainGroup("group-a", 5000);
 
-// 双维度进度
+// 随后可全局排空（宽限 2000ms）：每条连接取两个期限中更早的一个；
+// 已通知过的连接不重复发 GOAWAY，重复通知继续绑定原接纳边界与连接代次。
+coord.drain(2000);
+
+// 双维度进度（drainedGroups 反映各组级期限）
 coord.getStatus();
 await coord.waitUntilConnectionsClosed();
 await coord.waitUntilExecutionsSettled();

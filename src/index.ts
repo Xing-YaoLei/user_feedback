@@ -22,6 +22,7 @@ export type {
   DrainStatus,
   ExecutionAdapter,
   GoAwayNotice,
+  GroupDrainResult,
   RejectedConnection,
   RejectedRequest,
   RequestContext,
