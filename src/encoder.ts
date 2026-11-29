@@ -72,6 +72,8 @@ export interface EncoderMetrics {
   receivedBlockAcks: number;
   duplicateAcksIgnored: number;
   staleAcksIgnored: number;
+  /** How many times `setDictionaryCapacity` was called. */
+  capacityReductions: number;
 }
 
 export interface EncoderProtectionReport {
@@ -101,6 +103,37 @@ export interface AckApplyResult {
   applied: boolean;
   type: "entry-ack" | "block-ack" | "ignored";
   reason?: string;
+}
+
+/**
+ * Encoder-side view of an online dictionary shrink.
+ *
+ * A shrink is requested with `setDictionaryCapacity`.  Entries that nothing
+ * references are reclaimed at once; entries that a not-yet-decided block still
+ * references are reclaimed as soon as that block is acknowledged as decoded or
+ * abandoned.  Until then the encoder may hold more than the new capacity, and
+ * every new request falls back to literal fields so it neither grows the
+ * dictionary nor keeps a doomed entry alive.
+ */
+export interface EncoderShrinkStatus {
+  capacity: number;
+  dictionaryBytes: number;
+  withinCapacity: boolean;
+  /** Eviction instructions produced by reclamation but not yet taken by a caller. */
+  pendingDictionaryFrames: number;
+  /** Blocks that were outstanding when the shrink started and still hold references. */
+  watchedBlockIds: number[];
+  /** The watched blocks that are still undecided. */
+  outstandingWatchedBlockIds: number[];
+  /** Bytes held by entries an undecided block still references. */
+  protectedBytes: number;
+  /**
+   * True only when the encoder is within the new capacity, every reclamation
+   * instruction has been handed to the transport, and every block that was in
+   * flight at shrink time has been decoded or abandoned.  The peer-side
+   * portion of the condition is combined by `TwoChannelLink.shrinkStatus`.
+   */
+  complete: boolean;
 }
 
 interface EncoderEntry {
@@ -160,7 +193,7 @@ function validateInteger(value: unknown, what: string, minimum: number): void {
  *    references that are cheaper than their literal encoding.
  */
 export class MetadataEncoder {
-  readonly #maxDictionaryBytes: number;
+  #maxDictionaryBytes: number;
   readonly #maxSlots: number | undefined;
   readonly #peerMaxBlockedBlocks: number;
   readonly #onFrame: ((channel: FrameChannel, frame: Uint8Array) => void) | undefined;
@@ -175,6 +208,10 @@ export class MetadataEncoder {
   #dictionaryBytes = 0;
   #tick = 0;
   #nextBlockId = 1;
+  /** Evictions produced by shrink reclamation, awaiting transport pickup. */
+  #pendingReclaimFrames: Uint8Array[] = [];
+  /** Blocks outstanding when the most recent shrink was requested. */
+  #shrinkWatchedBlockIds: number[] = [];
 
   #stats = {
     blocksEncoded: 0,
@@ -190,6 +227,7 @@ export class MetadataEncoder {
     receivedBlockAcks: 0,
     duplicateAcksIgnored: 0,
     staleAcksIgnored: 0,
+    capacityReductions: 0,
   };
 
   constructor(options: EncoderOptions) {
@@ -228,6 +266,74 @@ export class MetadataEncoder {
 
   get peerMaxBlockedBlocks(): number {
     return this.#peerMaxBlockedBlocks;
+  }
+
+  /**
+   * Lowers (or raises) the dictionary byte budget while blocks are in flight.
+   *
+   * Lowering the budget is an online operation: entries nothing references are
+   * evicted immediately on the dictionary channel, entries still referenced by
+   * an undecided block are reclaimed the moment that block is decoded or
+   * abandoned, and in the meantime every new request uses literal fields.
+   * Returns the eviction frames that are immediately available; a caller that
+   * does not take them will see them attached to the next encoded block.
+   */
+  setDictionaryCapacity(maxDictionaryBytes: number): Uint8Array[] {
+    validateInteger(maxDictionaryBytes, "maxDictionaryBytes", 0);
+    this.#maxDictionaryBytes = maxDictionaryBytes;
+    // Every new shrink request starts a fresh watch: blocks decided before it
+    // are irrelevant, blocks still holding references must be accounted for.
+    this.#shrinkWatchedBlockIds = [];
+    for (const block of this.#blocks.values()) {
+      // Only a block that actually holds references can keep an entry alive;
+      // an all-literal block has nothing to release.
+      if (!block.acknowledged && block.refs.size > 0) {
+        this.#shrinkWatchedBlockIds.push(block.blockId);
+      }
+    }
+    this.#reclaim();
+    const frames = this.drainReclaimFrames();
+    this.#stats.capacityReductions += 1;
+    return frames;
+  }
+
+  /**
+   * Encoder half of the shrink completion contract: within the new budget,
+   * no reclamation instruction left undelivered, and every block that was in
+   * flight when the shrink was requested has since been decoded or abandoned.
+   * The link combines this with the peer's occupancy and its own delivery
+   * state; neither half alone means the shrink finished.
+   */
+  shrinkStatus(): EncoderShrinkStatus {
+    let protectedBytes = 0;
+    for (const entry of this.#entriesBySlot.values()) {
+      if (entry.protectedBy.size > 0) protectedBytes += entry.byteCost;
+    }
+    const outstandingWatchedBlockIds = this.#shrinkWatchedBlockIds
+      .filter((blockId) => {
+        const block = this.#blocks.get(blockId);
+        return block !== undefined && !block.acknowledged;
+      })
+      .sort((a, b) => a - b);
+    const withinCapacity = this.#dictionaryBytes <= this.#maxDictionaryBytes;
+    return {
+      capacity: this.#maxDictionaryBytes,
+      dictionaryBytes: this.#dictionaryBytes,
+      withinCapacity,
+      pendingDictionaryFrames: this.#pendingReclaimFrames.length,
+      watchedBlockIds: [...this.#shrinkWatchedBlockIds].sort((a, b) => a - b),
+      outstandingWatchedBlockIds,
+      protectedBytes,
+      complete:
+        withinCapacity &&
+        this.#pendingReclaimFrames.length === 0 &&
+        outstandingWatchedBlockIds.length === 0,
+    };
+  }
+
+  /** True when occupancy is above the current budget (a shrink is settling). */
+  get overCapacity(): boolean {
+    return this.#dictionaryBytes > this.#maxDictionaryBytes;
   }
 
   get blockedBlockCount(): number {
@@ -270,7 +376,11 @@ export class MetadataEncoder {
       acknowledged: false,
     };
     this.#blocks.set(blockId, block);
+    const shrinking = this.#shrinkInEffect();
 
+    // Evictions released by a shrink since the last request ride along, before
+    // anything this block inserts, so the peer drops the doomed entry first.
+    const reclaimedFrames = this.drainReclaimFrames();
     const dictionaryFrames: Uint8Array[] = [];
     const fields: EncodableBlockField[] = [];
     let literalEquivalentBytes =
@@ -288,7 +398,11 @@ export class MetadataEncoder {
       const existing = this.#lookup(key, value);
       if (existing !== undefined) {
         const refCost = referenceFieldByteLength(existing.slot, existing.generation);
-        if (refCost < literalCost && this.#mayReference(block, existing)) {
+        if (
+          !shrinking &&
+          refCost < literalCost &&
+          this.#mayReference(block, existing)
+        ) {
           existing.lastUsedTick = this.#nextTick();
           fields.push({
             kind: "reference",
@@ -317,7 +431,7 @@ export class MetadataEncoder {
         savingsPerUse > 0 &&
         knownUses * savingsPerUse > admission.insertCost;
 
-      if (paysBack && this.#mayReference(block, undefined)) {
+      if (paysBack && !shrinking && this.#mayReference(block, undefined)) {
         const allocated = this.#allocateEntry(key, value, dictionaryFrames);
         if (allocated !== undefined) {
           fields.push({
@@ -338,7 +452,8 @@ export class MetadataEncoder {
     const blockFrame = encodeRequestBlockFrame({ blockId, fields });
     this.#emit("block", blockFrame);
 
-    const dictionaryByteLength = dictionaryFrames.reduce(
+    const allDictionaryFrames = [...reclaimedFrames, ...dictionaryFrames];
+    const dictionaryByteLength = allDictionaryFrames.reduce(
       (sum, frame) => sum + frame.byteLength,
       0,
     );
@@ -348,7 +463,7 @@ export class MetadataEncoder {
     return {
       blockId,
       blockFrame,
-      dictionaryFrames,
+      dictionaryFrames: allDictionaryFrames,
       blockByteLength: blockFrame.byteLength,
       dictionaryByteLength,
       totalByteLength: blockFrame.byteLength + dictionaryByteLength,
@@ -458,6 +573,87 @@ export class MetadataEncoder {
     return this.#tick;
   }
 
+  /**
+   * A shrink is still settling while occupancy is above the current budget.
+   * During that window new references are suppressed so nothing new pins an
+   * entry the shrink has to reclaim.
+   */
+  #shrinkInEffect(): boolean {
+    return this.#dictionaryBytes > this.#maxDictionaryBytes;
+  }
+
+  /**
+   * Eviction frames produced by reclamation after the initial shrink request
+   * (typically when a block acknowledgement releases the last reference to an
+   * over-budget entry).  The transport must deliver these on the dictionary
+   * channel; they are also attached to the next encoded block.
+   */
+  drainReclaimFrames(): Uint8Array[] {
+    const frames = this.#pendingReclaimFrames;
+    this.#pendingReclaimFrames = [];
+    return frames;
+  }
+
+  get pendingReclaimFrameCount(): number {
+    return this.#pendingReclaimFrames.length;
+  }
+
+  /**
+   * Reclaims unreferenced entries until occupancy fits the budget.  Referenced
+   * entries are skipped: they are reclaimed later, from `#releaseReferences`,
+   * once the block holding them is decided.  Evictions are queued rather than
+   * emitted because no request block is in scope; the next `encode` hands them
+   * to the caller on the dictionary channel.
+   */
+  #reclaim(): void {
+    if (this.#dictionaryBytes <= this.#maxDictionaryBytes) return;
+    const candidates: EncoderEntry[] = [];
+    for (const entry of this.#entriesBySlot.values()) {
+      if (entry.protectedBy.size > 0) continue;
+      candidates.push(entry);
+    }
+    candidates.sort((a, b) => a.lastUsedTick - b.lastUsedTick);
+    for (const candidate of candidates) {
+      if (this.#dictionaryBytes <= this.#maxDictionaryBytes) break;
+      this.#emitReclaimEviction(candidate);
+    }
+  }
+
+  #emitReclaimEviction(entry: EncoderEntry): void {
+    const frame = encodeEvictFrame({ slot: entry.slot, generation: entry.generation });
+    this.#removeEntry(entry);
+    this.#pendingReclaimFrames.push(frame);
+    this.#stats.evictedEntries += 1;
+    this.#emit("dictionary", frame);
+  }
+
+  /**
+   * After a block is decided, entries it was the last protector of become
+   * reclaimable.  When a shrink is settling, this is where the overdue
+   * evictions are produced and queued for the transport.
+   */
+  #releaseReferences(block: EncoderBlockRecord): void {
+    const released: EncoderEntry[] = [];
+    for (const ref of block.refs.values()) {
+      const entry = this.#entriesBySlot.get(ref.slot);
+      if (entry === undefined || entry.generation !== ref.generation) continue;
+      const remaining = (entry.protectedBy.get(block.blockId) ?? 0) - ref.count;
+      if (remaining > 0) {
+        entry.protectedBy.set(block.blockId, remaining);
+        continue;
+      }
+      entry.protectedBy.delete(block.blockId);
+      if (entry.protectedBy.size === 0) released.push(entry);
+    }
+    // Protect entries reclaimed below from being seen as candidates twice.
+    for (const entry of released) {
+      if (this.#dictionaryBytes <= this.#maxDictionaryBytes) break;
+      if (this.#entriesBySlot.get(entry.slot) !== entry) continue;
+      if (entry.protectedBy.size > 0) continue;
+      this.#emitReclaimEviction(entry);
+    }
+  }
+
   #priorObservations(key: string, value: string): number {
     return this.#observations.get(key)?.get(value) ?? 0;
   }
@@ -550,6 +746,11 @@ export class MetadataEncoder {
    * Allocates a slot with a fresh generation for `key`/`value`, evicting only
    * unprotected entries.  Returns undefined when the entry cannot fit or no
    * space can be reclaimed, in which case the caller emits a literal.
+   *
+   * Unreferenced entries over the shrink budget are usually already reclaimed
+   * by `setDictionaryCapacity`; it can still happen that a decision released
+   * references while the budget was met and the block being encoded is what
+   * needs room, so victims are taken from the same pool.
    */
   #allocateEntry(
     key: string,
@@ -687,13 +888,7 @@ export class MetadataEncoder {
     // Release exactly once, and only for the exact slot generation this block
     // referenced.  A slot that has since been reused has a different
     // generation, so the entry now living there is untouched.
-    for (const ref of block.refs.values()) {
-      const entry = this.#entriesBySlot.get(ref.slot);
-      if (entry === undefined || entry.generation !== ref.generation) continue;
-      const remaining = (entry.protectedBy.get(block.blockId) ?? 0) - ref.count;
-      if (remaining > 0) entry.protectedBy.set(block.blockId, remaining);
-      else entry.protectedBy.delete(block.blockId);
-    }
+    this.#releaseReferences(block);
     return { applied: true, type: "block-ack" };
   }
 }

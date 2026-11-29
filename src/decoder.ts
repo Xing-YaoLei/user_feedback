@@ -84,6 +84,13 @@ export interface DecoderMetrics {
   deferredEvictions: number;
 }
 
+/** Decoder-side view of an online dictionary shrink. */
+export interface DecoderShrinkStatus {
+  capacity: number;
+  dictionaryBytes: number;
+  withinCapacity: boolean;
+}
+
 interface DecoderEntry {
   slot: number;
   generation: number;
@@ -121,7 +128,7 @@ function pairKey(slot: number, generation: number): string {
  * abandoned, then applied.
  */
 export class MetadataDecoder {
-  readonly #maxDictionaryBytes: number | undefined;
+  #maxDictionaryBytes: number | undefined;
   readonly #maxBlockedBlocks: number;
   readonly #overLimitPolicy: "abandon" | "allow";
   readonly #autoAck: boolean;
@@ -197,6 +204,32 @@ export class MetadataDecoder {
   /** Blocked-block allowance this decoder advertises to its encoder. */
   get advertisedMaxBlockedBlocks(): number {
     return this.#maxBlockedBlocks;
+  }
+
+  /**
+   * Applies a capacity change announced by the encoder.  The decoder never
+   * evicts on its own authority — evictions arrive as explicit instructions —
+   * but it reports whether its occupancy already fits the new budget, so the
+   * caller can tell when both sides have converged.
+   */
+  setDictionaryCapacity(maxDictionaryBytes: number): void {
+    if (
+      typeof maxDictionaryBytes !== "number" ||
+      !Number.isSafeInteger(maxDictionaryBytes) ||
+      maxDictionaryBytes < 0
+    ) {
+      throw new RangeError("maxDictionaryBytes must be a non-negative integer");
+    }
+    this.#maxDictionaryBytes = maxDictionaryBytes;
+  }
+
+  shrinkStatus(): DecoderShrinkStatus {
+    const capacity = this.#maxDictionaryBytes ?? Number.POSITIVE_INFINITY;
+    return {
+      capacity,
+      dictionaryBytes: this.#dictionaryBytes,
+      withinCapacity: this.#dictionaryBytes <= capacity,
+    };
   }
 
   /** Same value under a plainer name, for wiring into the encoder. */

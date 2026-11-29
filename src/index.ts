@@ -44,6 +44,7 @@ export type {
   EncoderMetrics,
   EncoderProtectionReport,
   EncoderEntrySnapshot,
+  EncoderShrinkStatus,
   AckApplyResult,
 } from "./encoder.ts";
 
@@ -55,10 +56,11 @@ export type {
   ProtectedSlotReport,
   DeferredEvictionReport,
   DecoderMetrics,
+  DecoderShrinkStatus,
 } from "./decoder.ts";
 
 export { TwoChannelLink } from "./link.ts";
-export type { LinkOptions, DeliveryResult } from "./link.ts";
+export type { LinkOptions, DeliveryResult, LinkShrinkStatus } from "./link.ts";
 
 import { MetadataEncoder, type EncoderOptions } from "./encoder.ts";
 import { MetadataDecoder, type DecoderOptions } from "./decoder.ts";

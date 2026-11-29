@@ -20,6 +20,27 @@ export interface DeliveryResult {
 }
 
 /**
+ * Combined shrink state across both endpoints and the transport.
+ *
+ * A shrink is only complete when the encoder is inside the new budget, the
+ * decoder's own occupancy is inside it too, every reclamation eviction has
+ * been delivered, and every old block that was in flight when the shrink was
+ * requested has been decoded or abandoned.
+ */
+export interface LinkShrinkStatus {
+  capacity: number;
+  encoderBytes: number;
+  decoderBytes: number;
+  encoderWithinCapacity: boolean;
+  decoderWithinCapacity: boolean;
+  /** Reclamation frames still queued on the dictionary channel. */
+  pendingDictionaryFrames: number;
+  /** Old blocks (outstanding at shrink time) the encoder still waits on. */
+  outstandingWatchedBlockIds: number[];
+  complete: boolean;
+}
+
+/**
  * A caller-side adapter that models the transport: two independent FIFO
  * channels plus a feedback path.
  *
@@ -115,6 +136,52 @@ export class TwoChannelLink {
     };
   }
 
+  /**
+   * Lowers the dictionary budget on both endpoints while traffic is in flight.
+   *
+   * The encoder reclaims what it can immediately; anything still referenced by
+   * an old, undecided block is reclaimed when that block's ack arrives.  Those
+   * late evictions are pushed straight onto the dictionary channel, and the
+   * decoder is told the new budget so `shrinkStatus()` can report when both
+   * sides fit.  Returns the frames enqueued on the dictionary channel.
+   */
+  shrinkDictionary(maxDictionaryBytes: number): Uint8Array[] {
+    const frames = this.#encoder.setDictionaryCapacity(maxDictionaryBytes);
+    this.#decoder.setDictionaryCapacity(maxDictionaryBytes);
+    for (const frame of frames) {
+      this.#dictionaryQueue.push(frame);
+      this.#onFrame?.("dictionary", frame);
+    }
+    return frames;
+  }
+
+  /** Queues evictions the encoder produced after the shrink started. */
+  #flushReclaimFrames(): void {
+    for (const frame of this.#encoder.drainReclaimFrames()) {
+      this.#dictionaryQueue.push(frame);
+      this.#onFrame?.("dictionary", frame);
+    }
+  }
+
+  status(): LinkShrinkStatus {
+    const encoder = this.#encoder.shrinkStatus();
+    const decoder = this.#decoder.shrinkStatus();
+    const complete =
+      encoder.complete &&
+      decoder.withinCapacity &&
+      this.#dictionaryQueue.length === 0;
+    return {
+      capacity: encoder.capacity,
+      encoderBytes: encoder.dictionaryBytes,
+      decoderBytes: decoder.dictionaryBytes,
+      encoderWithinCapacity: encoder.withinCapacity,
+      decoderWithinCapacity: decoder.withinCapacity,
+      pendingDictionaryFrames: this.#dictionaryQueue.length,
+      outstandingWatchedBlockIds: encoder.outstandingWatchedBlockIds,
+      complete,
+    };
+  }
+
   /** Hands every queued decoder acknowledgement back to the encoder. */
   pumpAcks(): number {
     const frames = this.#decoder.drainAcks();
@@ -122,6 +189,10 @@ export class TwoChannelLink {
       this.#onFrame?.("feedback", frame);
       this.#encoder.receiveAck(frame);
     }
+    // A block ack can release the last reference to an over-budget entry; the
+    // resulting eviction has to reach the dictionary channel now, not with the
+    // next request.
+    this.#flushReclaimFrames();
     return frames.length;
   }
 
@@ -147,7 +218,8 @@ export class TwoChannelLink {
   /** Converges: drains both channels and feedback until nothing is pending. */
   settle(maxRounds = 128): void {
     for (let round = 0; round < maxRounds; round += 1) {
-      if (this.pending === 0 && this.pumpAcks() === 0) return;
+      const pumped = this.pumpAcks();
+      if (this.pending === 0 && pumped === 0) return;
       this.deliverDictionary();
       this.deliverBlocks();
     }

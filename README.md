@@ -70,6 +70,10 @@ link.settle();             // drain both channels and return feedback
 | `referenceProtection()` | Per-entry protection basis: `protectingBlockIds`, `referenceCount`, `acknowledged`, `byteCost`. |
 | `evictionCandidates()` | Slot generations with no outstanding block referencing them. |
 | `dictionarySnapshot()` | All live entries with slot, generation, key, value, byte cost. |
+| `setDictionaryCapacity(bytes)` | Online resize; see [Online shrink](#online-shrink). Returns immediately available evictions. |
+| `drainReclaimFrames()` | Evictions produced by reclamation after the shrink started, awaiting the dictionary channel. |
+| `shrinkStatus()` | Encoder half of the shrink completion state. |
+| `overCapacity` | True while occupancy exceeds the current budget. |
 | `blockedBlockCount` | Outstanding blocks waiting on unacknowledged entries. |
 | `dictionaryByteSize` | Current UTF-8 key+value occupancy. |
 | `getBlockState(blockId)` | Outstanding/decided state and referenced slot generations. |
@@ -88,6 +92,8 @@ link.settle();             // drain both channels and return feedback
 | `protectedSlots()` | Entries held only because a withheld block references that generation. |
 | `deferredEvictions()` | Evictions postponed to keep a withheld block decodable. |
 | `dictionaryBytes`, `dictionaryEntryCount` | Dictionary occupancy. |
+| `setDictionaryCapacity(bytes)` | Records the peer's new budget and checks occupancy against it. |
+| `shrinkStatus()` | Decoder half of the shrink completion state. |
 | `advertisedMaxBlockedBlocks` | The allowance to pass to `peerMaxBlockedBlocks`. |
 
 ### Wire format (`src/wire.ts`)
@@ -157,6 +163,56 @@ the insert is emitted and later blocks carry references. In the demo, three
 typical header pairs cost 161 B literal-only per block and 14 B per warm block,
 with a total of 70 B over five warm blocks versus 805 B literal-only.
 
+### Two-channel link
+
+| Member | Purpose |
+| --- | --- |
+| `send(block)` / `encodeAndSend(entries)` | Enqueue one block plus the dictionary instructions it depends on. |
+| `deliverDictionary(n?)` / `deliverBlocks(n?)` | Release a chosen amount from one channel, the way a real transport would. |
+| `settle()` | Drain both channels and feedback until nothing is pending. |
+| `shrinkDictionary(bytes)` | Resize both endpoints online; see [Online shrink](#online-shrink). |
+| `status()` | Combined `LinkShrinkStatus`: both occupancies, queued reclamations, watched blocks, `complete`. |
+
+## Online shrink
+
+The decoder is asked to give back dictionary memory while traffic keeps
+flowing. Because request blocks and dictionary instructions travel on two
+independent channels, an already-encoded block may still be in flight when the
+new, smaller budget arrives.
+
+```ts
+link.shrinkDictionary(10); // both endpoints adopt the new budget at once
+link.status().complete;    // true only once the shrink has fully landed
+```
+
+The contract is:
+
+1. **New requests never grow a settling dictionary.** The encoder admits
+   entries against the new capacity. While occupancy is still above it, every
+   reference becomes a literal, so a new block decodes without waiting on any
+   dictionary instruction and pins no entry the shrink must reclaim.
+2. **Entries an old block references outlive the shrink request.** They are
+   never evicted while that block is undecided. The encoder may therefore sit
+   above the new budget temporarily, and reports that as `overCapacity`.
+3. **Old blocks wait on their exact slot generation.** A block encoded before
+   the shrink still names `(slot, generation)`; if its dictionary instruction
+   is stalled on the other channel it is withheld, and resumes when that
+   generation arrives. A later insert into a reused slot cannot satisfy it.
+4. **Reclamation happens when references are released.** When the last
+   undecided block referencing an over-budget entry is acknowledged as decoded
+   or abandoned, the encoder emits the eviction (`drainReclaimFrames()`, or
+   attached to the next `encode`), and the link puts it on the dictionary
+   channel immediately.
+5. **Completion is a two-sided, two-channel condition.** `TwoChannelLink.status`
+   reports `complete` only when the encoder fits the new budget, the decoder
+   fits it too, no reclamation frame is still queued, and every block that was
+   outstanding when the shrink began has been decoded or abandoned. Neither
+   side's own `shrinkStatus().complete` proves the shrink finished on its own.
+
+Slot reuse after a shrink is safe for the same reason it is safe in steady
+state: release and resolution match on `(slot, generation)`, so stale feedback
+for an old generation cannot mark, release or resurrect a newer entry.
+
 ## Project layout
 
 ```
@@ -176,5 +232,8 @@ covers the wire format and malformed input; order/duplicate preservation;
 admission and byte savings; slot reuse and generations; blocked-block quota;
 cross-channel overtaking; randomized interleavings (25 seeded schedules);
 decoder restart / replay; lost and truncated frames; duplicate and stale
-acknowledgements; deferred evictions; and the two-channel link adapter. All
-data is synthetic and local; no external services are contacted.
+acknowledgements; deferred evictions; the two-channel link adapter; and online
+capacity shrink — immediate and deferred reclamation, literal fallback while
+over budget, stalled old instructions, slot reuse after completion, late stale
+acks and randomized delivery during a shrink. All data is synthetic and local;
+no external services are contacted.
