@@ -59,11 +59,55 @@ npm test
 不兼容版本对也可生成"尽力计划"：不兼容位置成为 trap 节点，使静态反例在解析入口
 以相同 `reason` 与类型路径重现失败。
 
+## 候选登记与正式启用
+
+当旧消费者尚未下线、而新消息版本与它不兼容时，可以先登记候选、再择机启用：
+
+```ts
+const registry = new SchemaRegistry();
+registry.register(archiveV1, 'bidirectional'); // 旧版本继续服务归档读取
+
+// 1. 候选登记：只校验 Schema 自身（结构/引用/默认值/可居住性），不参与流量
+registry.registerCandidate(envelopeV2);
+
+// 2. 启用：调用方一次提交非空的活跃写版本集合与活跃读版本集合。
+//    每一条 写版本 -> 读版本 组合都用现有分析/解析计划检查。
+try {
+  registry.activate({
+    writeVersions: ['envelope-v2'],
+    readVersions: ['envelope-v1', 'envelope-v2'], // 旧读者仍在清单
+  });
+} catch (err) {
+  // err 为 CompatibilityError：携带失败组合的 writerVersion/readerVersion、
+  // 类型路径 path 与可编码的有限反例 counterexample。
+  // 本次启用不生效，之前发布的清单继续服务，候选保持候选状态。
+}
+
+// 3. 旧读版本退出读集合后再次启用：两个集合与每条组合的解析计划同时发布，
+//    被引用的候选就地转为已登记版本。
+const manifest = registry.activate({
+  writeVersions: ['envelope-v2'],
+  readVersions: ['envelope-v2'],
+});
+
+// 4. 归档消息仍可用旧版本号读取。
+registry.parse('archive-v1', decodeWire(archivedText));
+```
+
+- `registerCandidate(schema)` 只做自身校验；候选项 `has()` 为 `false`、
+  不进入 `listVersions()`，只出现在 `listCandidates()`，在 `activate` 之前不服务任何流量。
+- `activate({ writeVersions, readVersions })` 要求两个集合都非空；重复名称按顺序去重，
+  未知版本名抛 `ParseError`，任一组合不兼容抛 `CompatibilityError`。全部通过后才原子
+  发布 `ActiveManifest`（`writeVersions` / `readVersions` / `plans`），失败时状态不变，
+  可用 `getActiveManifest()` 观察当前清单。
+- 已有的 `register(schema, direction)` 仍按原有方向策略与其余已登记版本核对，行为不变。
+
 ## 模块入口
 
 ```ts
 import {
-  SchemaRegistry,   // 注册中心：register / analyze / getPlan / parse / parseAcross
+  SchemaRegistry,   // 注册中心：register / registerCandidate / activate
+                    //          / analyze / getPlan / parse / parseAcross
   encodeWire,       // 线上消息 → JSON 文本（i64 保持精确）
   decodeWire,       // JSON 文本 → 线上消息
   CompatibilityError, ParseError, SchemaValidationError,
@@ -74,9 +118,9 @@ import {
 - `src/validate.ts` — 结构校验 + 有限值可居住性最小不动点
 - `src/compat.ts` — 兼容检查器、无损数值规则、有限反例构造
 - `src/plan.ts` — 可复用解析计划（声明式 recipe 图 + trap 节点 + 运行时转换）
-- `src/registry.ts` — 注册中心公共 API 与原子提交
+- `src/registry.ts` — 注册中心公共 API、候选/启用与原子提交
 - `src/wire.ts` — 线上格式编解码
-- `test/` — 9 个测试文件共 46 个用例（`helpers.ts` 为测试适配器，非测试文件）
+- `test/` — 10 个测试文件共 54 个用例（`helpers.ts` 为测试适配器，非测试文件）
 
 ## 最小示例
 

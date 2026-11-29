@@ -51,4 +51,10 @@ export type {
 } from './plan.ts';
 
 export { SchemaRegistry } from './registry.ts';
-export type { RegistrationResult } from './registry.ts';
+export type {
+  PairPlan,
+  RegistrationResult,
+  CandidateRegistrationResult,
+  ActivationRequest,
+  ActiveManifest,
+} from './registry.ts';
