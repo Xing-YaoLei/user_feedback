@@ -22,24 +22,37 @@ import {
   ActorBusyError,
   ActorRuntimeError,
   CancelledError,
+  ReminderError,
   StaleReplyError,
   StateConflictError,
   TurnEndedError,
 } from './errors.ts';
+import {
+  applyConsumptionMarker,
+  cloneReminder,
+  remindersToRows,
+} from './reminders.ts';
 import { ActorCellScheduler, type Segment, type Turn } from './scheduler.ts';
-import type {
-  ActorHandler,
-  ActorId,
-  ActorReply,
-  ActorRequest,
-  ActorTransport,
-  CallId,
-  ChainId,
-  EventSink,
-  InvocationHandle,
-  PersistedState,
-  RuntimeEvent,
-  StateStore,
+import {
+  isReminderStore,
+  type ActorHandler,
+  type ActorId,
+  type ActorReply,
+  type ActorRequest,
+  type ActorTransport,
+  type CallId,
+  type ChainId,
+  type EventSink,
+  type InvocationHandle,
+  type PersistedState,
+  type ReminderDeliveryResult,
+  type ReminderDeliveryStatus,
+  type ReminderId,
+  type ReminderRecord,
+  type ReminderStore,
+  type ReminderTrigger,
+  type RuntimeEvent,
+  type StateStore,
 } from './types.ts';
 
 interface Instance<S> {
@@ -47,6 +60,12 @@ interface Instance<S> {
   state: S;
   version: number;
   scheduler: ActorCellScheduler;
+  /**
+   * This actor's reminder table as currently known: the last durable snapshot
+   * plus nothing yet uncommitted (staged rows live on the live turn binding).
+   * Kept in memory so `scheduleReminder` can bump epochs synchronously.
+   */
+  reminders: Map<ReminderId, ReminderRecord>;
 }
 
 interface SegmentImpl<S> extends Segment {
@@ -59,6 +78,14 @@ interface SegmentImpl<S> extends Segment {
   cancelReason: string | null;
   /** Outbound calls this segment currently awaits. */
   pendingOutbound: Set<CallId>;
+  /** Reminder occurrence this segment executes, if any. */
+  reminder: ReminderTrigger | null;
+  /** True once the occurrence's consumption marker landed with a commit. */
+  consumed: boolean;
+  /** State version of the committing turn that landed the marker. */
+  consumptionVersion: number | null;
+  /** True once any turn of this segment committed durably (incl. reminders). */
+  committedAny: boolean;
 }
 
 interface ChainRecord {
@@ -103,7 +130,42 @@ export interface RuntimeOptions<S> {
   eventSink?: EventSink;
   /** Optional automatic unload delay after an actor becomes idle (ms). */
   idleUnloadDelayMs?: number;
+  /**
+   * Clock used for reminder due times. Defaults to `Date.now`. Tests inject a
+   * controllable clock so due-time races are deterministic.
+   */
+  clock?: () => number;
+  /**
+   * When true, the runtime runs a real timer that fires due reminders. The
+   * timer is unref'd so it never keeps the process alive; tests normally leave
+   * this off and call {@link ActorRuntime.fireDueReminders} explicitly.
+   */
+  reminderTimer?: boolean;
+  /**
+   * Optional factory for the reminder trigger id/chain. Defaults are random.
+   * Present so tests can make chain ids deterministic if needed.
+   */
+  reminderChainId?: () => ChainId;
 }
+
+/** Options for handing one reminder occurrence to the runtime. */
+export interface ReminderDeliveryOptions {
+  /**
+   * Chain id to run the occurrence on. Defaults to a fresh chain, so a late
+   * trigger can never attach to a still-running business chain.
+   */
+  chainId?: ChainId;
+  /** Force the trigger even if `dueAt` is still in the future. */
+  force?: boolean;
+}
+
+let reminderAttemptSeq = 0;
+const newReminderChainId = (): string => `reminder-chain-${++reminderAttemptSeq}`;
+const reminderKey = (
+  actorId: ActorId,
+  reminderId: ReminderId,
+  epoch: number,
+): string => `${actorId}\u0000${reminderId}\u0000${epoch}`;
 
 export class ActorRuntime<S> {
   private readonly instances = new Map<ActorId, Instance<S>>();
@@ -116,10 +178,33 @@ export class ActorRuntime<S> {
   private readonly idleDelayMs: number;
   private readonly generationCounter = new Map<ActorId, number>();
   private readonly opts: RuntimeOptions<S>;
+  private readonly clock: () => number;
+  private readonly reminderStore: ReminderStore<S> | null;
+  /** Occurrences currently being executed by this runtime, keyed by ack key. */
+  private readonly remindersInFlight = new Set<string>();
+  /** Occurrences already settled by this runtime (fast local short-circuit). */
+  private readonly remindersSettled = new Set<string>();
+  /** Segments of reminder invocations, kept past settle for result inspection. */
+  private readonly reminderSegments = new Map<CallId, SegmentImpl<S>>();
+  private readonly reminderChainFactory: () => ChainId;
+  private reminderTimerHandle: ReturnType<typeof setTimeout> | null = null;
+  /** Set when the timer must be recomputed (a row was staged or settled). */
+  private reminderTimerDirty = false;
+  /** True after {@link dispose}; prevents re-arming a stopped timer. */
+  private reminderTimerDisposed = false;
 
   constructor(opts: RuntimeOptions<S>) {
     this.opts = opts;
     this.idleDelayMs = opts.idleUnloadDelayMs ?? 0;
+    this.clock = opts.clock ?? Date.now;
+    this.reminderStore = isReminderStore(opts.store) ? opts.store : null;
+    this.reminderChainFactory = opts.reminderChainId ?? newReminderChainId;
+    if (this.reminderStore && opts.reminderTimer) this.armReminderTimer();
+  }
+
+  /** True when the injected store can persist reminders atomically. */
+  get remindersEnabled(): boolean {
+    return this.reminderStore !== null;
   }
 
   // ---------------------------------------------------------------- public
@@ -266,9 +351,349 @@ export class ActorRuntime<S> {
           generation: inst.generation,
           version: inst.version,
           scheduler: inst.scheduler.debugState(),
+          reminders: [...inst.reminders.values()].map((row) => cloneReminder(row)),
         }
       : null;
   }
+
+  // ----------------------------------------------------------- reminders
+
+  /**
+   * Run one occurrence of a reminder trigger. This is the single entry point
+   * used both by {@link fireDueReminders} and by tests/callers simulating an
+   * out-of-band timer delivery (including a LATE one for an old instance).
+   *
+   * The trigger is validated against durable reminder rows, not against live
+   * instances: a due occurrence re-activates the actor if it was unloaded. The
+   * consumption marker lands atomically with the handler's FIRST successful
+   * state write; a failure before that leaves the occurrence pending (and thus
+   * re-dispatchable), a success makes every later trigger for it a no-op.
+   */
+  async deliverReminder(
+    trigger: ReminderTrigger,
+    options: ReminderDeliveryOptions = {},
+  ): Promise<ReminderDeliveryResult> {
+    const base: ReminderDeliveryResult = { trigger };
+    if (!this.reminderStore) {
+      return this.rejectReminder(base, 'unknown', 'store has no reminder support');
+    }
+    const key = reminderKey(trigger.actorId, trigger.reminderId, trigger.epoch);
+    if (this.remindersInFlight.has(key)) {
+      return this.rejectReminder(base, 'in-flight', 'occurrence already running');
+    }
+    if (!options.force && trigger.dueAt > this.clock()) {
+      return this.rejectReminder(base, 'not-due', 'dueAt is in the future');
+    }
+
+    // Durability is the source of truth, even if this runtime believes the
+    // actor is live at a different generation or version. Epoch is checked
+    // BEFORE status so a late trigger for an old arrangement reports
+    // `stale-epoch` rather than the vaguer `already-settled`.
+    const durable = await this.reminderStore.loadReminders(trigger.actorId);
+    const row = durable.find((r) => r.reminderId === trigger.reminderId) ?? null;
+    if (!row) return this.rejectReminder(base, 'unknown', 'no reminder row');
+    if (row.epoch !== trigger.epoch) {
+      return this.rejectReminder(base, 'stale-epoch', 'trigger belongs to an older occurrence');
+    }
+    if (row.status !== 'pending') {
+      return this.rejectReminder(base, 'already-settled', `row is ${row.status}`);
+    }
+    if (!options.force && row.dueAt > this.clock()) {
+      return this.rejectReminder(base, 'not-due', 'row is not due yet');
+    }
+    if (!this.opts.handlers[trigger.actorId]) {
+      return this.rejectReminder(base, 'no-handler', 'no handler registered');
+    }
+
+    this.remindersInFlight.add(key);
+    try {
+      return await this.runReminderOccurrence(trigger, row, options);
+    } finally {
+      this.remindersInFlight.delete(key);
+    }
+  }
+
+  /**
+   * Scan the store for pending reminders that are due at `now` (or by the
+   * runtime clock) and deliver them. Returns one result per trigger, in due
+   * order. Safe to call from a timer tick or a test driver.
+   */
+  async fireDueReminders(now = this.clock()): Promise<ReminderDeliveryResult[]> {
+    if (!this.reminderStore) return [];
+    const due = await this.reminderStore.listDueReminders(now);
+    const results: ReminderDeliveryResult[] = [];
+    for (const row of due) {
+      if (this.remindersSettled.has(reminderKey(row.actorId, row.reminderId, row.epoch))) {
+        continue;
+      }
+      results.push(
+        await this.deliverReminder(
+          {
+            actorId: row.actorId,
+            reminderId: row.reminderId,
+            epoch: row.epoch,
+            dueAt: row.dueAt,
+          },
+          { force: true },
+        ),
+      );
+    }
+    return results;
+  }
+
+  /** Persisted reminder rows for an actor (including settled tombstones). */
+  async peekReminders(actorId: ActorId): Promise<ReminderRecord[]> {
+    if (!this.reminderStore) return [];
+    return await this.reminderStore.loadReminders(actorId);
+  }
+
+  /** Stop the optional reminder timer (idempotent). */
+  dispose(): void {
+    this.reminderTimerDisposed = true;
+    if (this.reminderTimerHandle) {
+      clearTimeout(this.reminderTimerHandle);
+      this.reminderTimerHandle = null;
+    }
+  }
+
+  // ------------------------------------------------------ reminder internals
+
+  private async runReminderOccurrence(
+    trigger: ReminderTrigger,
+    row: ReminderRecord,
+    options: ReminderDeliveryOptions,
+  ): Promise<ReminderDeliveryResult> {
+    this.emit({
+      type: 'reminder-due',
+      actorId: trigger.actorId,
+      reminderId: trigger.reminderId,
+      epoch: trigger.epoch,
+      dueAt: row.dueAt,
+    });
+
+    const chainId = options.chainId ?? this.reminderChainFactory();
+    const callId = newCallId();
+    this.chains.set(chainId, { cancelled: false, reason: null, segments: new Set() });
+    this.callNodes.set(callId, {
+      callId,
+      chainId,
+      parentCallId: null,
+      target: trigger.actorId,
+      aborted: false,
+    });
+    const request: ActorRequest = {
+      chainId,
+      callId,
+      parentCallId: null,
+      target: trigger.actorId,
+      payload: row.payload,
+      senderGeneration: -1,
+      reminder: trigger,
+    };
+
+    // Re-activate if needed: the occurrence may fire long after an unload.
+    const inst = await this.activate(trigger.actorId);
+    this.emit({
+      type: 'reminder-start',
+      actorId: trigger.actorId,
+      reminderId: trigger.reminderId,
+      epoch: trigger.epoch,
+      generation: inst.generation,
+    });
+
+    const reply = await this.runInbound(request);
+    const segment = this.reminderSegments.get(callId) ?? null;
+    this.reminderSegments.delete(callId);
+
+    // Settlement is decided by whether the consumption marker landed with a
+    // commit, NOT by whether every later turn succeeded: once the first commit
+    // consumed the occurrence, even a later failure leaves it settled.
+    if (segment?.consumed) {
+      return {
+        trigger,
+        status: 'consumed',
+        version: segment.consumptionVersion ?? reply.stateVersion,
+        generation: reply.generation,
+      };
+    }
+    if (reply.ok) {
+      // The handler completed without a state write that carried the marker.
+      // Either it did nothing dirty (settle now with a marker-only commit) or it
+      // replaced/cancelled its own occurrence in the same turn.
+      const settled = await this.forceConsumption(trigger);
+      if (settled !== null) {
+        return {
+          trigger,
+          status: 'consumed',
+          version: settled,
+          generation: reply.generation,
+        };
+      }
+      // Superseded by the handler's own replace/cancel within this turn.
+      return {
+        trigger,
+        status: 'already-settled',
+        version: reply.stateVersion,
+        generation: reply.generation,
+      };
+    }
+
+    const errorName = reply.error?.name ?? 'Error';
+    this.emit({
+      type: 'reminder-interrupted',
+      actorId: trigger.actorId,
+      reminderId: trigger.reminderId,
+      epoch: trigger.epoch,
+      reason: reply.error?.message ?? 'handler failed',
+      errorName,
+      committedAny: segment?.committedAny ?? false,
+    });
+    return {
+      trigger,
+      status: 'interrupted',
+      generation: reply.generation,
+      errorName,
+    };
+  }
+
+  /**
+   * Land the consumption marker alone, when a handler finished without any
+   * dirty state. Uses the plain versioned save with the current state so the
+   * marker still rides a durable version bump.
+   */
+  private async forceConsumption(
+    trigger: ReminderTrigger,
+  ): Promise<number | null> {
+    const inst = this.instances.get(trigger.actorId);
+    if (!inst || !this.reminderStore) return null;
+    if (this.remindersSettled.has(reminderKey(trigger.actorId, trigger.reminderId, trigger.epoch))) {
+      return inst.version;
+    }
+    const map = new Map(
+      [...inst.reminders.values()].map((row) => [row.reminderId, cloneReminder(row)]),
+    );
+    const outcome = applyConsumptionMarker(
+      remindersToRows(map),
+      trigger,
+      this.clock(),
+      'forced-consumption',
+    );
+    if (!outcome.applied) {
+      // Nothing to settle here: either the handler replaced/cancelled its own
+      // occurrence this turn, or it was already settled. Neither is a
+      // successful consumption by this attempt.
+      return null;
+    }
+    for (const row of outcome.rows) map.set(row.reminderId, row);
+    const persisted = await this.reminderStore.saveWithReminders({
+      actorId: trigger.actorId,
+      state: inst.state,
+      expectedVersion: inst.version,
+      reminders: remindersToRows(map),
+    });
+    inst.reminders = map;
+    inst.version = persisted.version;
+    this.remindersSettled.add(
+      reminderKey(trigger.actorId, trigger.reminderId, trigger.epoch),
+    );
+    this.emit({
+      type: 'reminder-consumed',
+      actorId: trigger.actorId,
+      reminderId: trigger.reminderId,
+      epoch: trigger.epoch,
+      version: persisted.version,
+      generation: inst.generation,
+    });
+    return persisted.version;
+  }
+
+  private rejectReminder(
+    base: ReminderDeliveryResult,
+    status: ReminderDeliveryStatus,
+    reason: string,
+  ): ReminderDeliveryResult {
+    this.emit({
+      type: 'reminder-trigger-rejected',
+      actorId: base.trigger.actorId,
+      reminderId: base.trigger.reminderId,
+      epoch: base.trigger.epoch,
+      reason: status,
+    });
+    return { ...base, status };
+  }
+
+  /** Called by the context when a row is staged within a live turn. */
+  private noteScheduled(
+    actorId: ActorId,
+    row: ReminderRecord,
+    replaced: boolean,
+    rescheduled: boolean,
+  ): void {
+    // Do NOT touch inst.reminders here: it is the committed/durable view. The
+    // staged row lives on the turn binding and only becomes visible on commit.
+    // The timer may have stopped because nothing was pending: re-arm it.
+    this.reminderTimerDirty = true;
+    this.scheduleReminderTick();
+    this.emit({
+      type: 'reminder-scheduled',
+      actorId,
+      reminderId: row.reminderId,
+      epoch: row.epoch,
+      dueAt: row.dueAt,
+      rescheduled: replaced && rescheduled,
+    });
+  }
+
+  private noteCancelled(actorId: ActorId, row: ReminderRecord): void {
+    this.emit({
+      type: 'reminder-cancelled',
+      actorId,
+      reminderId: row.reminderId,
+      epoch: row.epoch,
+    });
+  }
+
+  private armReminderTimer(): void {
+    const tick = async (): Promise<void> => {
+      this.reminderTimerHandle = null;
+      try {
+        await this.fireDueReminders();
+      } catch {
+        // Timer ticks are best-effort; explicit fireDueReminders surfaces errors.
+      }
+      // Force a reschedule: rows may remain pending (other due times) or new
+      // rows may have been committed by the occurrences we just ran.
+      this.reminderTimerDirty = true;
+      this.scheduleReminderTick();
+    };
+    const scheduleNext = async (): Promise<void> => {
+      if (!this.reminderStore || this.reminderTimerDisposed) return;
+      if (this.reminderTimerHandle) {
+        clearTimeout(this.reminderTimerHandle);
+        this.reminderTimerHandle = null;
+      }
+      const pending = await this.reminderStore.listPendingReminders();
+      if (pending.length === 0 || this.reminderTimerDisposed) return;
+      const delay = Math.max(
+        0,
+        Math.min(pending[0].dueAt - this.clock(), 2_147_483_647),
+      );
+      this.reminderTimerHandle = setTimeout(() => void tick(), delay);
+      this.reminderTimerHandle.unref?.();
+      this.reminderTimerDirty = false;
+    };
+    this.scheduleReminderTick = () => {
+      // Only recompute when a timer is armed or something changed; this keeps
+      // idle runtimes from polling the store.
+      if (!this.reminderTimerDirty && !this.reminderTimerHandle) return;
+      void scheduleNext().catch(() => undefined);
+    };
+    this.reminderTimerDirty = true;
+    this.scheduleReminderTick();
+  }
+
+  /** Set by {@link armReminderTimer}; a no-op otherwise. */
+  private scheduleReminderTick: () => void = () => undefined;
 
   // ------------------------------------------------------------- inbound
 
@@ -304,6 +729,15 @@ export class ActorRuntime<S> {
       inst.generation,
       () => this.chains.get(chainId)?.cancelled ?? false,
       (target, payload) => this.dispatchOutbound(segment, target, payload),
+      {
+        now: () => this.clock(),
+        remindersSupported: () => this.reminderStore !== null,
+        currentReminders: (actorId) =>
+          [...(this.instances.get(actorId)?.reminders.values() ?? [])],
+        onScheduled: (actorId, row, replaced, rescheduled) =>
+          this.noteScheduled(actorId, row, replaced, rescheduled),
+        onCancelled: (actorId, row) => this.noteCancelled(actorId, row),
+      },
     );
 
     const segment: SegmentImpl<S> = {
@@ -320,9 +754,22 @@ export class ActorRuntime<S> {
       settled: false,
       cancelReason: null,
       pendingOutbound: new Set(),
+      reminder: request.reminder ?? null,
+      consumed: false,
+      consumptionVersion: null,
+      committedAny: false,
       isCancelled: () => this.chains.get(chainId)?.cancelled ?? false,
     };
     chain?.segments.add(segment);
+    if (segment.reminder) {
+      this.reminderSegments.set(request.callId, segment);
+      context.bindReminder({
+        reminderId: segment.reminder.reminderId,
+        epoch: segment.reminder.epoch,
+        dueAt: segment.reminder.dueAt,
+        payload: request.payload,
+      });
+    }
 
     void this.driveSegment(segment, request, inst);
     return await replyPromise;
@@ -392,6 +839,7 @@ export class ActorRuntime<S> {
       working: structuredClone(inst.state),
       dirty: false,
       live: true,
+      reminders: null,
     };
     segment.binding = binding;
     segment.context.bindTurn(binding);
@@ -410,6 +858,11 @@ export class ActorRuntime<S> {
    * Commit the working copy of the current turn back into the instance and,
    * when dirty, persist it through the injected store. Committed turns are
    * durable boundaries: later failures never undo them.
+   *
+   * Reminder rows staged in this turn and the consumption marker of the
+   * occurrence this segment executes are folded into the SAME store write as
+   * the state, so the business commit and the reminder settlement land
+   * together or not at all.
    */
   private async commitTurn(
     segment: SegmentImpl<S>,
@@ -421,12 +874,14 @@ export class ActorRuntime<S> {
       throw new ActorRuntimeError('internal: commit on an ended turn');
     }
     const turnSeq = binding.turn.seq;
-    if (binding.dirty) {
-      const persisted = await this.opts.store.save(
-        segment.actorId,
-        binding.working,
-        inst.version,
-      );
+
+    // 1. Assemble the reminder rows this commit should durably hold.
+    const reminderWrite = this.prepareReminderCommit(segment, binding);
+    const dirty = binding.dirty || reminderWrite !== null;
+
+    let consumptionApplied = false;
+    if (dirty) {
+      const persisted = await this.persist(segment, binding.working, reminderWrite);
       if (persisted.version <= inst.version) {
         throw new StateConflictError(
           segment.actorId,
@@ -436,12 +891,21 @@ export class ActorRuntime<S> {
       }
       inst.state = persisted.state;
       inst.version = persisted.version;
+      if (reminderWrite) {
+        inst.reminders = new Map(
+          reminderWrite.rowsForCommit.map((row) => [row.reminderId, cloneReminder(row)]),
+        );
+      }
+      // 2. The marker landed only if it was folded in by the write above.
+      consumptionApplied = reminderWrite?.markerApplied === true;
     } else {
       inst.state = binding.working;
     }
     binding.live = false;
     segment.binding = null;
     segment.context.bindTurn(null);
+    if (dirty) segment.committedAny = true;
+
     this.emit({
       type: 'turn-committed',
       actorId: segment.actorId,
@@ -450,10 +914,109 @@ export class ActorRuntime<S> {
       version: inst.version,
       chainId: segment.chainId,
       callId: segment.callId,
-      dirty: binding.dirty,
+      dirty,
     });
+
+    if (consumptionApplied) this.settleConsumption(segment, inst.version);
+    if (reminderWrite) {
+      // New/changed rows are now durable: re-arm the timer against them.
+      this.reminderTimerDirty = true;
+      this.scheduleReminderTick();
+    }
     inst.scheduler.release((s, susp) => this.isDescendantOf(s, susp));
     if (final) this.scheduleIdleCheck(segment.actorId);
+  }
+
+  /**
+   * Compute the reminder-table replacement set for this commit, or `null` when
+   * the turn neither staged reminder changes nor needs to land a consumption
+   * marker. Pure with respect to the store: it only reads the live binding.
+   */
+  private prepareReminderCommit(
+    segment: SegmentImpl<S>,
+    binding: TurnBinding<S>,
+  ): {
+    rowsForCommit: ReminderRecord[];
+    markerApplied: boolean;
+  } | null {
+    const needsMarker =
+      segment.reminder !== null && !segment.consumed;
+    if (binding.reminders === null && !needsMarker) return null;
+    if (!this.reminderStore) {
+      // Staging without a reminder store would silently drop rows.
+      if (binding.reminders !== null) {
+        throw new ReminderError(
+          'Reminder rows were staged but the injected store is not a ReminderStore.',
+        );
+      }
+      return null;
+    }
+
+    const inst = segment.instance;
+    const map = binding.reminders
+      ? new Map(binding.reminders)
+      : new Map(
+          [...inst.reminders.values()].map((row) => [row.reminderId, cloneReminder(row)]),
+        );
+
+    let markerApplied = false;
+    if (needsMarker && segment.reminder) {
+      const outcome = applyConsumptionMarker(
+        remindersToRows(map),
+        segment.reminder,
+        this.clock(),
+        segment.callId,
+      );
+      if (outcome.applied) {
+        for (const row of outcome.rows) map.set(row.reminderId, row);
+        markerApplied = true;
+      }
+      // Otherwise the handler replaced/cancelled its own occurrence this turn
+      // (or it was already settled): no marker is due, and the run result will
+      // be reported as `already-settled` rather than `consumed`.
+    }
+    return { rowsForCommit: remindersToRows(map), markerApplied };
+  }
+
+  /**
+   * Persist one committed turn. Uses the atomic state+reminders write when the
+   * commit carries reminder rows, and the plain versioned save otherwise.
+   */
+  private async persist(
+    segment: SegmentImpl<S>,
+    state: S,
+    reminderWrite: { rowsForCommit: ReminderRecord[] } | null,
+  ): Promise<PersistedState<S>> {
+    if (reminderWrite && this.reminderStore) {
+      return await this.reminderStore.saveWithReminders({
+        actorId: segment.actorId,
+        state,
+        expectedVersion: segment.instance.version,
+        reminders: reminderWrite.rowsForCommit,
+      });
+    }
+    return await this.opts.store.save(
+      segment.actorId,
+      state,
+      segment.instance.version,
+    );
+  }
+
+  /** Mark the occurrence consumed and emit the settlement event. */
+  private settleConsumption(segment: SegmentImpl<S>, version: number): void {
+    const trigger = segment.reminder;
+    if (!trigger || segment.consumed) return;
+    segment.consumed = true;
+    segment.consumptionVersion = version;
+    this.remindersSettled.add(reminderKey(trigger.actorId, trigger.reminderId, trigger.epoch));
+    this.emit({
+      type: 'reminder-consumed',
+      actorId: trigger.actorId,
+      reminderId: trigger.reminderId,
+      epoch: trigger.epoch,
+      version,
+      generation: segment.instance.generation,
+    });
   }
 
   /**
@@ -701,6 +1264,17 @@ export class ActorRuntime<S> {
     if (existing) return existing;
 
     const persisted = await this.opts.store.load(actorId);
+    const reminders = new Map<ReminderId, ReminderRecord>();
+    if (this.reminderStore) {
+      for (const row of await this.reminderStore.loadReminders(actorId)) {
+        reminders.set(row.reminderId, cloneReminder(row));
+      }
+    }
+    // A concurrent activate may have won while we were loading; adopt it so the
+    // actor still has a single serial scheduler and one generation.
+    const live = this.instances.get(actorId);
+    if (live) return live;
+
     const state: S = persisted
       ? persisted.state
       : this.opts.initialState(actorId);
@@ -711,6 +1285,7 @@ export class ActorRuntime<S> {
       state,
       version,
       scheduler: new ActorCellScheduler(actorId, generation),
+      reminders,
     };
     this.instances.set(actorId, inst);
     this.emit({
@@ -799,6 +1374,7 @@ export class ActorRuntime<S> {
     StateConflictError: (m) => new StateConflictError('-', -1, -1, m),
     ActorBusyError: (m) => new ActorBusyError('-', m),
     ActorRuntimeError: (m) => new ActorRuntimeError(m),
+    ReminderError: (m) => new ReminderError(m),
   };
 
   private emit(event: RuntimeEvent): void {

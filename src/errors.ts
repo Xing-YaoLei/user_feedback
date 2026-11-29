@@ -71,3 +71,11 @@ export class StateConflictError extends ActorRuntimeError {
     this.name = 'StateConflictError';
   }
 }
+
+/** Raised for reminder misuse: bad input or a store without reminder support. */
+export class ReminderError extends ActorRuntimeError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ReminderError';
+  }
+}

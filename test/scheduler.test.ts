@@ -2,8 +2,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ActorCellScheduler, type Segment, type Suspension } from '../src/scheduler.ts';
 import { TurnEndedError, CancelledError } from '../src/errors.ts';
-import { ContextImpl } from '../src/context.ts';
+import { ContextImpl, type ContextHooks } from '../src/context.ts';
 import { Gate } from './helpers.ts';
+
+/** Minimal hooks for unit-testing turn binding without reminder support. */
+const noReminderHooks = (): ContextHooks => ({
+  now: () => 0,
+  remindersSupported: () => false,
+  currentReminders: () => [],
+  onScheduled: () => undefined,
+  onCancelled: () => undefined,
+});
 
 function makeSegment(
   id: string,
@@ -115,6 +124,7 @@ test('context: state access throws TurnEndedError once the turn is committed', a
       gate.open();
       return 'ok';
     },
+    noReminderHooks(),
   );
 
   const sch = new ActorCellScheduler('A', 1);
@@ -122,7 +132,7 @@ test('context: state access throws TurnEndedError once the turn is committed', a
     makeSegment('seg', 'chain-1', 'call-1'),
     sameChainDescendant,
   );
-  ctx.bindTurn({ turn, working: { value: 1 }, dirty: false, live: true });
+  ctx.bindTurn({ turn, working: { value: 1 }, dirty: false, live: true, reminders: null });
 
   assert.equal(ctx.getState().value, 1);
   ctx.patchState({ value: 2 });
@@ -142,7 +152,7 @@ test('context: state access throws TurnEndedError once the turn is committed', a
     makeSegment('seg', 'chain-1', 'call-1'),
     sameChainDescendant,
   );
-  ctx.bindTurn({ turn: turn2, working: { value: 20 }, dirty: false, live: true });
+  ctx.bindTurn({ turn: turn2, working: { value: 20 }, dirty: false, live: true, reminders: null });
   assert.equal(ctx.turnSeq, 1);
   assert.equal(ctx.getState().value, 20);
   ctx.close();
@@ -158,6 +168,7 @@ test('context: throwIfCancelled reflects the propagated flag', () => {
     1,
     () => flag.value,
     async () => undefined,
+    noReminderHooks(),
   );
   const sch = new ActorCellScheduler('A', 1);
   ctx.bindTurn({
@@ -165,6 +176,7 @@ test('context: throwIfCancelled reflects the propagated flag', () => {
     working: {},
     dirty: false,
     live: true,
+    reminders: null,
   });
   assert.equal(ctx.cancelled, false);
   ctx.throwIfCancelled();

@@ -7,7 +7,8 @@
     "node": ">=22.6.0"
   },
   "scripts": {
-    "test": "node --test --test-reporter=spec test/*.test.ts"
+    "test": "node --test --test-reporter=spec test/integration.test.ts test/boundary.test.ts test/scheduler.test.ts test/reminders.test.ts test/reminder-boundary.test.ts test/reminder-rebuild.test.ts",
+    "test:baseline": "node --test test/integration.test.ts test/boundary.test.ts"
   },
   "license": "MIT"
 }
