@@ -1,0 +1,15 @@
+{
+  "name": "declarative-http-binding-kernel",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "声明式 HTTP -> RPC 绑定内核：路径变量/查询多值/JSON 体的字段来源合成、冲突检测与来源图",
+  "scripts": {
+    "test": "node --test --test-reporter=spec test/binder.test.ts test/kernel.test.ts",
+    "demo": "node src/demo.ts"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "MIT"
+}
