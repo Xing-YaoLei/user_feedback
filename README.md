@@ -32,6 +32,87 @@ region-by-region greedily lets the flexible region take the shared capacity
 and starve the constrained one, lowering total throughput. Maximising global
 flow first forces the flexible region back to its own clusters.
 
+## Recomputing a round while keeping the previous allocation
+
+When a cluster's capacity is tightened after both traffic sources used to
+land on it, the right move is to relocate the source that still has an
+alternative route, freeing room for the source whose only path is the
+congested cluster. `replan` does exactly that by recomputing the plan against
+the current routing and capacities while accounting for the previous round's
+shares.
+
+`replan(input)` takes the same mesh as `plan`, plus a `previousShares` array
+of the routes and request counts from the previous round. Its objectives are
+applied strictly in order:
+
+1. **Maximise accepted requests** under the current routes and capacities.
+2. **Maximise total retained previous share** among maximum-throughput plans.
+   A route keeps `min(newShare, previousShare)` units; the retained total is
+   the sum over routes.
+3. **Minimise total routing cost** among plans that are optimal for 1 and 2.
+4. **Lexicographically smallest share vector** in `(source id, cluster id)`
+   order for any remaining ties.
+
+A previous route that has been **withdrawn** — its source or cluster was
+removed, or the edge is no longer declared — cannot retain anything, so its
+entire previous share is reported as lost. Withdrawn routes still appear in
+the reconciliation with a zero new share.
+
+```ts
+import { replan } from './src/index.ts';
+
+const result = replan({
+  sources: [
+    { id: 'flexible', demand: 100n },
+    { id: 'stuck', demand: 100n },
+  ],
+  clusters: [
+    { id: 'shared', capacity: 100n },   // tightened from 200
+    { id: 'flex-home', capacity: 100n },
+  ],
+  edges: [
+    { source: 'flexible', cluster: 'shared', cost: 7n },
+    { source: 'flexible', cluster: 'flex-home', cost: 1n },
+    { source: 'stuck', cluster: 'shared', cost: 0n },
+  ],
+  previousShares: [
+    { source: 'flexible', cluster: 'shared', requests: 100n },
+    { source: 'stuck', cluster: 'shared', requests: 100n },
+  ],
+});
+
+result.summary;
+// { served: 200n, retainedTotal: 100n, lostTotal: 100n, totalCost: 100n, ... }
+result.routeShares;
+// one entry per allowed route (and per withdrawn route), each reporting
+// requests, previousRequests, retained = min(requests, previousRequests),
+// lost, and a withdrawn flag
+```
+
+`result` extends the ordinary plan result, so `verifyPlan` and the capacity
+cut apply unchanged. Every quantity is exact `bigint`, including totals far
+beyond `Number.MAX_SAFE_INTEGER`. `replanToJson` / `replanFromJson` provide
+the same decimal-string JSON round-trip, and the CLI switches to recomputation
+automatically whenever the input document contains `previousShares`.
+
+### How the retention objective is encoded exactly
+
+Each allowed route becomes two parallel arcs in the flow network:
+
+- a **retained arc** whose capacity is the route's previous share and whose
+  weighted cost is `unitCost − W`, so every unit it carries counts as retained
+  while still charging its real routing cost;
+- a **flexible arc** of ordinary capacity and weighted cost `unitCost`, which
+  carries any share beyond the old amount.
+
+`W` is chosen strictly larger than every attainable total-cost difference
+(`W = totalDemand × maxUnitCost + 1`), so a single bigint min-cost max-flow
+optimises the whole chain at once: no cost saving can ever compensate for one
+lost retained unit. A normalisation pass then guarantees each retained arc
+holds exactly `min(newShare, oldShare)`, after which the same
+zero-reduced-cost circulation machinery as the single-round planner produces
+the canonical lexicographic share vector.
+
 ## When demand cannot all be served
 
 If some requests are left unaccepted, the result carries a **capacity cut**
@@ -107,11 +188,15 @@ Unsafe `number`s are rejected rather than silently rounded.
 
 Also exported:
 
+- `replan(input)` — recompute a round with previous-round shares; see above.
 - `verifyPlan(input, result)` / `verifyCut(input, cut)` — independent audit of
   legality, conservation, totals, cost and the cut certificate.
 - `shareVector(input, result)` / `compareShareVectors` — the canonical share
   vector and its ordering.
-- `toJson(result)` / `fromJson(document)` — bigint-safe JSON adapters.
+- `toJson(result)` / `fromJson(document)` and `replanToJson(result)` /
+  `replanFromJson(document)` — bigint-safe JSON adapters.
+- `TIE_BREAK` / `REPLAN_TIE_BREAK` — the documented deterministic objective
+  chains.
 
 ## How it works
 
@@ -141,15 +226,17 @@ is read back and reported as the capacity cut.
 
 ```
 src/
-  types.ts     public data model and cut documentation
+  types.ts     public data model, cut documentation, replan tie-break chain
   flow.ts      bigint min-cost max-flow + filtered max-flow + residual helpers
-  planner.ts   validation, optimisation, lexicographic tie-break, cut extraction
+  planner.ts   validation, optimisation, lexicographic tie-break, cut extraction,
+               and replan() with previous-share retention
   verify.ts    independent plan / cut verifiers and share-vector utilities
-  json.ts      bigint-safe JSON adapters
+  json.ts      bigint-safe JSON adapters for plan and replan
   cli.ts       command-line front end
   index.ts     public entry point
 examples/      sample JSON inputs
-test/          node:test suites (behaviour, differential, exactness, cut, JSON/CLI, interleaving)
+test/          node:test suites (behaviour, differential, exactness, cut,
+               JSON/CLI, replan reconciliation, interleaving)
 ```
 
 ## Tests
@@ -160,11 +247,16 @@ test/          node:test suites (behaviour, differential, exactness, cut, JSON/C
 - **differential testing** against an exhaustive reference solver on thousands
   of random tiny instances, checking served total, total cost and the exact
   share vector;
+- the recomputation objective (served, then retained, then cost, then the
+  lexicographic vector), differentially checked against a second exhaustive
+  reference including withdrawn routes, plus the capacity-tightening scenario
+  and equal-served plans that trade old share against added cost;
 - exactness beyond `Number.MAX_SAFE_INTEGER` and absence of per-request work;
 - the capacity cut as an independently re-derived upper bound;
-- JSON/CLI round-trips and error exits;
-- interleaved, re-entrant and mid-call-failure executions (the planner holds no
-  module-level mutable state, so concurrent and nested calls cannot interfere).
+- JSON/CLI round-trips (including `previousShares`) and error exits;
+- interleaved, re-entrant and mid-call-failure executions for both `plan` and
+  `replan` (the planner holds no module-level mutable state, so concurrent and
+  nested calls cannot interfere).
 
 Temporary data written by tests stays inside per-test temp directories and is
 removed afterwards.

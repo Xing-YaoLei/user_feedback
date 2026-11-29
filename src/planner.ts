@@ -39,6 +39,11 @@ import type {
   PlanInput,
   PlanResult,
   PlanSummary,
+  PreviousShareSpec,
+  ReplanInput,
+  ReplanResult,
+  ReplanSummary,
+  RouteShare,
   SourceSpec,
 } from './types.ts';
 
@@ -179,12 +184,20 @@ interface RouteEdge {
   edge: FlowEdge;
 }
 
-interface BuiltNetwork {
+/**
+ * The node layout both planning networks share: SS, one node per source, one
+ * per cluster, TT. The cut builder only needs this layout; the replan network
+ * carries two parallel arcs per route instead of one.
+ */
+interface CutNetwork {
   network: FlowNetwork;
   ss: number;
   tt: number;
   sourceNodes: number[];
   clusterNodes: number[];
+}
+
+interface BuiltNetwork extends CutNetwork {
   /** Forward route edges, aligned with the routes array order. */
   routeEdges: FlowEdge[];
   /** Finite per-route capacity: total demand is always a safe upper bound. */
@@ -310,7 +323,7 @@ function lexicographicMinimise(
  * solely of source-demand and cluster-capacity arcs.
  */
 function buildCut(
-  built: BuiltNetwork,
+  built: CutNetwork,
   input: NormalisedInput,
   totalDemand: bigint,
   served: bigint,
@@ -476,5 +489,461 @@ export function plan(input: PlanInput): PlanResult {
     usedByCluster,
     summary,
     cut,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Recomputation with previous-round shares
+// ---------------------------------------------------------------------------
+
+interface NormalisedPrevious {
+  /** Old share keyed by `${sourceIndex}\u0000${clusterIndex}` of a live route. */
+  oldByRoute: Map<string, bigint>;
+  /** Previous routes that are no longer allowed this round. */
+  withdrawn: { sourceId: string; clusterId: string; requests: bigint }[];
+  /** Sum of every previous share, withdrawn routes included. */
+  previousTotal: bigint;
+}
+
+interface ReplanArcPair {
+  route: NormalisedRoute;
+  /** Capacity-capped "retained" arc carrying min(new share, old share). */
+  retainedEdge: FlowEdge;
+  /** Unlimited "flexible" arc carrying the remainder of the new share. */
+  flexibleEdge: FlowEdge;
+}
+
+/**
+ * Validates the previous-round shares and splits them into shares on routes
+ * that still exist and withdrawn routes whose whole share is already lost.
+ */
+function normalisePrevious(
+  input: NormalisedInput,
+  previousShares: readonly PreviousShareSpec[] | undefined,
+): NormalisedPrevious {
+  if (!Array.isArray(previousShares)) {
+    throw new TypeError('replan input requires a previousShares array');
+  }
+
+  const sourceIndex = new Map<string, number>();
+  input.sources.forEach((s, i) => sourceIndex.set(s.id, i));
+  const clusterIndex = new Map<string, number>();
+  input.clusters.forEach((c, i) => clusterIndex.set(c.id, i));
+  const liveRoutes = new Set(
+    input.routes.map((route) => `${route.sourceIndex}\u0000${route.clusterIndex}`),
+  );
+
+  const oldByRoute = new Map<string, bigint>();
+  const withdrawn: NormalisedPrevious['withdrawn'] = [];
+  let previousTotal = 0n;
+  const seen = new Set<string>();
+
+  previousShares.forEach((entry, index) => {
+    if (entry === null || typeof entry !== 'object') {
+      throw new TypeError(`previousShares[${index}] must be an object`);
+    }
+    if (typeof entry.source !== 'string' || typeof entry.cluster !== 'string') {
+      throw new TypeError(
+        `previousShares[${index}] must have string source and cluster ids`,
+      );
+    }
+    const requests = toNonNegativeBigInt(
+      entry.requests,
+      `previousShares[${index}].requests`,
+    );
+    const pairKey = `${entry.source}\u0000${entry.cluster}`;
+    if (seen.has(pairKey)) {
+      throw new Error(
+        `duplicate previous share for ${entry.source} -> ${entry.cluster}`,
+      );
+    }
+    seen.add(pairKey);
+    previousTotal += requests;
+
+    const si = sourceIndex.get(entry.source);
+    const ci = clusterIndex.get(entry.cluster);
+    if (si === undefined || ci === undefined || !liveRoutes.has(`${si}\u0000${ci}`)) {
+      // The endpoint (or the edge) is gone this round: the route has been
+      // withdrawn and none of its share can survive.
+      withdrawn.push({
+        sourceId: entry.source,
+        clusterId: entry.cluster,
+        requests,
+      });
+      return;
+    }
+    oldByRoute.set(`${si}\u0000${ci}`, requests);
+  });
+
+  withdrawn.sort((a, b) => {
+    const bySource = compareIds(a.sourceId, b.sourceId);
+    return bySource !== 0 ? bySource : compareIds(a.clusterId, b.clusterId);
+  });
+
+  return { oldByRoute, withdrawn, previousTotal };
+}
+
+/**
+ * Drives every route toward its normalised representation: its retained arc
+ * carries `min(total share, old share)` and the flexible arc carries the rest.
+ *
+ * The min-cost flow may leave a route with an unsaturated retained arc while
+ * its flexible arc already carries flow (both arc kinds can sit at reduced
+ * cost 0). Moving `delta` from the flexible arc back through a zero-reduced-cost
+ * circulation — flexible reverse arc out of the cluster, returning through
+ * other routes — saturates the retained arc without changing any total, any
+ * retained total, or the cost. After this pass every retained arc is saturated
+ * whenever its route also uses the flexible arc, which is the precondition for
+ * the lexicographic phase.
+ */
+function normaliseRetainedFlows(
+  network: FlowNetwork,
+  sourceNodes: readonly number[],
+  clusterNodes: readonly number[],
+  ordered: readonly ReplanArcPair[],
+  potentials: readonly bigint[],
+): void {
+  for (const pair of ordered) {
+    const { route, retainedEdge, flexibleEdge } = pair;
+    const retainedReverse = network.adj[retainedEdge.to][retainedEdge.rev];
+    const flexibleReverse = network.adj[flexibleEdge.to][flexibleEdge.rev];
+    const sourceNode = sourceNodes[route.sourceIndex];
+    const clusterNode = clusterNodes[route.clusterIndex];
+
+    const flexibleFlow = flexibleReverse.cap;
+    const retainedRoom = retainedEdge.cap;
+    const wanted = flexibleFlow < retainedRoom ? flexibleFlow : retainedRoom;
+    if (wanted <= 0n) continue;
+
+    // The flexible reverse arc runs cluster -> source and already carries the
+    // negated forward cost. Its reduced cost is cost + pot[cluster] -
+    // pot[source], the potentials taken in forward order.
+    const reverseReduced =
+      flexibleReverse.cost + potentials[clusterNode]! - potentials[sourceNode]!;
+    if (reverseReduced !== 0n) continue;
+
+    const excluded = new Set<FlowEdge>([
+      retainedEdge,
+      retainedReverse,
+      flexibleEdge,
+      flexibleReverse,
+    ]);
+    const filter: EdgeFilter = (u, e) => {
+      if (excluded.has(e)) return false;
+      return e.cost + potentials[u] - potentials[e.to] === 0n;
+    };
+
+    const delta = filteredMaxFlow(network, sourceNode, clusterNode, wanted, filter);
+    if (delta > 0n) {
+      flexibleReverse.cap -= delta;
+      flexibleEdge.cap += delta;
+      retainedEdge.cap -= delta;
+      retainedReverse.cap += delta;
+    }
+  }
+}
+
+/**
+ * Lexicographically minimises the share vector over every plan that is still
+ * maximum-throughput, maximum-retention and minimum-cost under the replan
+ * objective.
+ *
+ * Runs after {@link normaliseRetainedFlows}, so whenever a route uses its
+ * flexible arc its retained arc is already saturated. In that normalised state
+ * the two residual reverse arcs play distinct roles:
+ *
+ *   - the flexible reverse arc lowers share above the old cap while leaving
+ *     every retained flow untouched;
+ *   - the retained reverse arc lowers share at or below the old cap (the
+ *     flexible arc is empty there), exchanging retained units with other
+ *     routes through a zero-reduced-cost circulation.
+ *
+ * Both are tried in that order. Once a route reaches its minimum, all four of
+ * its arcs are frozen, exactly as the single-round planner freezes its one arc
+ * pair. With parallel arcs this matters twice over: a later circulation could
+ * otherwise leave through the route's reverse arc (lowering it) or enter
+ * through a residual forward arc (raising it), either one breaking the fixed
+ * lexicographic prefix. Any two plans agreeing on all earlier shares differ by
+ * a circulation that is zero on those frozen arcs, so freezing never hides a
+ * reachable optimum.
+ */
+function lexicographicMinimiseReplan(
+  network: FlowNetwork,
+  sourceNodes: readonly number[],
+  clusterNodes: readonly number[],
+  ordered: readonly ReplanArcPair[],
+  potentials: readonly bigint[],
+): void {
+  // All arcs belonging to routes whose total share is already minimal.
+  const frozen = new Set<FlowEdge>();
+
+  for (const pair of ordered) {
+    const { route, retainedEdge, flexibleEdge } = pair;
+    const retainedReverse = network.adj[retainedEdge.to][retainedEdge.rev];
+    const flexibleReverse = network.adj[flexibleEdge.to][flexibleEdge.rev];
+    const sourceNode = sourceNodes[route.sourceIndex];
+    const clusterNode = clusterNodes[route.clusterIndex];
+
+    // Flexible first (share above the old cap), then retained (at or below).
+    const candidates: { reverse: FlowEdge; forward: FlowEdge }[] = [
+      { reverse: flexibleReverse, forward: flexibleEdge },
+      { reverse: retainedReverse, forward: retainedEdge },
+    ];
+    for (const { reverse, forward } of candidates) {
+      const current = reverse.cap;
+      if (current <= 0n) continue;
+
+      // The reverse arc runs cluster -> source and already carries the
+      // negated forward cost, so its reduced cost is its own cost plus the
+      // potentials in forward order: cost + pot[cluster] - pot[source].
+      const reverseReduced =
+        reverse.cost + potentials[clusterNode]! - potentials[sourceNode]!;
+      if (reverseReduced !== 0n) continue;
+
+      // Exclude this route's own four arcs (no trivial self-loop) and every
+      // arc belonging to a route whose minimum is already fixed.
+      const excluded = new Set<FlowEdge>([
+        retainedEdge,
+        retainedReverse,
+        flexibleEdge,
+        flexibleReverse,
+      ]);
+      const filter: EdgeFilter = (u, e) => {
+        if (frozen.has(e) || excluded.has(e)) return false;
+        return e.cost + potentials[u] - potentials[e.to] === 0n;
+      };
+
+      const delta = filteredMaxFlow(network, sourceNode, clusterNode, current, filter);
+      if (delta > 0n) {
+        reverse.cap -= delta;
+        forward.cap += delta;
+      }
+    }
+
+    // The route's total is now minimal; freeze every one of its arcs.
+    frozen.add(retainedEdge);
+    frozen.add(retainedReverse);
+    frozen.add(flexibleEdge);
+    frozen.add(flexibleReverse);
+  }
+}
+
+/**
+ * Recomputes a planning round while keeping as much of the previous round's
+ * allocation as possible.
+ *
+ * Objectives, in strict priority order:
+ *   1. maximise the total number of accepted requests (current routing and
+ *      capacities decide what is feasible at all);
+ *   2. among maximum-throughput plans, maximise the total retained previous
+ *      share, where a route retains `min(newShare, previousShare)`;
+ *   3. among those, minimise total routing cost;
+ *   4. return the lexicographically smallest share vector in
+ *      (source id, cluster id) order.
+ *
+ * Every previous route that has been withdrawn — an endpoint removed or the
+ * edge no longer declared — retains nothing, so its full previous share is
+ * reported as lost.
+ *
+ * Exactness: each route becomes two parallel arcs, a retained arc of capacity
+ * equal to the old share with a large negative weight, and an unweighted
+ * flexible arc. Choosing the weight strictly larger than any attainable cost
+ * difference makes the single min-cost flow optimise the whole objective chain
+ * at once, and every quantity stays in `bigint`.
+ */
+export function replan(input: ReplanInput): ReplanResult {
+  const normalised = normaliseInput(input);
+  const previous = normalisePrevious(normalised, input.previousShares);
+
+  let totalDemand = 0n;
+  for (const source of normalised.sources) totalDemand += source.demand;
+  let totalCapacity = 0n;
+  for (const cluster of normalised.clusters) totalCapacity += cluster.capacity;
+  let maxUnitCost = 0n;
+  for (const route of normalised.routes) {
+    if (route.cost > maxUnitCost) maxUnitCost = route.cost;
+  }
+
+  // One retained unit changes the weighted objective by `-weight`. Choosing
+  // weight > every attainable total-cost difference (bounded by total demand
+  // times the largest unit cost) makes lexicographic order exact: no amount of
+  // cost improvement can compensate for one lost retained unit.
+  const retentionWeight = totalDemand * maxUnitCost + 1n;
+
+  const sourceCount = normalised.sources.length;
+  const clusterCount = normalised.clusters.length;
+  const ss = 0;
+  const sourceNodes = normalised.sources.map((_, i) => 1 + i);
+  const clusterNodes = normalised.clusters.map((_, j) => 1 + sourceCount + j);
+  const tt = 1 + sourceCount + clusterCount;
+  const network = createNetwork(tt + 1);
+
+  normalised.sources.forEach((source, i) => {
+    addEdge(network, ss, sourceNodes[i]!, source.demand, 0n);
+  });
+  normalised.clusters.forEach((cluster, j) => {
+    addEdge(network, clusterNodes[j]!, tt, cluster.capacity, 0n);
+  });
+
+  // No route can carry more than the total demand; a finite bound keeps the
+  // min cut well defined without literal infinities.
+  const bigCapacity = totalDemand;
+  const arcPairs: ReplanArcPair[] = normalised.routes.map((route) => {
+    const from = sourceNodes[route.sourceIndex]!;
+    const to = clusterNodes[route.clusterIndex]!;
+    const oldShare =
+      previous.oldByRoute.get(`${route.sourceIndex}\u0000${route.clusterIndex}`) ?? 0n;
+    // First units on the route count as retained: negative weighted cost, real
+    // unit cost folded in so the cost objective stays exact as a tie-break.
+    const retainedEdge = addEdge(
+      network,
+      from,
+      to,
+      oldShare,
+      route.cost - retentionWeight,
+    );
+    const flexibleEdge = addEdge(network, from, to, bigCapacity, route.cost);
+    return { route, retainedEdge, flexibleEdge };
+  });
+
+  const orderedPairs = [...arcPairs].sort((a, b) => routeOrder(a.route, b.route));
+
+  let served = 0n;
+  if (totalDemand > 0n && normalised.routes.length > 0) {
+    const solution = minCostMaxFlow(network, ss, tt);
+    served = solution.flow;
+    if (served > 0n) {
+      const potentials = computePotentials(network);
+      normaliseRetainedFlows(
+        network,
+        sourceNodes,
+        clusterNodes,
+        orderedPairs,
+        potentials,
+      );
+      lexicographicMinimiseReplan(
+        network,
+        sourceNodes,
+        clusterNodes,
+        orderedPairs,
+        potentials,
+      );
+    }
+  }
+
+  const servedBySource = new Map<string, bigint>();
+  const unservedBySource = new Map<string, bigint>();
+  const usedByCluster = new Map<string, bigint>();
+  for (const source of normalised.sources) {
+    servedBySource.set(source.id, 0n);
+    unservedBySource.set(source.id, source.demand);
+  }
+  for (const cluster of normalised.clusters) {
+    usedByCluster.set(cluster.id, 0n);
+  }
+
+  const assignments: FlowAssignment[] = [];
+  let totalCost = 0n;
+  let servedTotal = 0n;
+  let retainedTotal = 0n;
+  const routeShares: RouteShare[] = [];
+
+  for (const pair of orderedPairs) {
+    const { route, retainedEdge, flexibleEdge } = pair;
+    const retainedFlow = flowOn(network, retainedEdge);
+    const flexibleFlow = flowOn(network, flexibleEdge);
+    const requests = retainedFlow + flexibleFlow;
+    const oldShare =
+      previous.oldByRoute.get(`${route.sourceIndex}\u0000${route.clusterIndex}`) ?? 0n;
+
+    // Structural invariant of the two-arc construction: the retained arc
+    // saturates before any flexible flow exists, so retainedFlow must equal
+    // min(requests, oldShare).
+    const expectedRetained = requests < oldShare ? requests : oldShare;
+    if (retainedFlow !== expectedRetained) {
+      throw new Error(
+        `internal: retained flow ${retainedFlow} != min(${requests}, ${oldShare}) on ${route.sourceId} -> ${route.clusterId}`,
+      );
+    }
+
+    retainedTotal += retainedFlow;
+    routeShares.push({
+      source: route.sourceId,
+      cluster: route.clusterId,
+      requests,
+      previousRequests: oldShare,
+      retained: retainedFlow,
+      lost: oldShare - retainedFlow,
+      withdrawn: false,
+    });
+
+    if (requests === 0n) continue;
+    const cost = requests * route.cost;
+    totalCost += cost;
+    servedTotal += requests;
+    assignments.push({
+      source: route.sourceId,
+      cluster: route.clusterId,
+      requests,
+      unitCost: route.cost,
+      cost,
+    });
+    servedBySource.set(route.sourceId, servedBySource.get(route.sourceId)! + requests);
+    usedByCluster.set(route.clusterId, usedByCluster.get(route.clusterId)! + requests);
+  }
+
+  // Withdrawn routes keep nothing: their entire previous share is lost and
+  // they appear in the reconciliation with a zero new share.
+  for (const withdrawn of previous.withdrawn) {
+    routeShares.push({
+      source: withdrawn.sourceId,
+      cluster: withdrawn.clusterId,
+      requests: 0n,
+      previousRequests: withdrawn.requests,
+      retained: 0n,
+      lost: withdrawn.requests,
+      withdrawn: true,
+    });
+  }
+  routeShares.sort((a, b) => {
+    const bySource = compareIds(a.source, b.source);
+    return bySource !== 0 ? bySource : compareIds(a.cluster, b.cluster);
+  });
+
+  for (const source of normalised.sources) {
+    unservedBySource.set(source.id, source.demand - servedBySource.get(source.id)!);
+  }
+
+  if (servedTotal !== served) {
+    throw new Error(`internal: assignment total ${servedTotal} disagrees with flow ${served}`);
+  }
+  const unserved = totalDemand - servedTotal;
+  const lostTotal = previous.previousTotal - retainedTotal;
+
+  const cutNetwork: CutNetwork = { network, ss, tt, sourceNodes, clusterNodes };
+  const cut = unserved > 0n ? buildCut(cutNetwork, normalised, totalDemand, servedTotal) : null;
+  if (cut !== null && !cut.tight) {
+    throw new Error('internal: capacity cut is not tight');
+  }
+
+  const summary: ReplanSummary = {
+    served: servedTotal,
+    unserved,
+    retainedTotal,
+    previousTotal: previous.previousTotal,
+    lostTotal,
+    totalCost,
+    totalDemand,
+    totalCapacity,
+  };
+
+  return {
+    assignments,
+    servedBySource,
+    unservedBySource,
+    usedByCluster,
+    summary,
+    cut,
+    routeShares,
   };
 }

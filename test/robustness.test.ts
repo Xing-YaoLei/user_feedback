@@ -10,9 +10,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { plan } from '../src/planner.ts';
+import { plan, replan } from '../src/planner.ts';
 import { verifyPlan, shareVector } from '../src/verify.ts';
-import type { PlanInput } from '../src/types.ts';
+import type { PlanInput, ReplanInput } from '../src/types.ts';
 
 interface Case {
   name: string;
@@ -260,6 +260,150 @@ test('interleaving with failing and succeeding calls keeps every result exact', 
           );
         }
         assert.deepEqual(fingerprint(good), baseline);
+      })(),
+    );
+  }
+  await Promise.all(jobs);
+});
+
+// ---------------------------------------------------------------------------
+// Recomputation (replan) robustness: the function is likewise a pure function
+// of its input and must hold no module-level mutable state.
+// ---------------------------------------------------------------------------
+
+const replanCase: ReplanInput = {
+  sources: [
+    { id: 'a', demand: 9n },
+    { id: 'b', demand: 9n },
+  ],
+  clusters: [
+    { id: 'x', capacity: 8n },
+    { id: 'y', capacity: 8n },
+  ],
+  edges: [
+    { source: 'a', cluster: 'x', cost: 0n },
+    { source: 'a', cluster: 'y', cost: 4n },
+    { source: 'b', cluster: 'x', cost: 4n },
+    { source: 'b', cluster: 'y', cost: 0n },
+  ],
+  previousShares: [
+    { source: 'a', cluster: 'y', requests: 6n },
+    { source: 'b', cluster: 'x', requests: 6n },
+    { source: 'a', cluster: 'gone', requests: 3n },
+  ],
+};
+
+/** Deterministic fingerprint of a replan result covering every new field. */
+function replanFingerprint(input: ReplanInput) {
+  const result = replan(input);
+  return {
+    served: result.summary.served,
+    retained: result.summary.retainedTotal,
+    lost: result.summary.lostTotal,
+    cost: result.summary.totalCost,
+    vector: shareVector(input, result),
+    routeShares: result.routeShares.map((share) => ({
+      source: share.source,
+      cluster: share.cluster,
+      requests: share.requests,
+      previousRequests: share.previousRequests,
+      retained: share.retained,
+      lost: share.lost,
+      withdrawn: share.withdrawn,
+    })),
+  };
+}
+
+test('interleaved replan calls match the sequential baseline', async () => {
+  const baseline = replanFingerprint(replanCase);
+  const tasks: Promise<unknown>[] = [];
+  for (let repeat = 0; repeat < 30; repeat++) {
+    tasks.push(
+      (async () => {
+        for (let tick = 0; tick < repeat % 5; tick++) await Promise.resolve();
+        const value = replanFingerprint(replanCase);
+        assert.deepEqual(value, baseline);
+      })(),
+    );
+  }
+  await Promise.all(tasks);
+});
+
+test('a replan nested inside another replan does not corrupt either result', () => {
+  const inner = replanCase;
+  const expectedInner = replanFingerprint(inner);
+
+  let fired = 0;
+  const nestedInput = new Proxy(inner, {
+    get(target, property, receiver) {
+      if (fired < 1 && property === 'previousShares') {
+        fired++;
+        assert.deepEqual(replanFingerprint(inner), expectedInner);
+      }
+      return Reflect.get(target, property, receiver);
+    },
+  });
+
+  const outer = replan(nestedInput);
+  assert.equal(fired, 1);
+  assert.deepEqual(replanFingerprint(inner), expectedInner);
+  assert.deepEqual(
+    outer.routeShares.map((s) => [s.source, s.cluster, s.requests, s.retained]),
+    expectedInner.routeShares.map((s) => [s.source, s.cluster, s.requests, s.retained]),
+  );
+});
+
+test('a failing replan leaves no residue for the next call', () => {
+  const baseline = replanFingerprint(replanCase);
+  assert.throws(
+    () =>
+      replan({
+        sources: [{ id: 's', demand: 1n }],
+        clusters: [{ id: 'c', capacity: 1n }],
+        edges: [{ source: 's', cluster: 'c', cost: 0n }],
+        previousShares: [{ source: 's', cluster: 'c', requests: -1n }],
+      }),
+    /non-negative/,
+  );
+  assert.deepEqual(replanFingerprint(replanCase), baseline);
+});
+
+test('plan and replan interleaved never interfere with each other', async () => {
+  const planInput: PlanInput = makeCases()[0].input;
+  const planBaseline = JSON.stringify(
+    plan(planInput).assignments,
+    (_k, v) => (typeof v === 'bigint' ? v.toString() : v),
+  );
+  const replanBaseline = replanFingerprint(replanCase);
+
+  const jobs: Promise<void>[] = [];
+  for (let i = 0; i < 40; i++) {
+    jobs.push(
+      (async () => {
+        await Promise.resolve();
+        if (i % 2 === 0) {
+          const value = JSON.stringify(
+            plan(planInput).assignments,
+            (_k, v) => (typeof v === 'bigint' ? v.toString() : v),
+          );
+          assert.equal(value, planBaseline);
+        } else {
+          assert.deepEqual(replanFingerprint(replanCase), replanBaseline);
+        }
+      })(),
+    );
+  }
+  await Promise.all(jobs);
+});
+
+test('replan verifies cleanly under repeated interleaving', async () => {
+  const jobs: Promise<void>[] = [];
+  for (let i = 0; i < 20; i++) {
+    jobs.push(
+      (async () => {
+        await Promise.resolve();
+        const result = replan(replanCase);
+        assert.deepEqual(verifyPlan(replanCase, result), { ok: true, errors: [] });
       })(),
     );
   }

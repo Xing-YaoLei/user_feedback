@@ -12,8 +12,8 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { fromJson } from './json.ts';
-import type { PlanJson } from './json.ts';
+import { fromJson, replanFromJson } from './json.ts';
+import type { PlanJson, ReplanJson } from './json.ts';
 
 function readInput(argv: readonly string[]): string {
   const path = argv[0];
@@ -25,9 +25,9 @@ function readInput(argv: readonly string[]): string {
 
 function main(): void {
   const raw = readInput(process.argv.slice(2));
-  let document: PlanJson;
+  let document: PlanJson | ReplanJson;
   try {
-    document = JSON.parse(raw) as PlanJson;
+    document = JSON.parse(raw) as PlanJson | ReplanJson;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     process.stderr.write(`invalid JSON: ${message}\n`);
@@ -36,7 +36,10 @@ function main(): void {
   }
 
   try {
-    const result = fromJson(document);
+    const result =
+      'previousShares' in document && document.previousShares !== undefined
+        ? replanFromJson(document as ReplanJson)
+        : fromJson(document);
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

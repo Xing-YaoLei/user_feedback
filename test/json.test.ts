@@ -13,8 +13,8 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { fromJson, toJson } from '../src/json.ts';
-import { plan } from '../src/planner.ts';
+import { fromJson, toJson, replanFromJson, replanToJson } from '../src/json.ts';
+import { plan, replan } from '../src/planner.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cliPath = join(here, '..', 'src', 'cli.ts');
@@ -137,6 +137,117 @@ test('the CLI exits non-zero when the input is semantically invalid', () => {
         return true;
       },
     );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('replanToJson renders every reconciliation quantity as a decimal string', () => {
+  const huge = '1000000000000000000000000000001';
+  const result = replan({
+    sources: [{ id: 's', demand: huge }],
+    clusters: [{ id: 'c', capacity: '1000000000000000000000000000000' }],
+    edges: [{ source: 's', cluster: 'c', cost: '3' }],
+    previousShares: [
+      { source: 's', cluster: 'c', requests: huge },
+      { source: 's', cluster: 'retired', requests: '7' },
+    ],
+  });
+  const json = replanToJson(result);
+  assert.equal(json.summary.served, '1000000000000000000000000000000');
+  assert.equal(json.summary.previousTotal, '1000000000000000000000000000008');
+  assert.equal(json.summary.retainedTotal, '1000000000000000000000000000000');
+  assert.equal(json.summary.lostTotal, '8');
+
+  const live = json.routeShares.find((s) => s.cluster === 'c')!;
+  assert.equal(live.requests, '1000000000000000000000000000000');
+  assert.equal(live.retained, '1000000000000000000000000000000');
+  assert.equal(live.withdrawn, false);
+  const retired = json.routeShares.find((s) => s.cluster === 'retired')!;
+  assert.equal(retired.requests, '0');
+  assert.equal(retired.lost, '7');
+  assert.equal(retired.withdrawn, true);
+
+  // Must survive JSON.stringify with no bigint leakage.
+  const roundTripped = JSON.parse(JSON.stringify(json));
+  assert.equal(roundTripped.summary.lostTotal, '8');
+});
+
+test('replanFromJson accepts numbers and decimal strings end to end', () => {
+  const json = replanFromJson({
+    sources: [
+      { id: 'a', demand: '10' },
+      { id: 'b', demand: 10 },
+    ],
+    clusters: [
+      { id: 'x', capacity: 10 },
+      { id: 'y', capacity: 10 },
+    ],
+    edges: [
+      { source: 'a', cluster: 'x', cost: '0' },
+      { source: 'a', cluster: 'y', cost: '10' },
+      { source: 'b', cluster: 'x', cost: '10' },
+      { source: 'b', cluster: 'y', cost: '0' },
+    ],
+    previousShares: [
+      { source: 'a', cluster: 'y', requests: '10' },
+      { source: 'b', cluster: 'x', requests: 10 },
+    ],
+  });
+  assert.equal(json.summary.served, '20');
+  assert.equal(json.summary.retainedTotal, '20');
+  assert.equal(json.summary.totalCost, '200');
+});
+
+test('replanToJson matches the in-memory replan result field for field', () => {
+  const input = {
+    sources: [{ id: 's', demand: 10n ** 20n }],
+    clusters: [{ id: 'c', capacity: 10n ** 19n }],
+    edges: [{ source: 's', cluster: 'c', cost: 10n ** 10n }],
+    previousShares: [{ source: 's', cluster: 'c', requests: 10n ** 20n }],
+  };
+  const result = replan(input);
+  const json = replanToJson(result);
+  assert.equal(json.summary.served, result.summary.served.toString());
+  assert.equal(json.summary.retainedTotal, result.summary.retainedTotal.toString());
+  assert.equal(json.assignments[0]!.requests, result.assignments[0]!.requests.toString());
+  assert.equal(json.routeShares[0]!.retained, result.routeShares[0]!.retained.toString());
+});
+
+test('the CLI dispatches to replan when previousShares are present', () => {
+  const dir = makeScratch('mesh-replan-');
+  try {
+    const inputPath = join(dir, 'input.json');
+    writeFileSync(
+      inputPath,
+      JSON.stringify({
+        sources: [
+          { id: 'a', demand: '10' },
+          { id: 'b', demand: '10' },
+        ],
+        clusters: [
+          { id: 'x', capacity: '10' },
+          { id: 'y', capacity: '10' },
+        ],
+        edges: [
+          { source: 'a', cluster: 'x', cost: '0' },
+          { source: 'a', cluster: 'y', cost: '10' },
+          { source: 'b', cluster: 'x', cost: '10' },
+          { source: 'b', cluster: 'y', cost: '0' },
+        ],
+        previousShares: [
+          { source: 'a', cluster: 'y', requests: '10' },
+          { source: 'b', cluster: 'x', requests: '10' },
+        ],
+      }),
+    );
+    const stdout = execFileSync(process.execPath, [cliPath, inputPath], {
+      encoding: 'utf8',
+    });
+    const parsed = JSON.parse(stdout);
+    assert.equal(parsed.summary.served, '20');
+    assert.equal(parsed.summary.retainedTotal, '20');
+    assert.ok(Array.isArray(parsed.routeShares));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

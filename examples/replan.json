@@ -1,0 +1,20 @@
+{
+  "sources": [
+    { "id": "flexible", "demand": "100" },
+    { "id": "stuck", "demand": "100" }
+  ],
+  "clusters": [
+    { "id": "shared", "capacity": "100" },
+    { "id": "flex-home", "capacity": "100" }
+  ],
+  "edges": [
+    { "source": "flexible", "cluster": "shared", "cost": "7" },
+    { "source": "flexible", "cluster": "flex-home", "cost": "1" },
+    { "source": "stuck", "cluster": "shared", "cost": "0" }
+  ],
+  "previousShares": [
+    { "source": "flexible", "cluster": "shared", "requests": "100" },
+    { "source": "stuck", "cluster": "shared", "requests": "100" },
+    { "source": "flexible", "cluster": "decommissioned", "requests": "25" }
+  ]
+}

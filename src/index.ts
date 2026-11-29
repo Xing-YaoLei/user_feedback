@@ -22,7 +22,7 @@
  * ```
  */
 
-export { plan, normaliseInput, compareIds } from './planner.ts';
+export { plan, replan, normaliseInput, compareIds } from './planner.ts';
 export {
   verifyCut,
   verifyPlan,
@@ -38,9 +38,20 @@ export type {
   PlanInput,
   PlanResult,
   PlanSummary,
+  PreviousShareSpec,
+  ReplanInput,
+  ReplanResult,
+  ReplanSummary,
+  ReplanTieBreakRule,
+  RouteShare,
   SourceSpec,
   TieBreakRule,
 } from './types.ts';
-export { TIE_BREAK } from './types.ts';
-export { toJson, fromJson } from './json.ts';
-export type { PlanJson, PlanResultJson } from './json.ts';
+export { TIE_BREAK, REPLAN_TIE_BREAK } from './types.ts';
+export {
+  toJson,
+  fromJson,
+  replanToJson,
+  replanFromJson,
+} from './json.ts';
+export type { PlanJson, PlanResultJson, ReplanJson, ReplanResultJson } from './json.ts';
