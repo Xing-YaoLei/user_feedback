@@ -7,11 +7,24 @@
  *    count (a wrapper may compress 2 messages into an over-limit frame yet fit
  *    3 under the limit), so fitting is decided by the adapter's actual bytes.
  *  - a send adapter (`sendFrame`): frame + callback. The callback may fire
- *    more than once; only the first invocation settles the batch.
+ *    more than once; only the first invocation settles that send, and a
+ *    callback always belongs to the one send it was handed to — late or
+ *    duplicate invocations never affect other sends.
  *  - `maxRecordsPerBatch`: bound on records per batch (the candidate prefix).
  *  - `maxFrameBytes`: bound on the final frame size in bytes.
  *  - `maxBatchWaitMs`: longest batching wait before an unsealed candidate is
  *    sealed and processed.
+ *  - `maxSendRetries` (optional, default 0): how many times a record that was
+ *    explicitly NOT received may be re-framed and re-sent.
+ *
+ * Settlement by received prefix: besides the legacy whole-frame outcome
+ * (`done(err?)`), the send adapter may acknowledge a leading prefix of the
+ * frame's records via `done(undefined, { received, tail })`. The confirmed
+ * prefix settles `sent` per record. The remaining tail is either
+ * `'not-received'` (explicitly rejected: re-framed by actual produced bytes
+ * and re-sent, bounded by `maxSendRetries`, ahead of any later records of the
+ * same partition) or `'unknown'` (reception indeterminate: settled `failed`
+ * so the caller can check those records).
  *
  * Per round, a bounded prefix of the partition's pending messages is fixed as
  * the candidate. The longest prefix whose actual frame fits is sent; if no
@@ -43,6 +56,20 @@ export interface MessageHandle {
   cancel(): boolean;
 }
 
+/**
+ * Per-prefix acknowledgement of a sent frame. The first `received` records of
+ * the frame are confirmed and settle `sent`; `tail` states what is known
+ * about the records after that prefix:
+ *  - 'not-received': explicitly not received — eligible for re-framing/retry
+ *    (bounded by `maxSendRetries`);
+ *  - 'unknown': reception cannot be determined — settled `failed` so the
+ *    caller can check those records.
+ */
+export interface FrameAck {
+  readonly received: number;
+  readonly tail: 'not-received' | 'unknown';
+}
+
 export interface BatcherOptions {
   /** Maximum number of records in one batch (bounds the candidate prefix). */
   readonly maxRecordsPerBatch: number;
@@ -50,10 +77,20 @@ export interface BatcherOptions {
   readonly maxFrameBytes: number;
   /** Longest time to assemble a batch before the open candidate is sealed. */
   readonly maxBatchWaitMs: number;
+  /**
+   * How many times an explicitly not-received record may be re-framed and
+   * re-sent. Defaults to 0 (no retries: such records settle `failed`).
+   */
+  readonly maxSendRetries?: number;
   /** Async framing/compression adapter: record payloads -> final frame bytes. */
   frameBatch(payloads: readonly Uint8Array[]): Promise<Uint8Array>;
-  /** Send adapter. `done` may be invoked repeatedly; only the first call counts. */
-  sendFrame(frame: Uint8Array, done: (err?: unknown) => void): void;
+  /**
+   * Send adapter. Legacy form `done(err?)` settles the whole frame as
+   * sent/failed. `done(undefined, ack)` settles by received prefix (see
+   * `FrameAck`). `done` may be invoked repeatedly; only the first call counts,
+   * and it counts only for the send it was handed to.
+   */
+  sendFrame(frame: Uint8Array, done: (err?: unknown, ack?: FrameAck) => void): void;
 }
 
 type MsgState =
@@ -66,6 +103,7 @@ interface Msg {
   id: number;
   payload: Uint8Array;
   state: MsgState;
+  retriesLeft: number; // remaining re-send budget for a not-received record
   settle: (r: MessageResult) => void;
 }
 
@@ -76,8 +114,15 @@ class PartitionState {
   roundActive = false; // a round (candidate assembly + sends) is in progress
 }
 
+/** How one send settled: confirmed prefix length + what to do with the tail. */
+interface SendOutcome {
+  readonly received: number;
+  readonly tail: 'none' | 'not-received' | 'unknown';
+}
+
 export class PartitionedMessageBatcher {
   private readonly opts: BatcherOptions;
+  private readonly maxRetries: number;
   private readonly partitions = new Map<string, PartitionState>();
   private nextMessageId = 1;
   private nextBatchId = 1;
@@ -92,10 +137,15 @@ export class PartitionedMessageBatcher {
     if (!(opts.maxBatchWaitMs >= 0)) {
       throw new RangeError('maxBatchWaitMs must be a non-negative number');
     }
+    const retries = opts.maxSendRetries ?? 0;
+    if (!Number.isInteger(retries) || retries < 0) {
+      throw new RangeError('maxSendRetries must be a non-negative integer');
+    }
     if (typeof opts.frameBatch !== 'function' || typeof opts.sendFrame !== 'function') {
       throw new TypeError('frameBatch and sendFrame adapters are required');
     }
     this.opts = opts;
+    this.maxRetries = retries;
   }
 
   /** Enqueue a message for a partition. Returns a handle with a per-message result promise. */
@@ -105,7 +155,13 @@ export class PartitionedMessageBatcher {
     const result = new Promise<MessageResult>((resolve) => {
       settleFn = resolve;
     });
-    const msg: Msg = { id: this.nextMessageId++, payload, state: 'queued', settle: settleFn };
+    const msg: Msg = {
+      id: this.nextMessageId++,
+      payload,
+      state: 'queued',
+      retriesLeft: this.maxRetries,
+      settle: settleFn,
+    };
     ps.queue.push(msg);
     const handle: MessageHandle = {
       id: msg.id,
@@ -254,8 +310,33 @@ export class PartitionedMessageBatcher {
       // Handoff point: messages become uncancellable once given to the sender.
       for (const m of chosen) m.state = 'sending';
       const batchId = this.nextBatchId++;
-      await this.sendBatch(batchId, chosen, chosenFrame!);
+      const outcome = await this.sendBatch(batchId, chosen, chosenFrame!);
       msgs = msgs.slice(chosen.length);
+
+      if (outcome.tail !== 'none') {
+        // The send was acknowledged only up to a prefix; deal with the tail
+        // before any later record of this partition is sent.
+        const tail = chosen.slice(outcome.received);
+        const retry: Msg[] = [];
+        for (const m of tail) {
+          if (outcome.tail === 'not-received' && m.retriesLeft > 0) {
+            m.retriesLeft--;
+            m.state = 'candidate'; // re-framed by actual bytes and re-sent
+            retry.push(m);
+          } else {
+            m.state = 'settled';
+            m.settle({
+              status: 'failed',
+              error:
+                outcome.tail === 'unknown'
+                  ? new Error('receipt unconfirmed: record requires checking')
+                  : new Error('record not received and send retries exhausted'),
+            });
+          }
+        }
+        // The retried tail goes out ahead of the records queued behind it.
+        msgs = retry.concat(msgs);
+      }
     }
   }
 
@@ -268,18 +349,39 @@ export class PartitionedMessageBatcher {
     }
   }
 
-  /** Send one frame and settle every message of the batch on the first callback. */
-  private sendBatch(batchId: number, batch: Msg[], frame: Uint8Array): Promise<void> {
-    return new Promise<void>((resolve) => {
+  /**
+   * Send one frame and settle it on the first callback of THIS send. The
+   * confirmed prefix settles `sent` per record inside the callback; the
+   * outcome handed back describes the remaining tail so the caller can retry
+   * or fail it. Duplicate/late callbacks of this send are ignored and can
+   * never touch another send (each send gets its own `done` closure).
+   */
+  private sendBatch(batchId: number, batch: Msg[], frame: Uint8Array): Promise<SendOutcome> {
+    return new Promise<SendOutcome>((resolve) => {
       let settled = false;
-      const done = (err?: unknown) => {
+      const done = (err?: unknown, ack?: FrameAck) => {
         if (settled) return; // duplicate callbacks settle only once
         settled = true;
-        for (const m of batch) {
-          m.state = 'settled';
-          m.settle(err == null ? { status: 'sent', batchId } : { status: 'failed', error: err });
+        if (ack == null) {
+          // Legacy whole-frame outcome: every record sent, or every record failed.
+          for (const m of batch) {
+            m.state = 'settled';
+            m.settle(err == null ? { status: 'sent', batchId } : { status: 'failed', error: err });
+          }
+          resolve({ received: batch.length, tail: 'none' });
+          return;
         }
-        resolve();
+        // Prefix acknowledgement: the confirmed records settle `sent` now.
+        const n = Number.isFinite(ack.received) ? Math.floor(ack.received) : 0;
+        const received = Math.min(Math.max(n, 0), batch.length);
+        for (const m of batch.slice(0, received)) {
+          m.state = 'settled';
+          m.settle({ status: 'sent', batchId });
+        }
+        resolve({
+          received,
+          tail: received >= batch.length ? 'none' : ack.tail === 'not-received' ? 'not-received' : 'unknown',
+        });
       };
       try {
         this.opts.sendFrame(frame, done);

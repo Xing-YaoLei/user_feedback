@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PartitionedMessageBatcher } from '../src/index.ts';
+import {
+  PartitionedMessageBatcher,
+  type FrameAck,
+  type MessageHandle,
+} from '../src/index.ts';
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const dec = (b: Uint8Array) => new TextDecoder().decode(b);
@@ -340,4 +344,152 @@ test('wait expiry triggers the unsealed candidate below the record bound', async
   const r = await batcher.enqueue('p', enc('solo')).result;
   assert.equal(r.status, 'sent');
   assert.deepEqual(frames, ['solo']);
+});
+
+test('partial ack: received prefix settles, not-received tail is re-framed and retried before later records', async () => {
+  const frames: string[] = [];
+  const framed: string[] = []; // payload groups actually handed to the framing adapter
+  const dones: Array<(err?: unknown, ack?: FrameAck) => void> = [];
+  const batcher = new PartitionedMessageBatcher({
+    maxRecordsPerBatch: 10,
+    maxFrameBytes: 100,
+    maxBatchWaitMs: 5,
+    maxSendRetries: 2,
+    frameBatch: async (payloads) => {
+      framed.push(payloads.map(dec).join(''));
+      return concatFrame(payloads);
+    },
+    sendFrame: (frame, done) => {
+      frames.push(dec(frame));
+      dones.push(done);
+    },
+  });
+  // Settle-once watch: every handle must resolve exactly one result.
+  const settleLog: string[] = [];
+  const watch = (name: string, h: MessageHandle) => {
+    void h.result.then(() => settleLog.push(name));
+    return h;
+  };
+  // Partition p1 gets a 3-record frame; partition p2 stays in flight.
+  const a = watch('a', batcher.enqueue('p1', enc('a')));
+  const b = watch('b', batcher.enqueue('p1', enc('b')));
+  const c = watch('c', batcher.enqueue('p1', enc('c')));
+  const z = watch('z', batcher.enqueue('p2', enc('z')));
+  await sleep(30);
+  assert.deepEqual(frames, ['abc', 'z'], 'both partitions in flight; p2 still sending');
+
+  // p1: first two records confirmed, the third explicitly NOT received.
+  dones[0](undefined, { received: 2, tail: 'not-received' });
+  const ra = await a.result;
+  const rb = await b.result;
+  assert.equal(ra.status, 'sent');
+  assert.equal(rb.status, 'sent');
+
+  // A new record arrives on p1 while the tail is still being handled.
+  const d = watch('d', batcher.enqueue('p1', enc('d')));
+  await sleep(30);
+  // The retry frame holds ONLY the not-received tail, re-framed by actual
+  // bytes; the new record 'd' waits until the tail is dealt with.
+  assert.deepEqual(frames, ['abc', 'z', 'c']);
+  assert.deepEqual(framed, ['abc', 'z', 'c'], 'tail re-framed from its own payloads');
+
+  // Late/duplicate callbacks of the FIRST send belong to that send only.
+  dones[0]();
+  dones[0](undefined, { received: 3, tail: 'not-received' });
+  await sleep(10);
+  assert.deepEqual(frames, ['abc', 'z', 'c'], 'stale callbacks produce no new sends');
+
+  dones[2](); // the retry of 'c' succeeds
+  const rc = await c.result;
+  assert.equal(rc.status, 'sent');
+  assert.ok(
+    ra.status === 'sent' && rc.status === 'sent' && rc.batchId !== ra.batchId,
+    'retry went out as its own batch',
+  );
+  await sleep(30);
+  assert.deepEqual(frames, ['abc', 'z', 'c', 'd'], 'queued-behind record sent after the tail settled');
+
+  dones[3](); // 'd' succeeds
+  dones[1](); // p2 finally finishes
+  const [rd, rz] = await Promise.all([d.result, z.result]);
+  assert.equal(rd.status, 'sent');
+  assert.equal(rz.status, 'sent');
+  await sleep(10);
+  assert.deepEqual(
+    [...settleLog].sort(),
+    ['a', 'b', 'c', 'd', 'z'],
+    'every record settled exactly once',
+  );
+});
+
+test('indeterminate receipt: unconfirmed tail settles failed for checking, no retry', async () => {
+  const frames: string[] = [];
+  let doneCb: ((err?: unknown, ack?: FrameAck) => void) | null = null;
+  const batcher = new PartitionedMessageBatcher({
+    maxRecordsPerBatch: 10,
+    maxFrameBytes: 100,
+    maxBatchWaitMs: 5,
+    maxSendRetries: 5, // retries available, but 'unknown' must not use them
+    frameBatch: concatFrame,
+    sendFrame: (frame, done) => {
+      frames.push(dec(frame));
+      doneCb = done;
+    },
+  });
+  const h1 = batcher.enqueue('p', enc('a'));
+  const h2 = batcher.enqueue('p', enc('b'));
+  const h3 = batcher.enqueue('p', enc('c'));
+  await sleep(20);
+  assert.deepEqual(frames, ['abc']);
+  doneCb!(undefined, { received: 1, tail: 'unknown' });
+  const [r1, r2, r3] = await Promise.all([h1.result, h2.result, h3.result]);
+  assert.equal(r1.status, 'sent');
+  assert.equal(r2.status, 'failed');
+  assert.equal(r3.status, 'failed');
+  assert.match(String(r2.status === 'failed' && r2.error), /unconfirmed/);
+  assert.match(String(r3.status === 'failed' && r3.error), /unconfirmed/);
+  assert.deepEqual(frames, ['abc'], 'indeterminate tail is not retried');
+});
+
+test('not-received tail is retried at most maxSendRetries times, then fails', async () => {
+  const frames: string[] = [];
+  const batcher = new PartitionedMessageBatcher({
+    maxRecordsPerBatch: 10,
+    maxFrameBytes: 100,
+    maxBatchWaitMs: 5,
+    maxSendRetries: 1,
+    frameBatch: concatFrame,
+    sendFrame: (frame, done) => {
+      frames.push(dec(frame));
+      done(undefined, { received: 0, tail: 'not-received' }); // nothing ever arrives
+    },
+  });
+  const h1 = batcher.enqueue('p', enc('a'));
+  const h2 = batcher.enqueue('p', enc('b'));
+  const [r1, r2] = await Promise.all([h1.result, h2.result]);
+  assert.deepEqual(frames, ['ab', 'ab'], 'one original send + one bounded retry');
+  assert.equal(r1.status, 'failed');
+  assert.equal(r2.status, 'failed');
+  assert.match(String(r1.status === 'failed' && r1.error), /retries exhausted/);
+});
+
+test('full-prefix ack (received == frame length) settles everything sent, no retry', async () => {
+  const frames: string[] = [];
+  const batcher = new PartitionedMessageBatcher({
+    maxRecordsPerBatch: 10,
+    maxFrameBytes: 100,
+    maxBatchWaitMs: 5,
+    maxSendRetries: 3,
+    frameBatch: concatFrame,
+    sendFrame: (frame, done) => {
+      frames.push(dec(frame));
+      done(undefined, { received: 2, tail: 'not-received' });
+    },
+  });
+  const h1 = batcher.enqueue('p', enc('a'));
+  const h2 = batcher.enqueue('p', enc('b'));
+  const [r1, r2] = await Promise.all([h1.result, h2.result]);
+  assert.equal(r1.status, 'sent');
+  assert.equal(r2.status, 'sent');
+  assert.deepEqual(frames, ['ab'], 'no tail left to retry');
 });
