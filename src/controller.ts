@@ -92,16 +92,36 @@ type ReleaseRecord = {
   ignoredReceipts: number;
 };
 
+export type ReleaseTickResult = {
+  releaseId: string;
+  /** Batches of this release decided during the tick, in order. */
+  decisions: BatchDecision[];
+  /** This release's status after the tick. */
+  releaseStatus: ReleaseStatus;
+};
+
 export type TickResult = {
-  /** Batches decided during this tick, in order. */
+  /** Batches decided during this tick, in order (across all releases). */
   decisions: BatchDecision[];
   releaseStatus: ReleaseStatus | null;
+  /** Parallel mode only: per-release breakdown, in start order. */
+  releases?: ReleaseTickResult[];
 };
 
 export type ControllerOptions = {
   clock: Clock;
   /** Prefix used for generated release ids. */
   idPrefix?: string;
+  /**
+   * When true, several releases may run concurrently as long as their
+   * instances are disjoint. A new release is checked against every batch of
+   * every other release before it starts: if any of its instances is still
+   * occupied — by a running release (batches started or not) or by a failed
+   * release whose rollback is still in flight — the whole request is
+   * rejected and the error names each conflict's owning release. When false
+   * (default), a new release supersedes the running one.
+   */
+  parallel?: boolean;
 };
 
 const EPSILON = 1e-9;
@@ -127,15 +147,25 @@ const EPSILON = 1e-9;
  *   release. A failure stops later batches and starts a conditional rollback
  *   of every touched instance, targeting exactly the config each install
  *   receipt reported as replaced.
+ *
+ * Parallel mode (ControllerOptions.parallel): instead of superseding the
+ * running release, startRelease admits a new release alongside the running
+ * ones when — and only when — none of its instances is occupied elsewhere.
+ * Occupancy covers every batch of a running release (including batches that
+ * have not started yet) and every instance of a failed release whose
+ * rollback is still parked or awaiting its restore receipt. Each running
+ * release keeps its own observation windows, receipts and health samples;
+ * tick() decides every running release, so one release's rollback does not
+ * disturb another's window.
  */
 export class ConfigReleaseController {
   #adapters = new Map<string, AdapterPort>();
   #releases = new Map<string, ReleaseRecord>();
   #releaseOrder: string[] = [];
-  #activeReleaseId: string | null = null;
   /** Per-instance monotonic intent, shared across releases. */
   #intents = new Map<string, number>();
   #idPrefix: string;
+  #parallel: boolean;
   #releaseSeq = 0;
   #installSeq = 0;
   #restoreSeq = 0;
@@ -145,6 +175,7 @@ export class ConfigReleaseController {
   constructor(options: ControllerOptions) {
     this.#now = () => options.clock.now();
     this.#idPrefix = options.idPrefix ?? 'rel';
+    this.#parallel = options.parallel ?? false;
   }
 
   registerAdapter(adapter: AdapterPort): this {
@@ -160,8 +191,29 @@ export class ConfigReleaseController {
     return this.#adapters.get(instanceId);
   }
 
+  /**
+   * The most recently started release that is still running, or null. In
+   * serial mode this is the only running release; in parallel mode use
+   * `activeReleaseIds` for the full set.
+   */
   get activeReleaseId(): string | null {
-    return this.#activeReleaseId;
+    const running = this.#runningReleases();
+    return running.length === 0 ? null : running.at(-1)!.id;
+  }
+
+  /** Ids of every release currently running, in start order. */
+  get activeReleaseIds(): string[] {
+    return this.#runningReleases().map((release) => release.id);
+  }
+
+  /** Every release with status 'running', in start order. */
+  #runningReleases(): ReleaseRecord[] {
+    const running: ReleaseRecord[] = [];
+    for (const id of this.#releaseOrder) {
+      const release = this.#releases.get(id)!;
+      if (release.status === 'running') running.push(release);
+    }
+    return running;
   }
 
   get ignoredForeignReceipts(): number {
@@ -169,10 +221,18 @@ export class ConfigReleaseController {
   }
 
   /**
-   * Starts a new release. Any running release is superseded: it stops making
-   * decisions immediately, and its outstanding commands and receipts become
-   * ineligible to change controller state. Its installs are left in place;
-   * the new release's installs supersede them through the intent fence.
+   * Starts a new release.
+   *
+   * Serial mode (default): any running release is superseded — it stops
+   * making decisions immediately, and its outstanding commands and receipts
+   * become ineligible to change controller state. Its installs are left in
+   * place; the new release's installs supersede them through the intent
+   * fence.
+   *
+   * Parallel mode: running releases are left alone. The new release is
+   * admitted only when every instance in every one of its batches is free;
+   * otherwise the request is rejected before anything starts and the error
+   * names each occupied instance together with the release that owns it.
    */
   startRelease(request: ReleaseRequest): string {
     this.#validateRequest(request);
@@ -193,33 +253,40 @@ export class ConfigReleaseController {
       throw new Error(`release id "${id}" already exists`);
     }
 
-    if (this.#activeReleaseId !== null) {
-      const previous = this.#releases.get(this.#activeReleaseId)!;
-      previous.status = 'superseded';
-      previous.supersededAt = this.#now();
-      previous.currentBatchIndex = null;
-      for (const batch of previous.batches) {
-        if (batch.status === 'observing' || batch.status === 'pending') {
-          batch.status = 'abandoned';
+    if (this.#parallel) {
+      // Atomic admission check across all batches of the new request. A
+      // rejection here happens before any state changes, so the instances
+      // the request did not collide on stay available to everyone else.
+      this.#assertUnoccupied(id, request.batches.flatMap((batch) => batch));
+    } else {
+      for (const previous of this.#runningReleases()) {
+        previous.status = 'superseded';
+        previous.supersededAt = this.#now();
+        previous.currentBatchIndex = null;
+        for (const batch of previous.batches) {
+          if (batch.status === 'observing' || batch.status === 'pending') {
+            batch.status = 'abandoned';
+          }
         }
       }
-      this.#activeReleaseId = null;
-    }
 
-    // Any rollback parked on another release is now withdrawn for instances
-    // this new release is taking over: a restore built from an old install
-    // must not fire once its receipt eventually shows up. Instances outside
-    // this release keep their parked rollback, because nothing newer owns them.
-    const claimed = new Set(request.batches.flatMap((batch) => batch));
-    for (const other of this.#releases.values()) {
-      for (const batch of other.batches) {
-        for (const [instanceId, record] of batch.instances) {
-          if (
-            record.restore.status === 'awaiting-install-receipt' &&
-            claimed.has(instanceId)
-          ) {
-            record.restore.status = 'skipped-condition';
-            record.restore.reason = 'rollback withdrawn: superseded by a newer release';
+      // Any rollback parked on another release is now withdrawn for instances
+      // this new release is taking over: a restore built from an old install
+      // must not fire once its receipt eventually shows up. Instances outside
+      // this release keep their parked rollback, because nothing newer owns
+      // them. (Parallel mode never reaches this: occupied instances — which
+      // includes parked rollbacks — were rejected above.)
+      const claimed = new Set(request.batches.flatMap((batch) => batch));
+      for (const other of this.#releases.values()) {
+        for (const batch of other.batches) {
+          for (const [instanceId, record] of batch.instances) {
+            if (
+              record.restore.status === 'awaiting-install-receipt' &&
+              claimed.has(instanceId)
+            ) {
+              record.restore.status = 'skipped-condition';
+              record.restore.reason = 'rollback withdrawn: superseded by a newer release';
+            }
           }
         }
       }
@@ -251,10 +318,58 @@ export class ConfigReleaseController {
 
     this.#releases.set(id, release);
     this.#releaseOrder.push(id);
-    this.#activeReleaseId = id;
 
     this.#openBatch(release, 0);
     return id;
+  }
+
+  /**
+   * Parallel-mode admission check: every instance named by any batch of the
+   * new request must be free. An instance is occupied when a running release
+   * names it in any batch — started or not — or when a failed release is
+   * still rolling it back (restore parked for its install receipt, or
+   * restore sent and its receipt outstanding). The error names each
+   * conflict's owning release so the caller knows whom to wait for.
+   */
+  #assertUnoccupied(releaseId: string, instanceIds: string[]): void {
+    const conflicts: string[] = [];
+    for (const instanceId of instanceIds) {
+      const owner = this.#occupierOf(instanceId);
+      if (owner) {
+        conflicts.push(
+          `instance "${instanceId}" is occupied by release "${owner.id}" (${owner.detail})`,
+        );
+      }
+    }
+    if (conflicts.length > 0) {
+      throw new Error(`release "${releaseId}" rejected: ${conflicts.join('; ')}`);
+    }
+  }
+
+  /** The release currently occupying an instance, if any. */
+  #occupierOf(instanceId: string): { id: string; detail: string } | undefined {
+    for (const release of this.#releases.values()) {
+      if (release.status === 'running') {
+        for (const batch of release.batches) {
+          if (!batch.plannedInstanceIds.includes(instanceId)) continue;
+          const detail =
+            batch.status === 'pending'
+              ? `planned for batch ${batch.index}, which has not started`
+              : `batch ${batch.index} is ${batch.status}`;
+          return { id: release.id, detail };
+        }
+      } else if (release.status === 'failed') {
+        const record = this.#findRecord(release, instanceId);
+        if (!record) continue;
+        if (record.restore.status === 'awaiting-install-receipt') {
+          return { id: release.id, detail: 'rollback parked, waiting for its install receipt' };
+        }
+        if (record.restore.status === 'pending') {
+          return { id: release.id, detail: 'rollback sent, restore receipt outstanding' };
+        }
+      }
+    }
+    return undefined;
   }
 
   #validateRequest(request: ReleaseRequest): void {
@@ -354,30 +469,45 @@ export class ConfigReleaseController {
   }
 
   /**
-   * Decides every observing batch whose observation window has elapsed.
-   * Opening the next batch happens at the current clock time, so a fresh
-   * window is never backdated to the previous batch's end.
+   * Decides every observing batch whose observation window has elapsed, for
+   * every running release. Opening the next batch happens at the current
+   * clock time, so a fresh window is never backdated to the previous
+   * batch's end. In parallel mode each release is decided independently:
+   * one release failing and rolling back does not disturb another's window.
    */
   tick(): TickResult {
     const decisions: BatchDecision[] = [];
-    const releaseId = this.#activeReleaseId;
-    if (releaseId === null) {
+    const running = this.#runningReleases();
+    if (running.length === 0) {
       return { decisions, releaseStatus: null };
     }
-    const release = this.#releases.get(releaseId)!;
 
-    let guard = 0;
-    while (release.status === 'running' && guard < 10_000) {
-      guard += 1;
-      const index = release.currentBatchIndex;
-      if (index === null) break;
-      const batch = release.batches[index];
-      if (!batch || batch.status !== 'observing') break;
-      if (this.#now() < batch.closesAt!) break;
-      decisions.push(this.#decide(release, batch));
+    const releases: ReleaseTickResult[] = [];
+    for (const release of running) {
+      const before = decisions.length;
+      let guard = 0;
+      while (release.status === 'running' && guard < 10_000) {
+        guard += 1;
+        const index = release.currentBatchIndex;
+        if (index === null) break;
+        const batch = release.batches[index];
+        if (!batch || batch.status !== 'observing') break;
+        if (this.#now() < batch.closesAt!) break;
+        decisions.push(this.#decide(release, batch));
+      }
+      releases.push({
+        releaseId: release.id,
+        decisions: decisions.slice(before),
+        releaseStatus: release.status,
+      });
     }
 
-    return { decisions, releaseStatus: release.status };
+    const result: TickResult = {
+      decisions,
+      releaseStatus: releases.at(-1)!.releaseStatus,
+    };
+    if (this.#parallel) result.releases = releases;
+    return result;
   }
 
   #decide(release: ReleaseRecord, batch: BatchRecord): BatchDecision {
@@ -422,7 +552,6 @@ export class ConfigReleaseController {
         release.status = 'succeeded';
         release.finishedAt = this.#now();
         release.currentBatchIndex = null;
-        this.#activeReleaseId = null;
       } else {
         this.#openBatch(release, batch.index + 1);
       }
@@ -431,7 +560,6 @@ export class ConfigReleaseController {
       release.status = 'failed';
       release.finishedAt = this.#now();
       release.currentBatchIndex = null;
-      this.#activeReleaseId = null;
       for (const later of release.batches.slice(batch.index + 1)) {
         later.status = 'skipped';
       }
@@ -663,6 +791,9 @@ export class ConfigReleaseController {
    *  - its installId equals the install this batch confirmed;
    *  - its seq is newer than any seen for this identity (duplicates never
    *    add samples, and the latest report wins).
+   *
+   * In parallel mode the report is routed to the running release that owns
+   * the instance, so concurrent releases each collect their own samples.
    */
   reportHealth(report: HealthReport): HealthOutcome {
     if (
@@ -674,7 +805,10 @@ export class ConfigReleaseController {
     ) {
       throw new TypeError('health report needs instanceId, generation, installId, seq, healthy');
     }
-    const releaseId = this.#activeReleaseId;
+    if (this.#parallel) {
+      return this.#reportHealthParallel(report);
+    }
+    const releaseId = this.activeReleaseId;
     if (releaseId === null) {
       return {
         accepted: false,
@@ -707,7 +841,53 @@ export class ConfigReleaseController {
       }
       return { accepted: false, reason: 'unknown-instance' };
     }
-    const { batch, record } = location;
+    return this.#evaluateHealth(location.batch, location.record, report);
+  }
+
+  /**
+   * Parallel-mode routing: the report is evaluated against the running
+   * release that owns the instance. Identity (instance + generation) and
+   * installId checks then happen per release, exactly as in serial mode.
+   */
+  #reportHealthParallel(report: HealthReport): HealthOutcome {
+    const running = this.#runningReleases();
+    for (const release of running) {
+      const location = this.#locate(release, report.instanceId);
+      if (location) {
+        return this.#evaluateHealth(location.batch, location.record, report);
+      }
+    }
+    for (const release of running) {
+      const planned = this.#pendingBatchFor(release, report.instanceId);
+      if (planned) {
+        return {
+          accepted: false,
+          reason: 'unknown-instance',
+          note:
+            `instance is planned for batch ${planned.index} of release ` +
+            `"${release.id}", which has not started`,
+        };
+      }
+    }
+    const other = this.#releaseContaining(report.instanceId);
+    if (other) {
+      return {
+        accepted: false,
+        reason: 'release-not-active',
+        note:
+          `instance belongs to release "${other.id}" which is ` +
+          `${other.status}; only running releases accept reports`,
+      };
+    }
+    return { accepted: false, reason: 'unknown-instance' };
+  }
+
+  /** Applies the window/identity/install/sequence checks to one record. */
+  #evaluateHealth(
+    batch: BatchRecord,
+    record: InstanceRecord,
+    report: HealthReport,
+  ): HealthOutcome {
     const latest = record.health.latestSeq;
 
     if (batch.status !== 'observing') {
@@ -902,7 +1082,7 @@ export class ConfigReleaseController {
     return {
       releaseId: release.id,
       status: release.status,
-      active: this.#activeReleaseId === release.id,
+      active: release.status === 'running',
       candidate: cloneConfig(release.candidate),
       observationMs: release.observationMs,
       minValidSamples: release.minValidSamples,

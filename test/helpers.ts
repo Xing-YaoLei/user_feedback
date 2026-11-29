@@ -20,6 +20,8 @@ export type Harness = {
 export type HarnessOptions = {
   instances: Record<string, ConfigValue>;
   start?: number;
+  /** Passed through to the controller: allow concurrent disjoint releases. */
+  parallel?: boolean;
 };
 
 /**
@@ -29,7 +31,7 @@ export type HarnessOptions = {
  */
 export function makeHarness(options: HarnessOptions): Harness {
   const clock = new ManualClock(options.start ?? 0);
-  const controller = new ConfigReleaseController({ clock });
+  const controller = new ConfigReleaseController({ clock, parallel: options.parallel });
   const adapters = new Map<string, InMemoryInstanceAdapter>();
   let autoReportEnabled = false;
   let autoHealthy: (instanceId: string) => boolean = () => true;

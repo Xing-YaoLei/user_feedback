@@ -202,6 +202,33 @@ waiting for an install receipt is **withdrawn** for any instance the new
 release claims, so it can never fire later from stale data; a rollback for an
 instance nobody else took over stays parked and still completes.
 
+### 7. Optional parallel mode: disjoint releases run concurrently
+
+Constructed with `new ConfigReleaseController({ clock, parallel: true })`, the
+controller admits several releases at once instead of superseding:
+
+* **Admission is atomic across all batches.** When a release is requested,
+  every instance in every one of its batches is checked up front. If any
+  instance is occupied, the whole request is rejected before anything starts
+  and the error names each occupied instance together with the release that
+  owns it (e.g. `instance "b" is occupied by release "rel-a" (planned for
+  batch 1, which has not started)`). Instances the request did not collide on
+  stay available to everyone else.
+* **Occupancy** covers every batch of a running release — including batches
+  that have not started yet — and every instance of a failed release whose
+  rollback is still in flight (parked for its install receipt, or restore
+  sent with its receipt outstanding). Once a rollback settles, the instance
+  is free again.
+* **Attribution is per release.** Receipts already carry `releaseId` +
+  `installId`; health reports are routed to the running release that owns the
+  instance, then checked against that release's frozen generation and
+  install id. Each release keeps its own samples and decision counters.
+* **Windows are independent.** `tick()` decides every running release, so one
+  release failing and rolling back (to each instance's own replaced config)
+  does not disturb another release's observation window. `tick()` then also
+  returns `releases: [{ releaseId, decisions, releaseStatus }]`, and
+  `controller.activeReleaseIds` lists every running release.
+
 ---
 
 ## Querying
@@ -287,3 +314,4 @@ test/*.test.ts      node:test suites (npm test)
 | `test/query.test.ts` | validation, explanation accuracy, pending decisions |
 | `test/port.test.ts` | controller driven through a hand-written `AdapterPort` |
 | `test/scenario.test.ts` | the full spec scenario and a superseded-race variant |
+| `test/parallel.test.ts` | parallel mode: disjoint admission, occupancy (pending batches, in-flight rollback), per-release attribution, independent windows |
