@@ -47,10 +47,14 @@ import type {
   Generation,
   InstanceRecord,
   InstanceResolution,
+  PreferredSourceFailure,
+  PreferredSourceRequest,
+  PreferredSourceResult,
   QueryOptions,
   Receipt,
   SequenceNumber,
   ServiceId,
+  ShadowReason,
   ShadowedFact,
   SnapshotUpdate,
   SourceConfig,
@@ -90,6 +94,12 @@ interface HeldView {
   readonly generation: Generation;
   /** Sequence of the accepted update that last refreshed the view. */
   readonly sequence: SequenceNumber;
+  /**
+   * Sequence of the full snapshot this view is grounded in. Unlike `sequence`,
+   * this never advances with deltas, so a preferred-source switch can verify
+   * exactly which snapshot it is pinning.
+   */
+  readonly snapshotSequence: SequenceNumber;
   /** Facts by (service, instance). An absent key means "no fact held". */
   readonly records: Map<FactKey, HeldRecord>;
   /** Local receipt instant of the accepted update that opened this window. */
@@ -136,6 +146,12 @@ type InternalResult =
  */
 export class DiscoverySynthesizer {
   private sources: Map<SourceId, SourceState>;
+  /**
+   * Per-service preferred sources, set only by `switchPreferredSource`.
+   * Services absent from this map keep the configured source ordering, so a
+   * switch to one service leaves every other service's resolution untouched.
+   */
+  private preferredByService: Map<ServiceId, SourceId>;
 
   constructor(options: ConfigureOptions) {
     if (!options || !Array.isArray(options.sources) || options.sources.length === 0) {
@@ -172,6 +188,7 @@ export class DiscoverySynthesizer {
       });
     }
     this.sources = initial;
+    this.preferredByService = new Map();
   }
 
   // ------------------------------------------------------------------
@@ -348,6 +365,141 @@ export class DiscoverySynthesizer {
       .map((state) => state.config.sourceId);
   }
 
+  /** The source a per-service switch has made preferred, or `null`. */
+  preferredSourceOf(serviceId: ServiceId): SourceId | null {
+    assertNonEmpty(serviceId, "serviceId");
+    return this.preferredByService.get(serviceId) ?? null;
+  }
+
+  /**
+   * Ask to make `sourceId` the preferred discovery source for one service only.
+   *
+   * The caller declares the *snapshot* generation and a *minimum snapshot
+   * sequence* it has reviewed. The switch is committed only when the target
+   * source already:
+   *
+   *   1. holds a complete snapshot (a delta alone is never a baseline),
+   *   2. in exactly the declared generation,
+   *   3. at a snapshot sequence of at least `minimumSequence`,
+   *   4. with every later sequence it accepted contiguous (no gap), and
+   *   5. whose declared validity window is still open at `now`.
+   *
+   * If any condition fails, nothing changes: the current per-service ordering
+   * is kept, the concrete failing reason is returned in `reason`/`detail`, and
+   * the caller may submit again once the target has caught up.
+   *
+   * On success the target outranks every other source *for this service only*;
+   * all other services keep the configured source ordering. An explicit
+   * tombstone from the preferred source still suppresses lower-priority data,
+   * and if the preferred source later lapses or no longer holds an instance,
+   * resolution falls back through the normal rules.
+   */
+  switchPreferredSource(
+    serviceId: ServiceId,
+    request: PreferredSourceRequest,
+    now: number,
+  ): PreferredSourceResult {
+    assertNonEmpty(serviceId, "serviceId");
+    assertFiniteTime(now, "now");
+    assertPreferredRequest(request);
+
+    const required: PreferredSourceRequest = {
+      sourceId: request.sourceId,
+      generation: request.generation,
+      minimumSequence: request.minimumSequence,
+    };
+
+    const target = this.sources.get(request.sourceId);
+    if (!target) {
+      return this.preferredFailure(
+        serviceId,
+        required,
+        "unknown-source",
+        `source ${request.sourceId} is not configured`,
+        { generation: null, snapshotSequence: null, blocked: false, expiresAt: null },
+      );
+    }
+
+    const view = target.view;
+    const observed = {
+      generation: target.generation,
+      snapshotSequence: view ? view.snapshotSequence : null,
+      blocked: target.blocked,
+      expiresAt: view ? view.expiresAt : null,
+    };
+
+    // 1. A baseline must exist: a delta never grounds a view.
+    if (view === null) {
+      return this.preferredFailure(
+        serviceId,
+        required,
+        "no-snapshot",
+        `source ${request.sourceId} has no complete snapshot; a delta alone cannot ground a view`,
+        observed,
+      );
+    }
+    // 2. The snapshot must be of the declared generation.
+    if (view.generation !== request.generation) {
+      return this.preferredFailure(
+        serviceId,
+        required,
+        "generation-mismatch",
+        `source ${request.sourceId} holds generation ${view.generation}, not the declared ${request.generation}`,
+        observed,
+      );
+    }
+    // 3. A gap after the snapshot stops the whole view being used.
+    if (target.blocked) {
+      return this.preferredFailure(
+        serviceId,
+        required,
+        "gap",
+        `source ${request.sourceId} skipped a sequence after its snapshot; its view is out of sync until a fresh snapshot`,
+        observed,
+      );
+    }
+    // 4. The snapshot itself must be at or beyond the declared minimum.
+    if (view.snapshotSequence < request.minimumSequence) {
+      return this.preferredFailure(
+        serviceId,
+        required,
+        "snapshot-too-old",
+        `source ${request.sourceId}'s snapshot is at sequence ${view.snapshotSequence}, below the declared minimum ${request.minimumSequence}`,
+        observed,
+      );
+    }
+    // 5. The source must still be valid at the caller-supplied instant.
+    if (now >= view.expiresAt) {
+      return this.preferredFailure(
+        serviceId,
+        required,
+        "expired",
+        `source ${request.sourceId}'s view expired at ${view.expiresAt}, not valid at ${now}`,
+        observed,
+      );
+    }
+
+    const previousSourceId = this.preferredByService.get(serviceId) ?? null;
+    this.preferredByService.set(serviceId, request.sourceId);
+    return {
+      ok: true,
+      serviceId,
+      sourceId: request.sourceId,
+      snapshot: { generation: view.generation, sequence: view.snapshotSequence },
+      previousSourceId,
+    };
+  }
+
+  private preferredFailure(
+    serviceId: ServiceId,
+    required: PreferredSourceRequest,
+    reason: PreferredSourceFailure["reason"],
+    detail: string,
+    observed: PreferredSourceFailure["observed"],
+  ): PreferredSourceFailure {
+    return { ok: false, serviceId, sourceId: required.sourceId, reason, detail, required, observed };
+  }
+
   private resolveInstance(
     serviceId: ServiceId,
     instanceId: string,
@@ -370,20 +522,42 @@ export class DiscoverySynthesizer {
       };
     }
 
-    // Lower priority number wins. Priorities are unique, so precedence is total.
-    candidates.sort((a, b) => a.state.config.priority - b.state.config.priority);
+    // Precedence for this service: the switched-to source first, then the
+    // configured priority order. Services without a switch keep plain
+    // priority, so all other services resolve exactly as before.
+    const preferred = this.preferredByService.get(serviceId);
+    candidates.sort(
+      (a, b) =>
+        precedenceOf(a.state, preferred) - precedenceOf(b.state, preferred) ||
+        a.state.config.priority - b.state.config.priority,
+    );
     const winner = candidates[0]!;
     const winnerIsTombstone = winner.held.record.kind === "tombstone";
+    const winnerOutranksByPreference =
+      preferred !== undefined && winner.state.config.sourceId === preferred;
 
     const shadowed: ShadowedFact[] = [];
     for (let i = 1; i < candidates.length; i += 1) {
       const other = candidates[i]!;
+      let reason: ShadowReason;
+      if (winnerIsTombstone) {
+        reason = "overridden-by-tombstone";
+      } else if (
+        winnerOutranksByPreference &&
+        other.state.config.priority < winner.state.config.priority
+      ) {
+        // The other fact had the better configured priority; it lost only
+        // because this service now prefers the winner.
+        reason = "preferred-source";
+      } else {
+        reason = "lower-priority";
+      }
       shadowed.push({
         sourceId: other.state.config.sourceId,
         priority: other.state.config.priority,
         generation: other.held.generation,
         sequence: other.held.sequence,
-        reason: winnerIsTombstone ? "overridden-by-tombstone" : "lower-priority",
+        reason,
       });
     }
     // Sources that hold the instance but are not in force explain, for example,
@@ -572,6 +746,7 @@ function acceptSnapshot(state: SourceState, update: SnapshotUpdate, receivedAt: 
   state.view = {
     generation: update.generation,
     sequence: update.sequence,
+    snapshotSequence: update.sequence,
     records,
     receiptAt: receivedAt,
     expiresAt: receivedAt + update.ttlMs,
@@ -600,6 +775,9 @@ function acceptDelta(state: SourceState, update: DeltaUpdate, receivedAt: number
   state.view = {
     generation: update.generation,
     sequence: update.sequence,
+    // A delta continues the snapshot the view was grounded in; it does not
+    // change which snapshot that is.
+    snapshotSequence: view.snapshotSequence,
     records,
     receiptAt: receivedAt,
     // Each accepted update declares the whole view's validity from its own
@@ -643,6 +821,14 @@ function byPriority(a: ShadowedFact, b: ShadowedFact): number {
   return a.priority - b.priority;
 }
 
+/**
+ * Sort rank for a source within one service. A switched-to source ranks ahead
+ * of everything else; ties on this rank fall back to configured priority.
+ */
+function precedenceOf(state: SourceState, preferred: SourceId | undefined): number {
+  return preferred !== undefined && state.config.sourceId === preferred ? -Infinity : 0;
+}
+
 function isUsable(state: SourceState, now: number): boolean {
   const view = state.view;
   if (view === null || state.blocked) return false;
@@ -657,6 +843,7 @@ function toStatus(state: SourceState, now: number): SourceStatus {
     priority: state.config.priority,
     generation: state.generation,
     sequence: state.highWater,
+    snapshotSequence: view ? view.snapshotSequence : null,
     usable: isUsable(state, now),
     blocked: state.blocked,
     expired,
@@ -682,6 +869,21 @@ function assertFiniteTime(value: number, name: string): void {
 function assertNonEmpty(value: unknown, name: string): asserts value is string {
   if (typeof value !== "string" || value.length === 0) {
     throw new DiscoveryViewError("INVALID_INPUT", `${name} must be a non-empty string`);
+  }
+}
+
+function assertPreferredRequest(request: PreferredSourceRequest): void {
+  if (!request || typeof request !== "object") {
+    throw new DiscoveryViewError("INVALID_INPUT", "preferred-source request must be an object");
+  }
+  if (typeof request.sourceId !== "string" || request.sourceId.length === 0) {
+    throw new DiscoveryViewError("INVALID_INPUT", "preferred-source request sourceId must be a non-empty string");
+  }
+  if (!isSequence(request.generation)) {
+    throw new DiscoveryViewError("INVALID_INPUT", "preferred-source request generation must be a non-negative integer");
+  }
+  if (!isSequence(request.minimumSequence)) {
+    throw new DiscoveryViewError("INVALID_INPUT", "preferred-source request minimumSequence must be a non-negative integer");
   }
 }
 

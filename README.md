@@ -9,7 +9,7 @@ dependencies, no build step, no clock, no I/O.
 
 ```bash
 node --version   # >= 22.6 (tested on 26.8.1)
-npm test         # full suite, 51 tests, real assertions
+npm test         # full suite, 68 tests, real assertions
 npm start        # runnable end-to-end demo on synthetic data
 ```
 
@@ -102,9 +102,20 @@ Every update carries:
 
 11. **Every answer carries provenance.** Each resolution reports the `source`
     actually used (`sourceId`, `generation`, `sequence`) and `shadowed`: the
-    facts that lost, and *why* — `lower-priority`, `overridden-by-tombstone`, or
+    facts that lost, and *why* — `lower-priority`, `overridden-by-tombstone`,
+    `preferred-source` (a per-service switch outranked it) or
     `source-unusable` (the source holds the fact but its view is gapped or
     lapsed).
+
+12. **Per-service preferred sources are verified, never assumed.** A caller may
+    move one service's preferred source with `switchPreferredSource`. The
+    switch commits only when the target already holds a complete snapshot in
+    the declared generation, at or beyond the declared minimum snapshot
+    sequence, in sync (no later gap), and still valid at the caller's instant.
+    When it does, the target outranks every other source *for that service
+    only*; all other services keep the configured ordering. A refused switch
+    changes nothing and returns a concrete `reason`, so the caller can retry
+    once the target has caught up.
 
 ## API
 
@@ -150,6 +161,8 @@ const view = synth.query(2_000);
 | `status(sourceId, now)` | one source's diagnostics |
 | `issueOf(sourceId, now)` | why a source is not contributing (`gap` / `expired` / …) |
 | `sourceIds()` | configured sources, highest priority first |
+| `switchPreferredSource(serviceId, request, now)` | verify and commit a per-service preferred-source switch |
+| `preferredSourceOf(serviceId)` | the source a service has switched to, or `null` |
 
 `apply` returns `{ outcome, results, applied, ignored, rejected }`, where each
 `results[i]` is one of `applied`, `ignored` (`outdated-generation`,
@@ -158,6 +171,29 @@ const view = synth.query(2_000);
 
 Resolutions are `available` (with `value`), `deleted` (an authoritative
 tombstone is in force), or `absent` (no source contributes a fact).
+
+### Switching one service's preferred source
+
+```ts
+const outcome = synth.switchPreferredSource(
+  "settlement",
+  { sourceId: "new-registry", generation: 1, minimumSequence: 5 },
+  now,
+);
+
+if (outcome.ok) {
+  // settlement now resolves new-registry first; other services are unchanged.
+  outcome.snapshot; // { generation: 1, sequence: 5 } — the snapshot verified
+} else {
+  // outcome.reason is one of: unknown-source | no-snapshot | gap |
+  // generation-mismatch | snapshot-too-old | expired.
+  // Nothing changed; submit again once the target has caught up.
+}
+```
+
+The request pins the target's *snapshot* sequence (exposed as
+`status(...).snapshotSequence`), not the higher sequence later deltas reached,
+so the caller can tell exactly which complete snapshot the switch trusts.
 
 ## Interleaving, crashes and the caller's clock
 
@@ -195,6 +231,7 @@ test/
   crash.test.ts         crash at every point, JSON round-trip, retry
   services.test.ts      service scoping, filtering, source ordering
   edge-cases.test.ts    shadow ordering, unknown sources, odd priorities, key order
+  preferred-source.test.ts  per-service source switching, refusal reasons, crash/interleaving
 ```
 
 Errors (`DiscoveryViewError`) are reserved for programmer/configuration

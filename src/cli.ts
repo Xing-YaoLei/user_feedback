@@ -147,3 +147,97 @@ show("primary recovered via snapshot", 8_000);
 
 // 5. Everything lapses when the declared validity windows close.
 show("both windows lapsed", 40_000);
+
+// ---------------------------------------------------------------------
+// Per-service preferred-source switch: move only `settlement` to the new
+// registry, leaving `checkout` (and any other service) on the old ordering.
+// ---------------------------------------------------------------------
+
+const oldRegistry = new DiscoverySynthesizer({
+  sources: [
+    { sourceId: "registry-old", priority: 0 },
+    { sourceId: "registry-new", priority: 10 },
+  ],
+});
+
+function showSwitch(synth: DiscoverySynthesizer, label: string, now: number): void {
+  const view = synth.query(now);
+  console.log(`\n=== ${label} (t=${now}) ===`);
+  for (const entry of view.instances) {
+    if (entry.state === "available") {
+      const value = entry.value as { host?: string };
+      console.log(
+        `  ${entry.serviceId}/${entry.instanceId}: available host=${value.host} ` +
+          `from ${entry.source.sourceId} (gen ${entry.source.generation} seq ${entry.source.sequence})`,
+      );
+    } else if (entry.state === "deleted") {
+      console.log(`  ${entry.serviceId}/${entry.instanceId}: deleted by ${entry.source.sourceId}`);
+    } else {
+      console.log(`  ${entry.serviceId}/${entry.instanceId}: absent`);
+    }
+    for (const shadow of entry.shadowed) {
+      console.log(`      shadowed: ${shadow.sourceId} (${shadow.reason})`);
+    }
+  }
+  console.log(`  preferred settlement source: ${synth.preferredSourceOf("settlement") ?? "none"}`);
+}
+
+oldRegistry.apply([
+  applyAt(
+    snapshot("registry-old", 1, 0, {
+      settlement: {
+        "s-1": value({ host: "old-1" }),
+        "s-2": value({ host: "old-2" }),
+      },
+      checkout: { "c-1": value({ host: "old-c1" }) },
+    }),
+    1_000,
+  ),
+  applyAt(
+    snapshot("registry-new", 1, 0, {
+      settlement: {
+        "s-1": value({ host: "new-0-1" }),
+        "s-2": value({ host: "new-0-2" }),
+      },
+      checkout: { "c-1": value({ host: "new-c1" }) },
+    }),
+    1_000,
+  ),
+]);
+showSwitch(oldRegistry, "before: old registry wins by priority", 2_000);
+
+// The target first sends a delta with a gap (it skips sequence 1), which makes
+// its whole view unusable, so a switch request must be refused.
+oldRegistry.apply([applyAt(delta("registry-new", 1, 2, "settlement", "s-1", value({ host: "gap" })), 2_500)]);
+const refused = oldRegistry.switchPreferredSource(
+  "settlement",
+  { sourceId: "registry-new", generation: 1, minimumSequence: 0 },
+  3_000,
+);
+console.log(`\nswitch attempt while gapped: ok=${refused.ok} reason=${refused.ok ? "-" : refused.reason}`);
+showSwitch(oldRegistry, "switch refused, nothing changed", 3_000);
+
+// A complete snapshot that satisfies the conditions repairs the gap, then the
+// same request is honoured for `settlement` only.
+oldRegistry.apply([
+  applyAt(
+    snapshot("registry-new", 1, 5, {
+      settlement: {
+        "s-1": value({ host: "new-5-1" }),
+        "s-2": value({ host: "new-5-2" }),
+      },
+      checkout: { "c-1": value({ host: "new-c1" }) },
+    }),
+    4_000,
+  ),
+]);
+const switched = oldRegistry.switchPreferredSource(
+  "settlement",
+  { sourceId: "registry-new", generation: 1, minimumSequence: 5 },
+  5_000,
+);
+console.log(
+  `\nswitch attempt after repair: ok=${switched.ok} ` +
+    (switched.ok ? `snapshot gen ${switched.snapshot.generation} seq ${switched.snapshot.sequence}` : switched.reason),
+);
+showSwitch(oldRegistry, "after: settlement prefers the new registry, checkout untouched", 5_500);

@@ -84,7 +84,8 @@ export interface SourceRef {
 export type ShadowReason =
   | "lower-priority"          // a higher-priority source also held a fact
   | "overridden-by-tombstone" // the winner is an authoritative deletion marker
-  | "source-unusable";        // the source holds the fact but its view is not in force
+  | "source-unusable"         // the source holds the fact but its view is not in force
+  | "preferred-source";       // the service's preferred source outranks this fact
 
 /** A fact that was considered but lost to a higher-priority, valid fact. */
 export interface ShadowedFact {
@@ -146,6 +147,12 @@ export interface SourceStatus {
   readonly generation: Generation | null;
   /** Highest sequence accepted in the active generation, or `null`. */
   readonly sequence: SequenceNumber | null;
+  /**
+   * Sequence of the full snapshot that grounded the held view, or `null`.
+   * This is the baseline a preferred-source switch is verified against: it is
+   * the *snapshot* sequence, not the higher sequence later deltas reached.
+   */
+  readonly snapshotSequence: SequenceNumber | null;
   /** True when the source currently contributes facts to the view. */
   readonly usable: boolean;
   /** True when a sequence gap made the whole view unusable. */
@@ -199,6 +206,71 @@ export interface BatchResult {
   readonly ignored: number;
   readonly rejected: number;
 }
+
+/**
+ * A caller's request to make one source the preferred (highest-precedence)
+ * source for one service only. Other services keep the configured source
+ * ordering.
+ *
+ * The request pins the *snapshot generation* and a *minimum snapshot sequence*
+ * the caller has reviewed. It is honoured only when the target source already
+ * holds a complete snapshot in that generation, at or beyond that sequence,
+ * with no sequence gap after it, and whose declared validity window is still
+ * open at the caller-supplied instant.
+ */
+export interface PreferredSourceRequest {
+  readonly sourceId: SourceId;
+  readonly generation: Generation;
+  readonly minimumSequence: SequenceNumber;
+}
+
+/** Why a preferred-source switch was refused. Each reason is actionable. */
+export type PreferredSourceRejectionReason =
+  | "unknown-source"      // the target is not a configured source
+  | "no-snapshot"         // the target has never established a complete snapshot
+  | "gap"                 // a snapshot exists, but its continuation skipped a sequence
+  | "generation-mismatch" // the held snapshot is a different generation than declared
+  | "snapshot-too-old"    // the held snapshot's sequence is below the declared minimum
+  | "expired";            // the target's validity window has closed at `now`
+
+/** The exact snapshot a successful switch was verified against. */
+export interface PreferredSourceSnapshot {
+  readonly generation: Generation;
+  readonly sequence: SequenceNumber;
+}
+
+/** What the synthesizer observed about the target when a switch was refused. */
+export interface PreferredSourceObservation {
+  readonly generation: Generation | null;
+  readonly snapshotSequence: SequenceNumber | null;
+  readonly blocked: boolean;
+  readonly expiresAt: number | null;
+}
+
+export interface PreferredSourceSuccess {
+  readonly ok: true;
+  readonly serviceId: ServiceId;
+  readonly sourceId: SourceId;
+  /** The complete snapshot that satisfied the request. */
+  readonly snapshot: PreferredSourceSnapshot;
+  /** Previously preferred source for this service, or `null`. */
+  readonly previousSourceId: SourceId | null;
+}
+
+export interface PreferredSourceFailure {
+  readonly ok: false;
+  readonly serviceId: ServiceId;
+  readonly sourceId: SourceId;
+  readonly reason: PreferredSourceRejectionReason;
+  /** Human-readable explanation naming the condition that failed. */
+  readonly detail: string;
+  /** The conditions the caller declared. */
+  readonly required: PreferredSourceRequest;
+  /** What the target actually held at `now`. */
+  readonly observed: PreferredSourceObservation;
+}
+
+export type PreferredSourceResult = PreferredSourceSuccess | PreferredSourceFailure;
 
 /** Configuration for one source. */
 export interface SourceConfig {
