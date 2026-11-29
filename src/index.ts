@@ -18,6 +18,9 @@ export type { NormalizedLayer } from './layers.ts';
 
 export { evaluateExpression } from './expression.ts';
 
+export { intervalsOverlap, isActive, parseOverride } from './overrides.ts';
+export type { StoredOverride } from './overrides.ts';
+
 export {
   DELETE,
   canonicalLiteral,
@@ -86,5 +89,7 @@ export type {
   ResultProvenance,
   ResultValue,
   TimeUnit,
+  TimedOverride,
+  TimedOverrideSpec,
   Unit,
 } from './types.ts';

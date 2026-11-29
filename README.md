@@ -12,7 +12,7 @@ no build step, no compiler, no runtime dependencies, no `node_modules`.
 ## Quick start
 
 ```bash
-npm test      # full assertion suite (89 tests), incl. interleaving/crash cases
+npm test      # full assertion suite (120 tests), incl. interleaving/crash cases
 npm run demo  # prints an annotated evaluation report
 ```
 
@@ -163,6 +163,60 @@ recursively. So:
 Updates are atomic: an invalid update (unknown layer, duplicate id, malformed
 value) throws and leaves the evaluator byte-for-byte unchanged.
 
+### Timed overrides
+
+A **timed override** temporarily replaces one path inside one existing layer
+for a half-open window `[start, end)` on a caller-driven clock. The evaluator
+never reads a wall clock; the caller advances it explicitly with
+`advanceClock(t)`, which is what makes the temporal behaviour deterministic and
+testable.
+
+Reservations are **registered in advance**:
+
+```ts
+const evaluator = createConfigEvaluator({
+  layers: [
+    { id: 'tenant', values: { 'pool': expr({ $add: [{ $base: true }, { $const: 1 }] }) } },
+    { id: 'env', values: { 'pool': 10 } },
+  ],
+  clock: 0,
+});
+
+evaluator.scheduleOverride({
+  layer: 'tenant', path: 'pool', value: 1000, start: 10, end: 20,
+});
+
+evaluator.advanceClock(15);                 // publish the start boundary
+evaluator.evaluate(['pool']).values.pool;   // 1000 (override active)
+
+evaluator.advanceClock(20);                 // publish the end boundary
+evaluator.evaluate(['pool']).values.pool;   // 11 (base value again)
+```
+
+Rules:
+
+- The window must start strictly after the current clock; a reservation that
+  has already begun is rejected, so the past is never rewritten.
+- Windows for the same `(layer, path)` pair may not overlap. Touching windows
+  (`[0, 10)` and `[10, 20)`) are allowed; two different paths, or one path on
+  two different layers, never collide.
+- The clock only moves forward. `advanceClock` returns the new revision.
+- Every crossed boundary (`start` or `end` of any reservation, including
+  boundaries that open and close on the same instant) is one atomic publish:
+  it bumps the revision by one, and a batch sees the state entirely before or
+  entirely after that boundary, never a mixture. Crossing several boundaries
+  publishes them in ascending time order.
+- A clock move that crosses no boundary is a no-op: the revision is unchanged
+  and every cached node stays reusable. A change that ends where it started
+  (a window opens and closes) also leaves cached nodes reusable.
+- An ordinary `update` during a window writes to the layer's **base**
+  configuration; the temporary value keeps winning until the window closes, at
+  which point the update is immediately visible. The override is materialized
+  into the layer stack at read time, so expiry naturally reinterprets `$base`
+  and `$ref` against the then-current stack.
+- A batch opened at a revision keeps evaluating at that revision, so a batch
+  opened inside a window reads that whole window's version of the stack.
+
 ## API
 
 | Export | Purpose |
@@ -177,6 +231,10 @@ value) throws and leaves the evaluator byte-for-byte unchanged.
 | `evaluator.withLayerUpdate(update)` | Immutable variant returning a new evaluator with a copied cache. |
 | `evaluator.removeEntry(layer, path)` | Delete a layer entry (distinct from a deletion marker). |
 | `evaluator.getStats()` / `resetStats()` / `recomputations(path)` | Cache and recomputation counters. |
+| `evaluator.currentClock` | Current position of the caller-driven clock. |
+| `evaluator.scheduleOverride(spec)` | Register an advance reservation for a `(layer, path, [start, end))` window. |
+| `evaluator.advanceClock(clock)` | Advance the clock, publishing each crossed boundary; returns the new revision. |
+| `evaluator.listOverrides()` | Every registered reservation, active or not. |
 | `expr(node)` | Wrap an inline layer expression. |
 | `deletePath()` / `DELETE` | Deletion marker. |
 | `makeQuantity`, `formatQuantity`, `addQuantities`, `convertQuantity`, … | Exact unit helpers. |
@@ -220,6 +278,7 @@ src/
   values.ts      literal normalization, canonicalization, context lookup
   signature.ts   stable hashing for cache signatures
   layers.ts      ordered sources, deletions, definition lookup, $base search
+  overrides.ts   timed-override reservation parsing and overlap checks
   expression.ts  expression evaluation, laziness, type/unit errors
   engine.ts      batches, revisions, dependency-driven caching, stats
   demo.ts        annotated example run
@@ -231,6 +290,7 @@ test/
   scenarios.test.ts    end-to-end configuration scenarios
   sharing.test.ts      shared subexpressions, fan-out, deep chains
   acceptance.test.ts   the five acceptance scenarios, value + recompute counts
+  overrides.test.ts    timed overrides: windows, overlap rejection, atomic publish
   interleaving.test.ts crash and interleaving consistency
 ```
 

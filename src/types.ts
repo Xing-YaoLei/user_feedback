@@ -220,12 +220,67 @@ export interface BatchResult {
   outcomes: Record<string, EvaluationOutcome>;
 }
 
+/**
+ * A temporary override of one path inside one existing layer, active during
+ * the half-open interval `[start, end)` on the caller's clock.
+ *
+ * `start`/`end` are the canonical names; the alternatives mirror common
+ * spellings so callers can register reservations without renaming fields.
+ */
+export interface TimedOverrideSpec {
+  /** Id of an existing layer that hosts the temporary value. */
+  layer?: string;
+  /** Alias for `layer`. */
+  layerId?: string;
+  /** Dot-separated configuration path. */
+  path?: string;
+  /** Temporary value; any valid layer input (literal, deletion, expression). */
+  value?: LayerInputValue;
+  /** Inclusive start of the active window on the caller's clock. */
+  start?: number;
+  /** Exclusive end of the active window on the caller's clock. */
+  end?: number;
+  /** Alias for `start`. */
+  from?: number;
+  /** Alias for `end`. */
+  to?: number;
+  /** Alias for `start`. */
+  startsAt?: number;
+  /** Alias for `end`. */
+  endsAt?: number;
+  /** Alias for `start`. */
+  begin?: number;
+  /** Alias for `start`. */
+  activateAt?: number;
+  /** Alias for `end`. */
+  expireAt?: number;
+  /** Alias for `end`. */
+  until?: number;
+}
+
+/** A registered timed override, normalized and frozen. */
+export interface TimedOverride {
+  /** Evaluator-local identifier, stable for the lifetime of the registration. */
+  id: string;
+  layer: string;
+  path: string;
+  value: LayerInputValue;
+  /** Inclusive start. */
+  start: number;
+  /** Exclusive end. */
+  end: number;
+}
+
 export interface EvaluatorOptions {
   layers: Layer[];
   expressions?: ExpressionRegistry;
   context?: Readonly<Record<string, unknown>>;
   /** Optional starting revision (defaults to 1). */
   revision?: number;
+  /** Initial value of the caller-driven clock (defaults to 0). */
+  clock?: number;
+  /** Reservations registered at construction; all must start after `clock`. */
+  overrides?: readonly TimedOverrideSpec[];
 }
 
 export interface CacheStats {

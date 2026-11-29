@@ -295,3 +295,94 @@ test('a cycle caused only by a diagnostic view is reported once and recovers', (
   evaluator.update({ type: 'setExpressions', expressions: { 'a': { $ref: 'real' } } });
   assert.equal(render(valueOf(evaluator.evaluate(['a']), 'a').value), '5');
 });
+
+// ---------------------------------------------------------------------------
+// Timed overrides interleaved with ordinary mutation.
+// ---------------------------------------------------------------------------
+
+test('a rejected reservation is fully atomic, like a rejected update', () => {
+  const evaluator = createConfigEvaluator({
+    layers: [{ id: 'l', values: { 'a': 1 } }],
+    clock: 0,
+  });
+  evaluator.scheduleOverride({ layer: 'l', path: 'a', value: 2, start: 10, end: 20 });
+  const revision = evaluator.currentRevision;
+  const snapshot = JSON.stringify(evaluator.evaluate(['a']));
+
+  assert.throws(() =>
+    evaluator.scheduleOverride({ layer: 'l', path: 'a', value: 3, start: 12, end: 18 }),
+  );
+  assert.throws(() => evaluator.scheduleOverride({ layer: 'nope', path: 'a', value: 3, start: 30, end: 40 }));
+
+  assert.equal(evaluator.currentRevision, revision);
+  assert.equal(evaluator.listOverrides().length, 1);
+  assert.equal(JSON.stringify(evaluator.evaluate(['a'])), snapshot);
+});
+
+test('a crash between boundary publishes leaves the evaluator usable', () => {
+  const evaluator = createConfigEvaluator({
+    layers: [{ id: 'l', values: { 'a': 1 } }],
+    expressions: { 'view': { $ref: 'a' } },
+    clock: 0,
+  });
+  evaluator.scheduleOverride({ layer: 'l', path: 'a', value: 2, start: 5, end: 10 });
+  const batch = evaluator.beginBatch();
+  // Evaluate one root, then "crash" by abandoning the batch.
+  assert.equal(render(batch.evaluate(['view']).values['view']!.value), '1');
+
+  evaluator.advanceClock(7);
+  // The abandoned batch remains pinned to its starting revision...
+  assert.equal(render(batch.evaluate(['view']).values['view']!.value), '1');
+  // ...and a fresh batch sees the fully published post-boundary state.
+  const after = evaluator.evaluate(['view']);
+  assert.equal(render(valueOf(after, 'view').value), '2');
+  assert.equal(valueOf(after, 'view').definition.evaluatedAtRevision, evaluator.currentRevision);
+});
+
+test('many batches interleaved with clock advances agree with a fresh evaluator', () => {
+  const build = () =>
+    createConfigEvaluator({
+      layers: [
+        { id: 'tenant', values: { 'limit': 10 } },
+        { id: 'env', values: { 'limit': 20, 'multiplier': 3 } },
+      ],
+      expressions: {
+        'effective': { $ref: 'limit' },
+        'total': { $mul: [{ $ref: 'effective' }, { $ref: 'multiplier' }] },
+      },
+      clock: 0,
+      overrides: [{ layer: 'tenant', path: 'limit', value: 50, start: 10, end: 20 }],
+    });
+
+  const incremental = build();
+  const steps: Array<(evaluator: ConfigEvaluator) => void> = [
+    (evaluator) => evaluator.advanceClock(5),
+    (evaluator) => evaluator.update({ type: 'set', layer: 'tenant', path: 'limit', value: 11 }),
+    (evaluator) => evaluator.advanceClock(10),
+    (evaluator) => evaluator.update({ type: 'set', layer: 'env', path: 'multiplier', value: 4 }),
+    (evaluator) => evaluator.advanceClock(20),
+    (evaluator) => evaluator.update({ type: 'set', layer: 'tenant', path: 'limit', value: deletePath() }),
+  ];
+
+  const summarize = (result: ReturnType<ConfigEvaluator['evaluate']>) =>
+    Object.fromEntries(
+      Object.entries(result.outcomes).map(([path, outcome]) => [
+        path,
+        outcome.ok
+          ? render(outcome.result.value)
+          : 'missing' in outcome
+            ? `missing:${outcome.missing.reason}`
+            : `error:${outcome.error.code}:${outcome.error.source}`,
+      ]),
+    );
+
+  for (const apply of steps) {
+    apply(incremental);
+    const incrementalResult = incremental.evaluate(['effective', 'total']);
+    // Replay the exact same history on a fresh evaluator and compare.
+    const replay = build();
+    for (const step of steps.slice(0, steps.indexOf(apply) + 1)) step(replay);
+    assert.deepEqual(summarize(incrementalResult), summarize(replay.evaluate(['effective', 'total'])));
+  }
+});
+

@@ -32,6 +32,8 @@ import type {
   RefHop,
   ResultProvenance,
   ResultValue,
+  TimedOverride,
+  TimedOverrideSpec,
 } from './types.ts';
 import type {
   Collector,
@@ -54,6 +56,12 @@ import {
   normalizeContextValue,
   snapshotContext,
 } from './values.ts';
+import {
+  type StoredOverride,
+  describeOverride,
+  isActive,
+  parseOverride,
+} from './overrides.ts';
 
 const ROOT_BOUNDARY = '\u0000root';
 const SEPARATOR = '\u0001';
@@ -758,6 +766,11 @@ export class ConfigEvaluator {
   private stack: LayerStack;
   private readonly cache = new Map<string, NodeEntry>();
   private statsData: MutableStats;
+  /** Caller-driven clock; only moves forward. */
+  private clockValue: number;
+  /** Reservations, in registration order. */
+  private overrides: StoredOverride[] = [];
+  private overrideSeq = 0;
 
   constructor(options: EvaluatorOptions) {
     if (!options || !Array.isArray(options.layers)) {
@@ -767,12 +780,37 @@ export class ConfigEvaluator {
     this.expressions = cloneExpressions(options.expressions ?? {});
     this.context = deepFreeze(snapshotContext(options.context));
     this.revision = options.revision ?? 1;
-    this.stack = createStack(this.expressions, this.layers);
+    const clock = options.clock ?? 0;
+    if (typeof clock !== 'number' || !Number.isFinite(clock)) {
+      throw new TypeError('createConfigEvaluator: options.clock must be a finite number');
+    }
+    this.clockValue = clock;
+    // Validate every constructor-supplied reservation before publishing any
+    // state, so a bad spec cannot leave a half-built evaluator behind.
+    const specs = options.overrides ?? [];
+    for (let index = 0; index < specs.length; index += 1) {
+      this.overrides.push(
+        parseOverride(
+          specs[index]!,
+          `${++this.overrideSeq}`,
+          `overrides[${index}]`,
+          this.clockValue,
+          this.overrides,
+          (layerId) => this.layers.some((layer) => layer.id === layerId),
+        ),
+      );
+    }
+    this.stack = createStack(this.expressions, this.materializeLayers(this.layers));
     this.statsData = createStats(this.revision);
   }
 
   get currentRevision(): number {
     return this.revision;
+  }
+
+  /** Current position of the caller-driven clock. */
+  get currentClock(): number {
+    return this.clockValue;
   }
 
   getContext(): Readonly<Record<string, unknown>> {
@@ -781,6 +819,102 @@ export class ConfigEvaluator {
 
   getLayerIds(): string[] {
     return this.layers.map((layer) => layer.id);
+  }
+
+  // ----------------------------------------------------------- timed overrides
+
+  /**
+   * Registers a reservation for a window that starts strictly after the
+   * current clock. Reservations never rewrite the past: an overlapping window
+   * on the same `(layer, path)` pair, a window that has already begun, an
+   * unknown layer or a malformed value all throw and leave the evaluator
+   * untouched.
+   */
+  scheduleOverride(spec: TimedOverrideSpec): TimedOverride {
+    const where = `scheduleOverride(${this.overrides.length})`;
+    const stored = parseOverride(
+      spec,
+      `${++this.overrideSeq}`,
+      where,
+      this.clockValue,
+      this.overrides,
+      (layerId) => this.layers.some((layer) => layer.id === layerId),
+    );
+    this.overrides.push(stored);
+    // A future reservation changes no observable value at the current clock,
+    // so the revision is untouched and cached nodes stay reusable.
+    return describeOverride(stored);
+  }
+
+  /** Every registered reservation, active or not, in registration order. */
+  listOverrides(): TimedOverride[] {
+    return this.overrides.map(describeOverride);
+  }
+
+  /**
+   * Advances the caller-driven clock to `clock`, publishing every boundary
+   * crossed (`start` or `end` of an active reservation) in ascending time order.
+   *
+   * The clock never moves backwards. Crossing boundaries bumps the revision by
+   * one per boundary, so each publish is an atomic revision: a batch sees the
+   * state before a boundary or after it, never a mixture. Crossing zero
+   * boundaries is a no-op and leaves all cached nodes reusable.
+   */
+  advanceClock(clock: number): number {
+    if (typeof clock !== 'number' || !Number.isFinite(clock)) {
+      throw new TypeError('advanceClock(clock): clock must be a finite number');
+    }
+    if (clock < this.clockValue) {
+      throw new RangeError(
+        `advanceClock: clock cannot move backwards (from ${this.clockValue} to ${clock})`,
+      );
+    }
+    if (clock === this.clockValue) return this.revision;
+
+    const boundaries = this.boundariesBetween(this.clockValue, clock);
+    this.clockValue = clock;
+    if (boundaries.length === 0) {
+      // Moving within a window observes nothing new; the stack is unchanged
+      // and every cached node remains reusable.
+      return this.revision;
+    }
+
+    this.stack = createStack(this.expressions, this.materializeLayers(this.layers));
+    this.revision += boundaries.length;
+    this.statsData.revision = this.revision;
+    return this.revision;
+  }
+
+  /** Sorted, de-duplicated boundary times in `(from, to]`. */
+  private boundariesBetween(from: number, to: number): number[] {
+    const times = new Set<number>();
+    for (const override of this.overrides) {
+      for (const edge of [override.start, override.end]) {
+        if (edge > from && edge <= to) times.add(edge);
+      }
+    }
+    return [...times].sort((a, b) => a - b);
+  }
+
+  /**
+   * Layers as seen at the current clock: for every active reservation, its
+   * temporary value is placed in the hosting layer's effective map. The
+   * caller's base layers are never mutated; an inactive reservation is simply
+   * absent, so once it ends the layer's own value is visible again immediately.
+   */
+  private materializeLayers(base: readonly Layer[]): Layer[] {
+    const active = this.overrides.filter((override) => isActive(override, this.clockValue));
+    if (active.length === 0) return base as Layer[];
+    const materialized = cloneLayers(base);
+    for (const override of active) {
+      const layer = materialized.find((candidate) => candidate.id === override.layer);
+      if (!layer) continue;
+      layer.values[override.path] = cloneValue(
+        override.value,
+        `override ${override.id} (${override.layer}/${override.path})`,
+      );
+    }
+    return materialized;
   }
 
   /** Replaces the immutable request context; returns the new revision. */
@@ -849,7 +983,7 @@ export class ConfigEvaluator {
 
     // Build first: a duplicate layer id or malformed value throws here and
     // leaves the evaluator exactly as it was.
-    const nextStack = createStack(nextExpressions, nextLayers);
+    const nextStack = createStack(nextExpressions, this.materializeLayers(nextLayers));
 
     this.layers = nextLayers;
     this.expressions = nextExpressions;
@@ -871,9 +1005,18 @@ export class ConfigEvaluator {
       expressions: cloneExpressions(this.expressions),
       context: snapshotContext(this.context),
       revision: this.revision,
+      clock: this.clockValue,
     });
     for (const [key, entry] of this.cache) next.cache.set(key, entry);
     next.statsData = cloneStats(this.statsData);
+    // Carry reservations across so the derived evaluator observes the same
+    // schedule at the same clock position.
+    next.overrides = this.overrides.map(describeOverride).map((override) => ({
+      ...override,
+      value: cloneValue(override.value, `override ${override.id}`),
+    }));
+    next.overrideSeq = this.overrideSeq;
+    next.stack = createStack(next.expressions, next.materializeLayers(next.layers));
     next.update(update);
     return next;
   }
