@@ -1,0 +1,14 @@
+{
+  "name": "clock-relation-planner",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Exact clock-relation estimation and remote-deadline to local-safe-time conversion",
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "demo": "node src/demo.ts"
+  },
+  "engines": {
+    "node": ">=22.6"
+  }
+}
