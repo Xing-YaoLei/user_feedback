@@ -110,6 +110,60 @@ not an unsigned 32-bit integer. `snapshot()` returns a defensive copy.
 | `invalid-hint` | a hint failed validation |
 | `route-conflict` | a permanent hint conflicted at equal generation |
 
+## Batch calls
+
+`client.callBatch(items, options?)` resolves many operations in one pass. It
+takes `{ key, payload }` items and returns a `BatchResult` whose `results` array
+has one entry per *input position*, so results keep their original order no
+matter how the deliveries were grouped.
+
+Deliveries are grouped by the route current when a round is dispatched: all
+items that resolve to the same `address + generation` travel in a single
+`sendBatch` call. The batch transport is supplied through
+`RoutingClientOptions.batchTransport` (or through a `transport` object that also
+implements `sendBatch`):
+
+```ts
+const client = new RoutingClient({ router, transport, batchTransport });
+
+const { results, dispatches } = await client.callBatch([
+  { key: 10, payload: 'a' },
+  { key: 11, payload: 'b' },
+]);
+```
+
+`dispatches` is an audit log of every grouped delivery: its round, owner,
+entries (`id`, `key`, `attempt`) and outcome (`delivered`, `malformed-reply`,
+`transport-error`, `deadline`).
+
+### Batch semantics
+
+- **Grouped by current route.** A round resolves every ready item against the
+  shared table, then merges items with the same owner generation. Groups
+  dispatch concurrently, so a blocked key does not hold other keys back.
+- **Per-key ordering.** Items with the same key are serialised in input order:
+  a follower is only sent once its predecessor reached a *definite* terminal
+  state. Other keys keep advancing.
+- **Permanent hints** update the shared table under the same generation rules as
+  `call`, and therefore affect every entry not yet sent (including followers
+  that were waiting on a predecessor).
+- **Temporary hints** move only the item that received them.
+- **Only redirects are retried.** A `redirect` is the transport's guarantee that
+  the operation was not executed, so that item is re-sent within its own attempt
+  budget and deadline. `ok` is terminal; invalid/conflicting hints and cycles are
+  definite failures.
+- **Lost replies are unknown.** If a reply omits an entry (or the delivery throws
+  or returns an unusable shape), that item's result is `status: 'unknown'` with
+  a `reason` (`reply-lost`, `transport-error`, `malformed-response`,
+  `deadline`). Because execution cannot be ruled out, every later item on the
+  same key becomes `status: 'blocked'` (`blockedBy` names the culprit) and is
+  never sent.
+
+Each item carries its own `attempts`, `hints`, `message`, and — on success —
+`value` / `address` / `generation`. Per-item failure reasons reuse the
+`CallFailureReason` vocabulary above; `unknown` and `blocked` have their own
+`BatchUnknownReason` and `blocked-by-predecessor`.
+
 ## Design notes
 
 - `RoutingClient.call` is fully asynchronous; `Router` is synchronous and
@@ -124,8 +178,8 @@ not an unsigned 32-bit integer. `snapshot()` returns a defensive copy.
 
 ```
 src/router.ts   routing table, hint validation, partition invariants
-src/client.ts   async call resolution, budgets, de-duplication
+src/client.ts   async call resolution, batch delivery, budgets, de-duplication
 src/index.ts    public module entry point
 src/demo.ts     runnable local demo
-test/           node:test suites and a scripted local transport
+test/           node:test suites and scripted local transports
 ```

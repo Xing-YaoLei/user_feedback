@@ -19,6 +19,7 @@
 
 import {
   Router,
+  isShardKey,
   validatePermanentHint,
   validateTemporaryHint,
   type OwnerHint,
@@ -142,9 +143,177 @@ export interface CallFailure {
 
 export type CallResult<TValue = unknown> = CallSuccess<TValue> | CallFailure;
 
+/* -------------------------------------------------------------------------
+ * Batch calls
+ * ---------------------------------------------------------------------- */
+
+/** One operation of a batch, identified by its position in the input. */
+export interface BatchItem<TPayload = unknown> {
+  /** Unsigned 32-bit shard key. */
+  readonly key: number;
+  readonly payload: TPayload;
+}
+
+/** One entry of a delivery to a single owner. */
+export interface BatchRequestEntry<TPayload = unknown> {
+  /** Input position of the batch item this entry belongs to. */
+  readonly id: number;
+  readonly key: number;
+  readonly payload: TPayload;
+  /** 1-based attempt number for the item. */
+  readonly attempt: number;
+}
+
+/**
+ * A single delivery: every entry belongs to the same owner at the same
+ * generation, because the batch is grouped by the route current at dispatch
+ * time.
+ */
+export interface BatchTransportRequest<TPayload = unknown> {
+  readonly address: string;
+  readonly generation: number | null;
+  readonly entries: readonly BatchRequestEntry<TPayload>[];
+}
+
+/** Reply for one entry of a delivery. */
+export interface BatchReplyEntry<TValue = unknown> {
+  /** Input position this reply answers. */
+  readonly id: number;
+  /**
+   * The owner's answer. An entry whose `response` is absent counts as a lost
+   * reply: the caller cannot know whether the operation was executed.
+   */
+  readonly response?: TransportResponse<TValue>;
+}
+
+/**
+ * Reply for one delivery. Entries may be omitted: an omitted entry means the
+ * reply for that operation was lost, so its result is unknown.
+ */
+export interface BatchTransportReply<TValue = unknown> {
+  readonly entries: readonly BatchReplyEntry<TValue>[];
+}
+
+/** Caller-supplied transport for merged deliveries. */
+export interface BatchTransportAdapter {
+  /**
+   * Deliver every entry to one owner in a single exchange. Implementations must
+   * only return a `redirect` for an entry when that operation was guaranteed
+   * not to have been executed.
+   */
+  sendBatch(
+    request: BatchTransportRequest,
+    signal: AbortSignal,
+  ): Promise<BatchTransportReply>;
+}
+
+export type BatchItemStatus = 'ok' | 'failed' | 'unknown' | 'blocked';
+
+/** Why a batch item's result could not be determined. */
+export type BatchUnknownReason =
+  | 'reply-lost'
+  | 'deadline'
+  | 'transport-error'
+  | 'malformed-response';
+
+interface BatchItemResultBase {
+  /** Position in the original input array. */
+  readonly index: number;
+  readonly key: number;
+  readonly status: BatchItemStatus;
+  readonly ok: boolean;
+  readonly message: string;
+  /** Attempts made for this item only. */
+  readonly attempts: readonly AttemptRecord[];
+  /** Hints observed for this item only. */
+  readonly hints: readonly HintRecord[];
+}
+
+/** The owner executed the operation; this is a terminal, successful result. */
+export interface BatchItemSuccess<TValue = unknown> extends BatchItemResultBase {
+  readonly status: 'ok';
+  readonly ok: true;
+  readonly value: TValue;
+  /** Address that executed the operation. */
+  readonly address: string;
+  readonly generation: number | null;
+}
+
+/** Definite terminal failure; the transport contract guarantees non-execution. */
+export interface BatchItemFailure extends BatchItemResultBase {
+  readonly status: 'failed';
+  readonly ok: false;
+  readonly reason: CallFailureReason;
+}
+
+/**
+ * The reply was lost (or unusable), so whether the owner executed the
+ * operation is unknown. Later operations on the same key are blocked.
+ */
+export interface BatchItemUnknown extends BatchItemResultBase {
+  readonly status: 'unknown';
+  readonly ok: false;
+  readonly reason: BatchUnknownReason;
+  readonly error?: unknown;
+}
+
+/** Never sent: an earlier operation on the same key ended with an unknown result. */
+export interface BatchItemBlocked extends BatchItemResultBase {
+  readonly status: 'blocked';
+  readonly ok: false;
+  readonly reason: 'blocked-by-predecessor';
+  /** Input position of the operation whose unknown result blocked this one. */
+  readonly blockedBy: number;
+}
+
+export type BatchItemResult<TValue = unknown> =
+  | BatchItemSuccess<TValue>
+  | BatchItemFailure
+  | BatchItemUnknown
+  | BatchItemBlocked;
+
+/** How a grouped delivery ended at the transport boundary. */
+export type BatchDispatchOutcome =
+  | 'delivered'
+  | 'malformed-reply'
+  | 'transport-error'
+  | 'deadline';
+
+/** One grouped delivery performed during a batch. */
+export interface BatchDispatchRecord {
+  /** 1-based dispatch round. Every item is attempted at most once per round. */
+  readonly round: number;
+  readonly address: string;
+  readonly generation: number | null;
+  /** Entries sent together, in input order. */
+  readonly entries: readonly {
+    readonly id: number;
+    readonly key: number;
+    readonly attempt: number;
+  }[];
+  readonly outcome: BatchDispatchOutcome;
+}
+
+export interface BatchResult<TValue = unknown> {
+  /** One result per input item, in the original input order. */
+  readonly results: readonly BatchItemResult<TValue>[];
+  /** Every grouped delivery in dispatch order, for auditing where items went. */
+  readonly dispatches: readonly BatchDispatchRecord[];
+}
+
 export interface RoutingClientOptions {
   readonly router: Router;
-  readonly transport: TransportAdapter;
+  /**
+   * Transport used by both entry points. It must implement `send()` for
+   * {@link RoutingClient.call}; a batch-only object implementing `sendBatch()`
+   * is also accepted and enables only {@link RoutingClient.callBatch}.
+   */
+  readonly transport?: TransportAdapter | BatchTransportAdapter;
+  /**
+   * Batch transport used by {@link RoutingClient.callBatch}. Defaults to
+   * `transport` when that object also implements `sendBatch`.
+   */
+  readonly batchTransport?: BatchTransportAdapter;
   /** Total attempts allowed across the whole redirect chain. Default 8. */
   readonly maxAttempts?: number;
   /** Total wall-clock budget in milliseconds across the chain. Default 5000. */
@@ -158,10 +327,64 @@ export interface CallOptions {
   readonly deadlineMs?: number;
 }
 
+/** Per-item budget for a batch call; each item keeps its own attempt chain. */
+export interface BatchOptions {
+  readonly maxAttempts?: number;
+  readonly deadlineMs?: number;
+}
+
 interface NextAttempt {
   readonly address: string;
   readonly generation: number | null;
   readonly source: AttemptSource;
+}
+
+/** Mutable bookkeeping for one batch item as it advances through rounds. */
+interface BatchItemState<TPayload = unknown> {
+  readonly index: number;
+  readonly key: number;
+  readonly payload: TPayload;
+  readonly attempts: AttemptRecord[];
+  readonly hints: HintRecord[];
+  /** `address + generation` pairs already attempted by this item. */
+  readonly seen: Set<string>;
+  /** Fixed destination for the next attempt; `null` means resolve from table. */
+  pending: NextAttempt | null;
+  attemptCount: number;
+  started: boolean;
+  deadlineAt: number;
+  done: boolean;
+  result?: BatchItemResult;
+  /** Input-order predecessor on the same key, if any. */
+  previous?: BatchItemState<TPayload>;
+}
+
+/** One item prepared for a delivery, plus the attempt it represents. */
+interface DeliveryEntry<TPayload = unknown> {
+  readonly state: BatchItemState<TPayload>;
+  readonly target: NextAttempt;
+  readonly entry: BatchRequestEntry<TPayload>;
+}
+
+/**
+ * Index a batch reply by operation id. Returns `null` when the reply as a whole
+ * is unusable. Duplicate ids keep their first entry, and entries for unknown
+ * ids are ignored by the caller.
+ */
+function parseBatchReply(reply: unknown): Map<number, unknown> | null {
+  if (reply === null || typeof reply !== 'object') return null;
+  const entries = (reply as { entries?: unknown }).entries;
+  if (!Array.isArray(entries)) return null;
+
+  const byId = new Map<number, unknown>();
+  for (const entry of entries) {
+    if (entry === null || typeof entry !== 'object') continue;
+    const id = (entry as { id?: unknown }).id;
+    if (typeof id !== 'number' || !Number.isSafeInteger(id)) continue;
+    if (byId.has(id)) continue;
+    byId.set(id, entry);
+  }
+  return byId;
 }
 
 function isPositiveInteger(value: unknown): value is number {
@@ -192,7 +415,8 @@ function describeAttempt(next: NextAttempt): string {
 
 export class RoutingClient {
   readonly #router: Router;
-  readonly #transport: TransportAdapter;
+  readonly #transport: TransportAdapter | undefined;
+  readonly #batchTransport: BatchTransportAdapter | undefined;
   readonly #maxAttempts: number;
   readonly #deadlineMs: number;
   readonly #now: () => number;
@@ -204,11 +428,32 @@ export class RoutingClient {
     if (!(options.router instanceof Router)) {
       throw new TypeError('options.router must be a Router instance');
     }
+
+    // A batch transport may be supplied separately; otherwise the transport
+    // is reused when it implements sendBatch().
+    const batchTransport =
+      options.batchTransport ??
+      (typeof (options.transport as Partial<BatchTransportAdapter> | undefined)
+        ?.sendBatch === 'function'
+        ? (options.transport as unknown as BatchTransportAdapter)
+        : undefined);
     if (
-      options.transport === null ||
-      typeof options.transport !== 'object' ||
-      typeof options.transport.send !== 'function'
+      batchTransport !== undefined &&
+      (typeof batchTransport !== 'object' ||
+        typeof batchTransport.sendBatch !== 'function')
     ) {
+      throw new TypeError('options.batchTransport must implement sendBatch()');
+    }
+
+    // A single-call transport must implement send(). An object passed as
+    // `transport` that only implements sendBatch() is accepted as a batch-only
+    // client, but then call() has nothing to send with.
+    const transport =
+      typeof (options.transport as Partial<TransportAdapter> | undefined)
+        ?.send === 'function'
+        ? (options.transport as TransportAdapter)
+        : undefined;
+    if (transport === undefined && batchTransport === undefined) {
       throw new TypeError('options.transport must implement send()');
     }
 
@@ -223,7 +468,8 @@ export class RoutingClient {
     }
 
     this.#router = options.router;
-    this.#transport = options.transport;
+    this.#transport = transport;
+    this.#batchTransport = batchTransport;
     this.#maxAttempts = maxAttempts;
     this.#deadlineMs = deadlineMs;
     this.#now = options.now ?? Date.now;
@@ -245,6 +491,13 @@ export class RoutingClient {
     payload: TPayload,
     options: CallOptions = {},
   ): Promise<CallResult<TValue>> {
+    const transport = this.#transport;
+    if (transport === undefined) {
+      throw new TypeError(
+        'call() requires an options.transport that implements send()',
+      );
+    }
+
     // Validates the key and captures the initial owner.
     let pending: NextAttempt | null = this.#routeFor(key);
 
@@ -345,7 +598,7 @@ export class RoutingClient {
 
       let raw: unknown;
       try {
-        raw = await this.#transport.send(
+        raw = await transport.send(
           {
             address: target.address,
             key,
@@ -551,6 +804,606 @@ export class RoutingClient {
           `(from ${describeAttempt(target)})`,
       );
     }
+  }
+
+  /**
+   * Resolve and execute many operations in one batch.
+   *
+   * Delivery is grouped by the route current at each dispatch round, so items
+   * that share an owner travel together. Results are returned in the original
+   * input order.
+   *
+   * Ordering rules:
+   * - Items with the same key are serialised in input order: a follower is
+   *   only sent once its predecessor has reached a definite terminal state
+   *   (`ok` or `failed`). Other keys are independent and keep advancing.
+   * - A permanent hint updates the shared table under the usual generation
+   *   rules and therefore influences entries not yet sent.
+   * - A temporary hint moves only the item that received it.
+   * - Only an explicit `redirect` proves the operation was not executed, so
+   *   only those items are re-sent, and only within the item's own attempt
+   *   budget and deadline.
+   * - A missing reply leaves the result unknown; every later item on the same
+   *   key is reported as blocked instead of being sent.
+   *
+   * @throws RangeError when any key is outside [0, 2^32)
+   */
+  async callBatch<TValue = unknown, TPayload = unknown>(
+    items: readonly BatchItem<TPayload>[],
+    options: BatchOptions = {},
+  ): Promise<BatchResult<TValue>> {
+    if (!Array.isArray(items)) {
+      throw new TypeError('items must be an array of { key, payload }');
+    }
+
+    const batchTransport = this.#batchTransport;
+    if (batchTransport === undefined) {
+      throw new TypeError(
+        'callBatch requires a batchTransport that implements sendBatch()',
+      );
+    }
+
+    const effectiveOptions: BatchOptions =
+      options === null || typeof options !== 'object' ? {} : options;
+
+    const maxAttempts = effectiveOptions.maxAttempts ?? this.#maxAttempts;
+    if (!isPositiveInteger(maxAttempts)) {
+      throw new TypeError('maxAttempts must be a positive integer');
+    }
+
+    const deadlineMs = effectiveOptions.deadlineMs ?? this.#deadlineMs;
+    if (!isTimeout(deadlineMs)) {
+      throw new TypeError('deadlineMs must be a positive number');
+    }
+
+    // Validate every key before a single request leaves the client, so a bad
+    // input never half-executes a batch.
+    const states: BatchItemState<TPayload>[] = [];
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index] as BatchItem<TPayload> | undefined;
+      if (item === null || typeof item !== 'object') {
+        throw new TypeError(`batch item at index ${index} must be an object`);
+      }
+      if (!isShardKey(item.key)) {
+        throw new RangeError(
+          `batch item at index ${index} does not have an unsigned 32-bit key`,
+        );
+      }
+      states.push({
+        index,
+        key: item.key,
+        payload: item.payload,
+        attempts: [],
+        hints: [],
+        seen: new Set<string>(),
+        pending: null,
+        attemptCount: 0,
+        started: false,
+        deadlineAt: Number.POSITIVE_INFINITY,
+        done: false,
+      });
+    }
+
+    // Input-order predecessor per key; a follower waits for it to finish.
+    const previousByKey = new Map<number, BatchItemState<TPayload>>();
+    for (const state of states) {
+      const previous = previousByKey.get(state.key);
+      if (previous !== undefined) state.previous = previous;
+      previousByKey.set(state.key, state);
+    }
+
+    const dispatches: BatchDispatchRecord[] = [];
+
+    const recordAttempt = (
+      state: BatchItemState<TPayload>,
+      target: NextAttempt,
+      outcome: AttemptOutcome,
+      error?: string,
+    ): void => {
+      state.attempts.push({
+        address: target.address,
+        generation: target.generation,
+        source: target.source,
+        outcome,
+        ...(error === undefined ? {} : { error }),
+      });
+    };
+
+    const finishOk = (
+      state: BatchItemState<TPayload>,
+      value: unknown,
+      target: NextAttempt,
+    ): void => {
+      state.done = true;
+      state.result = {
+        index: state.index,
+        key: state.key,
+        status: 'ok',
+        ok: true,
+        message: `executed by ${describeAttempt(target)}`,
+        attempts: [...state.attempts],
+        hints: [...state.hints],
+        value,
+        address: target.address,
+        generation: target.generation,
+      };
+    };
+
+    const finishFailed = (
+      state: BatchItemState<TPayload>,
+      reason: CallFailureReason,
+      message: string,
+    ): void => {
+      state.done = true;
+      state.result = {
+        index: state.index,
+        key: state.key,
+        status: 'failed',
+        ok: false,
+        reason,
+        message,
+        attempts: [...state.attempts],
+        hints: [...state.hints],
+      };
+    };
+
+    const finishUnknown = (
+      state: BatchItemState<TPayload>,
+      reason: BatchUnknownReason,
+      message: string,
+      error?: unknown,
+    ): void => {
+      state.done = true;
+      state.result = {
+        index: state.index,
+        key: state.key,
+        status: 'unknown',
+        ok: false,
+        reason,
+        message,
+        attempts: [...state.attempts],
+        hints: [...state.hints],
+        ...(error === undefined ? {} : { error }),
+      };
+    };
+
+    const finishBlocked = (
+      state: BatchItemState<TPayload>,
+      blockedBy: number,
+    ): void => {
+      state.done = true;
+      state.result = {
+        index: state.index,
+        key: state.key,
+        status: 'blocked',
+        ok: false,
+        reason: 'blocked-by-predecessor',
+        message:
+          `not sent: operation #${blockedBy} on key ${state.key} left its ` +
+          'result unknown',
+        attempts: [...state.attempts],
+        hints: [...state.hints],
+        blockedBy,
+      };
+    };
+
+    // True once the input-order predecessor reached a definite terminal state.
+    // `unknown` and `blocked` are not definite, so followers stay parked.
+    const isPredecessorSettled = (state: BatchItemState<TPayload>): boolean => {
+      const previous = state.previous;
+      if (previous === undefined) return true;
+      if (!previous.done || previous.result === undefined) return false;
+      return previous.result.status === 'ok' || previous.result.status === 'failed';
+    };
+
+    let round = 0;
+
+    for (;;) {
+      // Block every follower whose predecessor ended without a usable answer,
+      // propagating the original culprit's index down the chain.
+      for (const state of states) {
+        if (state.done) continue;
+        const previous = state.previous;
+        if (previous === undefined || !previous.done) continue;
+        const result = previous.result;
+        if (result === undefined) continue;
+        if (result.status === 'unknown') {
+          finishBlocked(state, previous.index);
+        } else if (result.status === 'blocked') {
+          finishBlocked(state, result.blockedBy);
+        }
+      }
+
+      const ready = states.some(
+        (state) => !state.done && isPredecessorSettled(state),
+      );
+      if (!ready) break;
+
+      round += 1;
+      const planned = new Set<BatchItemState<TPayload>>();
+
+      /** Apply the per-item budget/cycle/deadline checks and stage an entry. */
+      const planAttempt = (
+        state: BatchItemState<TPayload>,
+        target: NextAttempt,
+      ): BatchRequestEntry<TPayload> | undefined => {
+        // consume any pinned destination for this item
+        state.pending = null;
+
+        if (!state.started) {
+          state.started = true;
+          state.deadlineAt =
+            deadlineMs === Number.POSITIVE_INFINITY
+              ? Number.POSITIVE_INFINITY
+              : this.#now() + deadlineMs;
+        }
+
+        const combo = comboKey(target.address, target.generation);
+        if (state.seen.has(combo)) {
+          finishFailed(
+            state,
+            'cycle',
+            `forwarding cycle: ${describeAttempt(target)} was already attempted`,
+          );
+          return undefined;
+        }
+        if (state.attemptCount >= maxAttempts) {
+          finishFailed(
+            state,
+            'attempt-budget',
+            `attempt budget of ${maxAttempts} exhausted; ` +
+              `next would have been ${describeAttempt(target)}`,
+          );
+          return undefined;
+        }
+        if (this.#now() >= state.deadlineAt) {
+          finishFailed(
+            state,
+            'deadline',
+            `deadline of ${deadlineMs}ms exhausted after ${state.attemptCount} ` +
+              `attempts; next would have been ${describeAttempt(target)}`,
+          );
+          return undefined;
+        }
+
+        state.seen.add(combo);
+        state.attemptCount += 1;
+        return {
+          id: state.index,
+          key: state.key,
+          payload: state.payload,
+          attempt: state.attemptCount,
+        };
+      };
+
+      // Plan this round. Every ready item resolves its route against the
+      // shared table as it stands now; items landing on the same owner
+      // generation merge into one delivery. Groups then dispatch concurrently,
+      // so an item waiting on its same-key predecessor never holds back other
+      // keys.
+      const groups = new Map<string, DeliveryEntry<TPayload>[]>();
+      for (const state of states) {
+        if (state.done || planned.has(state) || !isPredecessorSettled(state)) {
+          continue;
+        }
+        planned.add(state);
+
+        // A hint may have pinned this item's next hop; otherwise the shared
+        // table — including hints learned in earlier rounds — decides.
+        const target: NextAttempt = state.pending ?? this.#routeFor(state.key);
+        const entry = planAttempt(state, target);
+        if (entry === undefined) continue;
+
+        const groupKey = comboKey(target.address, target.generation);
+        const bucket = groups.get(groupKey);
+        if (bucket === undefined) {
+          groups.set(groupKey, [{ state, target, entry }]);
+        } else {
+          bucket.push({ state, target, entry });
+        }
+      }
+
+      // Nothing was dispatched: the remaining items are either waiting on a
+      // predecessor or were all finished by the budget/cycle checks above.
+      if (groups.size === 0) continue;
+
+      await Promise.all(
+        [...groups.values()].map(async (entries) => {
+          const address = entries[0].target.address;
+          const generation = entries[0].target.generation;
+
+          dispatches.push({
+            round,
+            address,
+            generation,
+            entries: entries.map((delivery) => ({
+              id: delivery.entry.id,
+              key: delivery.entry.key,
+              attempt: delivery.entry.attempt,
+            })),
+            outcome: 'delivered',
+          });
+          const dispatchIndex = dispatches.length - 1;
+
+          const finiteDeadlines = entries
+            .map((delivery) => delivery.state.deadlineAt)
+            .filter((deadline) => deadline !== Number.POSITIVE_INFINITY);
+          const abortAt =
+            finiteDeadlines.length === 0
+              ? Number.POSITIVE_INFINITY
+              : Math.min(...finiteDeadlines);
+
+          const controller = new AbortController();
+          const timer = this.#armDeadline(controller, abortAt);
+
+          let raw: unknown;
+          try {
+            raw = await batchTransport.sendBatch(
+              {
+                address,
+                generation,
+                entries: entries.map((delivery) => delivery.entry),
+              },
+              controller.signal,
+            );
+          } catch (error) {
+            const timedOut =
+              controller.signal.aborted ||
+              (abortAt !== Number.POSITIVE_INFINITY && this.#now() >= abortAt);
+            const reason: BatchUnknownReason = timedOut
+              ? 'deadline'
+              : 'transport-error';
+            for (const delivery of entries) {
+              recordAttempt(
+                delivery.state,
+                delivery.target,
+                'error',
+                error instanceof Error ? error.message : String(error),
+              );
+              finishUnknown(
+                delivery.state,
+                reason,
+                `no usable reply for ${describeAttempt(delivery.target)}: ` +
+                  (error instanceof Error ? error.message : String(error)),
+                error,
+              );
+            }
+            dispatches[dispatchIndex] = {
+              ...dispatches[dispatchIndex],
+              outcome: timedOut ? 'deadline' : 'transport-error',
+            };
+            return;
+          } finally {
+            if (timer !== undefined) clearTimeout(timer);
+          }
+
+          const byId = parseBatchReply(raw);
+          if (byId === null) {
+            for (const delivery of entries) {
+              recordAttempt(
+                delivery.state,
+                delivery.target,
+                'error',
+                'batch transport returned an unusable reply',
+              );
+              finishUnknown(
+                delivery.state,
+                'malformed-response',
+                `batch transport returned an unusable reply for ` +
+                  describeAttempt(delivery.target),
+              );
+            }
+            dispatches[dispatchIndex] = {
+              ...dispatches[dispatchIndex],
+              outcome: 'malformed-reply',
+            };
+            return;
+          }
+
+          for (const delivery of entries) {
+            const state = delivery.state;
+            const target = delivery.target;
+
+            const found = byId.get(delivery.entry.id);
+            const response =
+              found === null || found === undefined
+                ? undefined
+                : (found as { response?: unknown }).response;
+
+            if (response === undefined) {
+              // The reply for this operation is missing: the transport cannot
+              // prove non-execution, so the result is unknown.
+              recordAttempt(
+                state,
+                target,
+                'error',
+                'reply for this operation was lost',
+              );
+              finishUnknown(
+                state,
+                'reply-lost',
+                `reply from ${describeAttempt(target)} was lost; result unknown`,
+              );
+              continue;
+            }
+
+            if (response === null || typeof response !== 'object') {
+              recordAttempt(
+                state,
+                target,
+                'error',
+                'transport returned a non-object response',
+              );
+              finishUnknown(
+                state,
+                'malformed-response',
+                `transport returned a non-object response (from ${describeAttempt(target)})`,
+              );
+              continue;
+            }
+
+            const typed = response as Partial<TransportResponse>;
+
+            if (typed.kind === 'ok') {
+              recordAttempt(state, target, 'ok');
+              finishOk(state, (typed as ExecutedResponse).value, target);
+              continue;
+            }
+
+            if (typed.kind !== 'redirect') {
+              const kind = String((typed as { kind?: unknown }).kind);
+              recordAttempt(state, target, 'error', `unknown response kind ${kind}`);
+              finishUnknown(
+                state,
+                'malformed-response',
+                `unknown response kind ${kind} (from ${describeAttempt(target)})`,
+              );
+              continue;
+            }
+
+            const hint = (typed as RedirectResponse).hint;
+            if (hint === null || typeof hint !== 'object') {
+              recordAttempt(state, target, 'error', 'redirect carried no hint');
+              finishFailed(
+                state,
+                'malformed-response',
+                `redirect carried no hint (from ${describeAttempt(target)})`,
+              );
+              continue;
+            }
+
+            if (hint.kind === 'temporary') {
+              const invalidReason = validateTemporaryHint(hint as TemporaryHint);
+              if (invalidReason !== null) {
+                state.hints.push({
+                  kind: 'temporary',
+                  address:
+                    typeof (hint as TemporaryHint).address === 'string'
+                      ? (hint as TemporaryHint).address
+                      : '',
+                  status: 'invalid',
+                  message: invalidReason,
+                });
+                recordAttempt(state, target, 'error', invalidReason);
+                finishFailed(
+                  state,
+                  'invalid-hint',
+                  `invalid temporary hint from ${describeAttempt(target)}: ${invalidReason}`,
+                );
+                continue;
+              }
+
+              const temporary: TemporaryHint = hint as TemporaryHint;
+              state.hints.push({
+                kind: 'temporary',
+                address: temporary.address,
+                status: 'followed',
+                message: `forwarding operation #${state.index} only to ${temporary.address}`,
+              });
+              recordAttempt(state, target, 'redirect');
+              // Pins this item alone; the shared table is untouched.
+              state.pending = {
+                address: temporary.address,
+                generation: null,
+                source: 'temporary-hint',
+              };
+              continue;
+            }
+
+            if (hint.kind === 'permanent') {
+              const invalidReason = validatePermanentHint(hint as PermanentHint);
+              if (invalidReason !== null) {
+                state.hints.push({
+                  kind: 'permanent',
+                  address:
+                    typeof (hint as PermanentHint).address === 'string'
+                      ? (hint as PermanentHint).address
+                      : '',
+                  status: 'invalid',
+                  message: invalidReason,
+                });
+                recordAttempt(state, target, 'error', invalidReason);
+                finishFailed(
+                  state,
+                  'invalid-hint',
+                  `invalid permanent hint from ${describeAttempt(target)}: ${invalidReason}`,
+                );
+                continue;
+              }
+
+              const permanent: PermanentHint = hint as PermanentHint;
+              const applied = this.#router.applyPermanentHint(permanent);
+              state.hints.push({
+                kind: 'permanent',
+                address: permanent.address,
+                generation: permanent.generation,
+                start: permanent.start,
+                end: permanent.end,
+                status: applied.status,
+                message: applied.message,
+              });
+
+              if (applied.status === 'conflict' || applied.status === 'invalid') {
+                recordAttempt(state, target, 'error', applied.message);
+                finishFailed(
+                  state,
+                  applied.status === 'conflict' ? 'route-conflict' : 'invalid-hint',
+                  applied.message,
+                );
+                continue;
+              }
+
+              recordAttempt(state, target, 'redirect');
+
+              // Judge this key by its own range and generation. Re-resolve from
+              // the table, which is now the source of truth for this key and
+              // also for any other entry not yet sent.
+              const route: RouteSegment = this.#router.lookup(state.key);
+              const routeCombo = comboKey(route.address, route.generation);
+              if (routeCombo !== comboKey(target.address, target.generation)) {
+                state.pending = {
+                  address: route.address,
+                  generation: route.generation,
+                  source: 'permanent-hint',
+                };
+              } else {
+                state.pending = null;
+              }
+              continue;
+            }
+
+            recordAttempt(
+              state,
+              target,
+              'error',
+              `unknown hint kind ${String((hint as OwnerHint).kind)}`,
+            );
+            finishFailed(
+              state,
+              'malformed-response',
+              `unknown hint kind ${String((hint as OwnerHint).kind)} ` +
+                `(from ${describeAttempt(target)})`,
+            );
+          }
+        }),
+      );
+    }
+
+    // Every item must end in a terminal state; guard against an unplanned gap.
+    for (const state of states) {
+      if (!state.done) {
+        finishUnknown(
+          state,
+          'reply-lost',
+          `operation #${state.index} on key ${state.key} was never resolved`,
+        );
+      }
+    }
+
+    return {
+      results: states.map((state) => state.result as BatchItemResult<TValue>),
+      dispatches,
+    };
   }
 
   #routeFor(key: number): NextAttempt {
