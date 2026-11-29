@@ -11,8 +11,8 @@ import { test } from 'node:test';
 import { ManualReplicationAdapter } from '../src/adapter.ts';
 import { bruteForceAllocation, planAllocation } from '../src/allocator.ts';
 import { MigrationExecutor } from '../src/executor.ts';
-import { buildClusterState, usageOf } from '../src/state.ts';
-import type { PlannerInput } from '../src/types.ts';
+import { buildClusterState, DomainQuotas, usageOf } from '../src/state.ts';
+import type { BrokerSpec, DomainQuotaSpec, PlannerInput } from '../src/types.ts';
 
 function buildInput(): PlannerInput {
   return {
@@ -193,4 +193,101 @@ test('端到端：事件轨迹中每次删除都满足副本数与故障域数�
     assert.ok(afterDomains.size >= Math.min(afterDomains.size + 1, rf));
   }
   assert.deepEqual(exec.getCurrent(), target);
+});
+
+test('端到端：故障域名额下的交错执行——挂住跨域复制、重规划、备用源继续、迟到终态只归还一次', () => {
+  const brokers: BrokerSpec[] = [
+    { id: 'b1', domain: 'd1', capacity: 2 },
+    { id: 'b2', domain: 'd2', capacity: 2 },
+    { id: 'b3', domain: 'd3', capacity: 2 },
+    { id: 'b4', domain: 'd4', capacity: 2 },
+    { id: 'b5', domain: 'd5', capacity: 2 },
+  ];
+  const input: PlannerInput = {
+    brokers,
+    partitions: [
+      { id: 'p1', replicas: 2, costs: { b1: 0, b2: 5, b3: 5, b4: 5, b5: 5 } },
+      { id: 'p2', replicas: 2, costs: { b1: 0, b2: 5, b3: 5, b4: 1, b5: 0 } },
+      { id: 'p3', replicas: 2, costs: { b1: 5, b2: 5, b3: 0, b4: 5, b5: 5 } },
+    ],
+    current: { p1: ['b1'], p2: ['b1', 'b5'], p3: ['b3'] },
+  };
+  // d1 出站只有 1：p1 与 p2 的首选源 b1 不能同时发起复制。
+  const quotas: DomainQuotaSpec[] = [
+    { id: 'd1', inbound: 3, outbound: 1 },
+    { id: 'd2', inbound: 3, outbound: 3 },
+    { id: 'd3', inbound: 3, outbound: 3 },
+    { id: 'd4', inbound: 3, outbound: 3 },
+    { id: 'd5', inbound: 3, outbound: 3 },
+  ];
+  const target = {
+    p1: ['b1', 'b2'],
+    p2: ['b4', 'b5'],
+    p3: ['b1', 'b3'],
+  };
+
+  const adapter = new ManualReplicationAdapter();
+  const exec = new MigrationExecutor(
+    brokers, input.partitions, input.current, target, adapter, [], quotas,
+  );
+
+  // 交替推进：挂住 p1 -> b2 的跨域复制不结算；其余在途复制由外部正常结算。
+  let held: string | null = null;
+  for (let round = 0; round < 200; round++) {
+    const outcome = exec.runUntilWaiting();
+    exec.assertCapacityHolds();
+    exec.assertQuotasHold();
+    if (outcome.kind === 'done' || outcome.kind === 'blocked') break;
+    // 外部结算：除挂住的那条外，所有在途复制逐一成功。
+    for (const pending of adapter.pendingRequests()) {
+      if (pending.requestId === held) continue;
+      if (held === null && pending.partition === 'p1' && pending.target === 'b2') {
+        // 挂住这条跨域复制，并在它尚未结算时重新规划。
+        held = pending.requestId;
+        const replanned = exec.replan(target);
+        assert.equal(replanned.ok, true);
+        continue;
+      }
+      adapter.succeed(pending.requestId);
+    }
+    if (
+      outcome.kind === 'await'
+      && held !== null
+      && adapter.pendingRequests().filter((p) => p.requestId !== held).length === 0
+      && exec.getInflight().length === 1
+    ) {
+      // 只剩挂住的复制未结算，场景已达预期稳态。
+      break;
+    }
+  }
+  assert.ok(held !== null, '场景应真实挂住过一条跨域复制');
+  // 挂住的复制仍在途。
+  assert.ok(exec.getInflight().some((r) => r.requestId === held));
+
+  // 挂住的复制仍占着 d1 出站 + d2 入站，其余复制各占自己的名额。
+  let usage = exec.getQuotaUsage();
+  assert.equal(usage.outbound.d1 ?? 0, 1);
+  assert.equal(usage.inbound.d2 ?? 0, 1);
+  // 其它分区已完成（p2/p3），未被挂住的复制拖住。
+  assert.deepEqual(exec.getCurrent().p3, ['b1', 'b3']);
+  assert.deepEqual(exec.getCurrent().p2, ['b4', 'b5']);
+
+  // 迟到失败：只归还它自己两端名额，随后整体收敛。
+  adapter.fail(held);
+  for (let round = 0; round < 200; round++) {
+    const outcome = exec.runUntilWaiting();
+    exec.assertCapacityHolds();
+    exec.assertQuotasHold();
+    if (outcome.kind === 'done') break;
+    if (outcome.kind === 'blocked') throw new Error(`不应 blocked: ${outcome.blocked.message}`);
+    if (outcome.kind === 'await') adapter.succeed(outcome.requestId);
+  }
+  // 迟到达标只结算一次。
+  const rejected = exec.events.filter((e) => e.type === 'replica-rejected' && e.requestId === held);
+  assert.equal(rejected.length, 1);
+  assert.deepEqual(exec.getCurrent(), target);
+  exec.assertQuotasHold();
+  // 收敛后没有进行中复制，名额占用清零。
+  usage = exec.getQuotaUsage();
+  assert.deepEqual(usage, { inbound: {}, outbound: {} });
 });

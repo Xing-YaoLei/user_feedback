@@ -11,6 +11,8 @@
 import type {
   BrokerId,
   BrokerSpec,
+  DomainId,
+  DomainQuotaSpec,
   InFlightReplica,
   PartitionId,
 } from './types.ts';
@@ -21,6 +23,12 @@ export interface ClusterState {
   actual: Map<PartitionId, Set<BrokerId>>;
   /** slotKey(partition, broker) -> 进行中复制的 requestId。 */
   inflight: Map<string, string>;
+  /**
+   * slotKey(partition, broker) -> 发起该复制的源副本 Broker。
+   * 用于为“源所在故障域的出站名额”精确记账；只有目标 Broker 信息时
+   * 无法判断出站名额，故源信息缺省时会计为未知（只计目标域入站名额）。
+   */
+  inflightSource: Map<string, BrokerId>;
 }
 
 /** 单元分隔符，避免 Broker 名互为后缀时的字符串匹配误伤。 */
@@ -56,13 +64,21 @@ export function buildClusterState(
   }
 
   const inflightMap = new Map<string, string>();
+  const inflightSource = new Map<string, BrokerId>();
   for (const r of inflight) {
     if (!brokerMap.has(r.broker)) {
       throw new Error(`inflight 中引用了不存在的 Broker: ${r.broker}（分区 ${r.partition}）`);
     }
-    inflightMap.set(slotKey(r.partition, r.broker), r.requestId);
+    const key = slotKey(r.partition, r.broker);
+    inflightMap.set(key, r.requestId);
+    if (r.source !== undefined) {
+      if (!brokerMap.has(r.source)) {
+        throw new Error(`inflight 中引用了不存在的源 Broker: ${r.source}（分区 ${r.partition}）`);
+      }
+      inflightSource.set(key, r.source);
+    }
   }
-  return { brokers: brokerMap, actual, inflight: inflightMap };
+  return { brokers: brokerMap, actual, inflight: inflightMap, inflightSource };
 }
 
 export function inflightEntries(state: ClusterState): Array<{
@@ -102,4 +118,82 @@ export function actualDomains(state: ClusterState, partition: PartitionId): Set<
   const domains = new Set<string>();
   for (const b of state.actual.get(partition) ?? []) domains.add(domainOf(state, b));
   return domains;
+}
+
+// ---------------------------------------------------------------------------
+// 故障域复制名额
+// ---------------------------------------------------------------------------
+
+/**
+ * 故障域复制名额表。未登记的故障域不限名额（入站/出站均为 Infinity）。
+ */
+export class DomainQuotas {
+  private readonly inbound = new Map<DomainId, number>();
+  private readonly outbound = new Map<DomainId, number>();
+  /** 本表是否登记过任何故障域；未登记时所有准入判断视作“不限”。 */
+  readonly restricted: boolean;
+
+  constructor(specs: DomainQuotaSpec[] = []) {
+    for (const s of specs) {
+      if (!Number.isInteger(s.inbound) || s.inbound < 0) {
+        throw new Error(`故障域 ${s.id} 的入站名额必须是非负整数，实际为 ${String(s.inbound)}`);
+      }
+      if (!Number.isInteger(s.outbound) || s.outbound < 0) {
+        throw new Error(`故障域 ${s.id} 的出站名额必须是非负整数，实际为 ${String(s.outbound)}`);
+      }
+      if (this.inbound.has(s.id) || this.outbound.has(s.id)) {
+        throw new Error(`故障域 ${s.id} 的复制名额重复定义`);
+      }
+      this.inbound.set(s.id, s.inbound);
+      this.outbound.set(s.id, s.outbound);
+    }
+    this.restricted = specs.length > 0;
+  }
+
+  inboundOf(domain: DomainId): number {
+    return this.inbound.get(domain) ?? Number.POSITIVE_INFINITY;
+  }
+
+  outboundOf(domain: DomainId): number {
+    return this.outbound.get(domain) ?? Number.POSITIVE_INFINITY;
+  }
+
+  /**
+   * 当前进行中复制对名额的占用。
+   * - 目标 Broker 所在域计一次入站；
+   * - 若已知源 Broker，源所在域计一次出站。
+   * 同域复制的 source 与 target 同域，两端的消耗自然分别计入该域。
+   */
+  usage(state: ClusterState): { inbound: Map<DomainId, number>; outbound: Map<DomainId, number> } {
+    const inbound = new Map<DomainId, number>();
+    const outbound = new Map<DomainId, number>();
+    for (const key of state.inflight.keys()) {
+      const { broker } = parseSlotKey(key);
+      const targetDomain = domainOf(state, broker);
+      inbound.set(targetDomain, (inbound.get(targetDomain) ?? 0) + 1);
+      const source = state.inflightSource.get(key);
+      if (source !== undefined) {
+        const sourceDomain = domainOf(state, source);
+        outbound.set(sourceDomain, (outbound.get(sourceDomain) ?? 0) + 1);
+      }
+    }
+    return { inbound, outbound };
+  }
+
+  /** 判断一次从 source 到 target 的复制是否还能同时取得两端名额。 */
+  allows(
+    state: ClusterState,
+    source: BrokerId,
+    target: BrokerId,
+    usage = this.usage(state),
+  ): boolean {
+    if (!this.restricted) return true;
+    const targetDomain = domainOf(state, target);
+    const sourceDomain = domainOf(state, source);
+    const inUsed = usage.inbound.get(targetDomain) ?? 0;
+    if (inUsed + 1 > this.inboundOf(targetDomain)) return false;
+    const outUsed = usage.outbound.get(sourceDomain) ?? 0;
+    if (outUsed + 1 > this.outboundOf(sourceDomain)) return false;
+    return true;
+  }
 }

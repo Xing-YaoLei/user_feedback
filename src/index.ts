@@ -8,5 +8,5 @@ export { ManualReplicationAdapter } from './adapter.ts';
 export type { ReplicationAdapter, ReplicationRequest } from './adapter.ts';
 export { MigrationExecutor } from './executor.ts';
 export type { TickOutcome, ExecutorEvent } from './executor.ts';
-export { buildClusterState, usageOf } from './state.ts';
+export { buildClusterState, DomainQuotas, usageOf } from './state.ts';
 export * from './types.ts';

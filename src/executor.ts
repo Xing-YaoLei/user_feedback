@@ -14,13 +14,14 @@
 import { ManualReplicationAdapter, type ReplicationAdapter } from './adapter.ts';
 import { planAllocation } from './allocator.ts';
 import { MigrationPlanner } from './planner.ts';
-import { buildClusterState, inflightEntries, parseSlotKey, slotKey, usageOf } from './state.ts';
+import { buildClusterState, DomainQuotas, inflightEntries, parseSlotKey, slotKey, usageOf } from './state.ts';
 import type {
   AllocationResult,
   Assignment,
   BlockedReport,
   BrokerId,
   BrokerSpec,
+  DomainQuotaSpec,
   InFlightReplica,
   MigrationAction,
   PartitionId,
@@ -52,6 +53,9 @@ export class MigrationExecutor {
   private readonly current: Record<PartitionId, BrokerId[]>;
   /** 当前进行中副本：slotKey -> requestId。 */
   private readonly inflight = new Map<string, string>();
+  /** 进行中复制所占用的两端名额对应的源 Broker：slotKey -> sourceBroker。 */
+  private readonly inflightSource = new Map<string, BrokerId>();
+  private readonly domainQuotas: DomainQuotaSpec[];
   private target: Assignment;
   private planner!: MigrationPlanner;
   private plannerGeneration = 0;
@@ -66,12 +70,18 @@ export class MigrationExecutor {
     target: Assignment,
     adapter?: ReplicationAdapter,
     inflight: InFlightReplica[] = [],
+    domainQuotas: DomainQuotaSpec[] = [],
   ) {
     this.brokers = brokers.map((b) => ({ ...b }));
     this.partitions = partitions.map((p) => ({ ...p, costs: { ...p.costs } }));
     this.current = {};
     for (const [pid, list] of Object.entries(current)) this.current[pid] = [...list];
-    for (const r of inflight) this.inflight.set(slotKey(r.partition, r.broker), r.requestId);
+    for (const r of inflight) {
+      const key = slotKey(r.partition, r.broker);
+      this.inflight.set(key, r.requestId);
+      if (r.source !== undefined) this.inflightSource.set(key, r.source);
+    }
+    this.domainQuotas = domainQuotas.map((q) => ({ ...q }));
     this.target = cloneAssignment(target);
     this.adapter = adapter ?? new ManualReplicationAdapter();
     // 必须在所有字段赋值之后再构造规划器（inflightList 依赖 brokers/current/inflight）
@@ -86,6 +96,7 @@ export class MigrationExecutor {
       partition: e.partition,
       broker: e.broker,
       requestId: e.requestId,
+      source: this.inflightSource.get(slotKey(e.partition, e.broker)),
     }));
   }
 
@@ -98,6 +109,7 @@ export class MigrationExecutor {
       this.target,
       this.inflightList(),
       `gen${this.plannerGeneration}-rep`,
+      this.domainQuotas,
     );
   }
 
@@ -107,6 +119,7 @@ export class MigrationExecutor {
       partitions: this.partitions,
       current: this.current,
       inflight: this.inflightList(),
+      domainQuotas: this.domainQuotas,
     };
   }
 
@@ -149,8 +162,11 @@ export class MigrationExecutor {
         continue;
       }
 
-      // 它确实还占着槽位：先摘下 inflight 占用，再决定接纳还是清理。
+      // 它确实还占着槽位：先摘下 inflight 占用（同时归还它占用的两端名额），
+      // 再决定接纳还是清理。每个请求只在这里归还一次，之后迟到终态因
+      // 已不再占用而直接忽略。
       this.inflight.delete(key);
+      this.inflightSource.delete(key);
       if (this.planner.state.inflight.get(key) === req.requestId) {
         this.planner.cancelInflight(req.partition, req.target);
       }
@@ -205,8 +221,11 @@ export class MigrationExecutor {
     if ('kind' in step && step.kind === 'blocked') return { kind: 'blocked', blocked: step };
 
     if (step.type === 'replicate') {
-      const requestId = this.planner.state.inflight.get(slotKey(step.partition, step.target))!;
-      this.inflight.set(slotKey(step.partition, step.target), requestId);
+      const key = slotKey(step.partition, step.target);
+      const requestId = this.planner.state.inflight.get(key)!;
+      this.inflight.set(key, requestId);
+      // 记录源：这次复制占用源域出站 + 目标域入站名额，直到终态才归还。
+      this.inflightSource.set(key, step.source);
       this.adapter.replicate(requestId, step.partition, step.source, step.target);
       this.events.push({
         at: this.tickCount,
@@ -240,11 +259,28 @@ export class MigrationExecutor {
   brokerDown(broker: BrokerId): AllocationResult {
     this.tickCount += 1;
     const failedIds = this.adapter.brokerDown(broker);
+    const failedSet = new Set(failedIds);
     for (const pid of Object.keys(this.current)) {
       this.current[pid] = this.current[pid].filter((b) => b !== broker);
     }
+    // 涉及退出 Broker 的进行中复制：
+    // - 目标 Broker 退出：槽位随 Broker 消失，释放并归还两端名额；
+    // - 请求已被适配器结算为失败（含源 Broker 退出导致的失败）：释放
+    //   目标槽位并归还名额；
+    // - 复制已在源退出前成功、只是尚未对账：保留目标槽位等待对账，
+    //   但摘掉指向已退出 Broker 的源，避免出站名额记到已消失的域。
+    // 名额的归还只会发生在“删除了 inflight 记录”的分支，因此每个请求
+    // 至多归还一次。
     for (const key of [...this.inflight.keys()]) {
-      if (parseSlotKey(key).broker === broker) this.inflight.delete(key);
+      const { broker: target } = parseSlotKey(key);
+      const source = this.inflightSource.get(key);
+      const requestId = this.inflight.get(key)!;
+      if (target === broker || failedSet.has(requestId)) {
+        this.inflight.delete(key);
+        this.inflightSource.delete(key);
+      } else if (source === broker) {
+        this.inflightSource.delete(key);
+      }
     }
     this.brokers = this.brokers.filter((b) => b.id !== broker);
     this.events.push({
@@ -309,6 +345,33 @@ export class MigrationExecutor {
         throw new Error(`容量不变量被破坏: Broker ${b.id} 占用 ${used} > 容量 ${b.capacity}`);
       }
     }
+  }
+
+  /** 故障域名额不变量自检：任意域的入站/出站进行中复制数不超过名额。 */
+  assertQuotasHold(): void {
+    const state = buildClusterState(this.brokers, this.current, this.inflightList());
+    const quotas = new DomainQuotas(this.domainQuotas);
+    const usage = quotas.usage(state);
+    for (const [domain, used] of usage.inbound) {
+      if (used > quotas.inboundOf(domain)) {
+        throw new Error(`入站名额被破坏: 故障域 ${domain} 使用 ${used} > 名额 ${quotas.inboundOf(domain)}`);
+      }
+    }
+    for (const [domain, used] of usage.outbound) {
+      if (used > quotas.outboundOf(domain)) {
+        throw new Error(`出站名额被破坏: 故障域 ${domain} 使用 ${used} > 名额 ${quotas.outboundOf(domain)}`);
+      }
+    }
+  }
+
+  /** 当前进行中复制对故障域入站/出站名额的占用（便于核对与测试）。 */
+  getQuotaUsage(): { inbound: Record<string, number>; outbound: Record<string, number> } {
+    const state = buildClusterState(this.brokers, this.current, this.inflightList());
+    const { inbound, outbound } = new DomainQuotas(this.domainQuotas).usage(state);
+    return {
+      inbound: Object.fromEntries(inbound),
+      outbound: Object.fromEntries(outbound),
+    };
   }
 }
 

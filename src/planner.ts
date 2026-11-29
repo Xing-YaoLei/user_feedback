@@ -20,6 +20,7 @@
 import {
   actualDomains,
   buildClusterState,
+  DomainQuotas,
   domainOf,
   hasReplica,
   inflightEntries,
@@ -32,6 +33,7 @@ import type {
   BlockedReport,
   BrokerId,
   BrokerSpec,
+  DomainQuotaSpec,
   InFlightReplica,
   MigrationAction,
   PartitionId,
@@ -39,8 +41,26 @@ import type {
   PlanResult,
 } from './types.ts';
 
+/**
+ * 复制受阻（未能取得源/目标两端名额）的待办项，供 blocked 报告核对。
+ */
+interface PendingCopy {
+  partition: PartitionId;
+  target: BrokerId;
+  /** 该落点所有“存活且已追平”的候选源；按字典序排列。 */
+  candidateSources: BrokerId[];
+  /** 首选源（若有）：即候选源中排在首位者；为 null 表示没有合格源。 */
+  preferredSource: BrokerId | null;
+  /** 因源域出站名额占满而被挡下的源集合。 */
+  blockedByOutbound: BrokerId[];
+  /** 目标域入站名额是否已满。 */
+  blockedByInbound: boolean;
+}
+
 export class MigrationPlanner {
   readonly state: ClusterState;
+  readonly quotas: DomainQuotas;
+  private readonly domainOfBroker: Map<BrokerId, string>;
   private readonly target: Assignment;
   private readonly rf: Map<PartitionId, number>;
   private readonly partitionOrder: PartitionId[];
@@ -55,9 +75,12 @@ export class MigrationPlanner {
     target: Assignment,
     inflight: InFlightReplica[] = [],
     idPrefix = 'rep',
+    domainQuotas: DomainQuotaSpec[] = [],
   ) {
     this.state = buildClusterState(brokers, current, inflight);
     this.target = target;
+    this.quotas = new DomainQuotas(domainQuotas);
+    this.domainOfBroker = new Map(brokers.map((b) => [b.id, b.domain]));
     this.rf = new Map(partitions.map((p) => [p.id, p.replicas]));
     this.partitionOrder = partitions.map((p) => p.id).sort((a, b) => a.localeCompare(b));
     this.brokerOrder = brokers.map((b) => b.id).sort((a, b) => a.localeCompare(b));
@@ -67,6 +90,12 @@ export class MigrationPlanner {
   private nextRequestId(): string {
     this.seq += 1;
     return `${this.idPrefix}-${this.seq}`;
+  }
+
+  private domain(broker: BrokerId): string {
+    const d = this.domainOfBroker.get(broker);
+    if (d === undefined) throw new Error(`未知 Broker: ${broker}`);
+    return d;
   }
 
   private targetBrokers(pid: PartitionId): Set<BrokerId> {
@@ -85,18 +114,70 @@ export class MigrationPlanner {
   }
 
   /**
+   * 该分区可用于发起复制的源副本：必须是“存活且已经追平”的实际副本
+   * （进行中副本尚未追平，不能作为源）。按 Broker ID 字典序返回。
+   */
+  private availableSources(pid: PartitionId): BrokerId[] {
+    return [...(this.state.actual.get(pid) ?? [])]
+      .filter((b) => this.state.brokers.has(b))
+      .sort((a, b) => a.localeCompare(b));
+  }
+
+  /**
+   * 为一个目标落点挑选源副本：按候选源字典序依次尝试，
+   * 跳过会让源域出站名额超限的源，返回首个“两端名额都可用”的源。
+   * 首选源出站名额占满时，会继续尝试合格的备用源。
+   *
+   * 返回 null 表示：没有合格源，或所有合格源的出站名额都已占满，
+   * 或目标域入站名额占满——具体原因由调用方通过 quotas 再核对。
+   */
+  private pickSource(
+    pid: PartitionId,
+    target: BrokerId,
+    usage: { inbound: Map<string, number>; outbound: Map<string, number> },
+  ): BrokerId | null {
+    const sources = this.availableSources(pid);
+    if (sources.length === 0) return null;
+    const targetDomain = this.domain(target);
+    if ((usage.inbound.get(targetDomain) ?? 0) + 1 > this.quotas.inboundOf(targetDomain)) {
+      return null;
+    }
+    for (const source of sources) {
+      const sourceDomain = this.domain(source);
+      if ((usage.outbound.get(sourceDomain) ?? 0) + 1 > this.quotas.outboundOf(sourceDomain)) {
+        continue;
+      }
+      return source;
+    }
+    return null;
+  }
+
+  /** 发起一次复制：占用目标槽位，并登记请求 ID 与源（供名额记账）。 */
+  private startReplicate(
+    pid: PartitionId,
+    source: BrokerId,
+    target: BrokerId,
+    temporary: boolean,
+  ): MigrationAction {
+    const key = slotKey(pid, target);
+    this.state.inflight.set(key, this.nextRequestId());
+    this.state.inflightSource.set(key, source);
+    return { type: 'replicate', partition: pid, source, target, temporary };
+  }
+
+  /**
    * 尝试一次直接复制：按分区 ID、目标 Broker ID 的确定性顺序，
-   * 找一个有空闲槽位且有实际副本可作源的缺失落点。
+   * 找一个有空闲槽位、且能取得源域出站与目标域入站名额的缺失落点。
    */
   private tryDirectReplicate(): MigrationAction | null {
+    const usage = this.quotas.usage(this.state);
     for (const pid of this.partitionOrder) {
-      const actual = [...(this.state.actual.get(pid) ?? [])].sort((a, b) => a.localeCompare(b));
-      if (actual.length === 0) continue;
+      if ((this.state.actual.get(pid)?.size ?? 0) === 0) continue;
       for (const broker of this.missingPlacements(pid)) {
         if (usageOf(this.state, broker) >= this.state.brokers.get(broker)!.capacity) continue;
-        const source = actual[0];
-        this.state.inflight.set(slotKey(pid, broker), this.nextRequestId());
-        return { type: 'replicate', partition: pid, source, target: broker, temporary: false };
+        const source = this.pickSource(pid, broker, usage);
+        if (source === null) continue;
+        return this.startReplicate(pid, source, broker, false);
       }
     }
     return null;
@@ -143,74 +224,197 @@ export class MigrationPlanner {
   }
 
   /**
+   * 判断是否存在“仅因目标 Broker 槽位已满”而无法推进的缺失落点。
+   * 只有这种情况才需要临时副本腾挪；若受阻原因只是故障域名额占满，
+   * 建立临时副本既不能腾出目标槽位、又只会额外占用名额，应直接等待。
+   */
+  private hasSlotBlockedPlacement(): boolean {
+    for (const pid of this.partitionOrder) {
+      if (this.availableSources(pid).length === 0) continue;
+      for (const broker of this.missingPlacements(pid)) {
+        if (usageOf(this.state, broker) >= this.state.brokers.get(broker)!.capacity) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * 用临时副本打破迁移成环：
-   * 选择一个仍有缺失落点的分区，在有空闲槽位的 Broker 上建立临时副本
-   * （该 Broker 不能已经持有该分区的实际/进行中副本）。
+   * 选择一个仍有缺失落点的分区，在有空闲槽位、且能取得源域出站与
+   * 目标域入站名额的 Broker 上建立临时副本。
    * 优先选择完全空闲的 Broker，保证临时副本真正“腾挪”出槽位；
    * 临时副本追平后，旧副本即可满足安全护栏被删除，腾出目标槽位。
+   *
+   * 仅当存在“因槽位已满受阻”的缺失落点时才会尝试：纯粹的名额阻塞
+   * 不应触发临时副本。
    */
   private tryTemporaryReplica(): MigrationAction | null {
+    if (!this.hasSlotBlockedPlacement()) return null;
     const free = this.freeBrokers();
     if (free.length === 0) return null;
     const emptyFirst = [
       ...free.filter((b) => usageOf(this.state, b) === 0),
       ...free.filter((b) => usageOf(this.state, b) > 0),
     ];
+    const usage = this.quotas.usage(this.state);
     for (const pid of this.partitionOrder) {
       const missing = this.missingPlacements(pid);
       if (missing.length === 0) continue;
-      const actual = [...(this.state.actual.get(pid) ?? [])].sort((a, b) => a.localeCompare(b));
-      if (actual.length === 0) continue;
+      if ((this.state.actual.get(pid)?.size ?? 0) === 0) continue;
       for (const broker of emptyFirst) {
         if (hasReplica(this.state, pid, broker)) continue;
-        const source = actual[0];
-        this.state.inflight.set(slotKey(pid, broker), this.nextRequestId());
-        return { type: 'replicate', partition: pid, source, target: broker, temporary: true };
+        const source = this.pickSource(pid, broker, usage);
+        if (source === null) continue;
+        return this.startReplicate(pid, source, broker, true);
       }
     }
     return null;
+  }
+
+  /**
+   * 汇总所有无法立即发起的缺失落点及其受阻原因。
+   * “受阻分区只等待相关名额”的语义即通过这里区分：
+   * - no-free-slot：目标 Broker 槽位已满；
+   * - no-qualified-source：分区没有任何存活且已追平的源；
+   * - inbound-quota：目标域入站名额已满；
+   * - outbound-quota：所有合格源的源域出站名额都已满。
+   */
+  private classifyPending(): PendingCopy[] {
+    const usage = this.quotas.usage(this.state);
+    const out: PendingCopy[] = [];
+    for (const pid of this.partitionOrder) {
+      const sources = this.availableSources(pid);
+      for (const broker of this.missingPlacements(pid)) {
+        const targetDomain = this.domain(broker);
+        const inboundFull =
+          (usage.inbound.get(targetDomain) ?? 0) + 1 > this.quotas.inboundOf(targetDomain);
+        const blockedByOutbound: BrokerId[] = [];
+        for (const s of sources) {
+          const sd = this.domain(s);
+          if ((usage.outbound.get(sd) ?? 0) + 1 > this.quotas.outboundOf(sd)) {
+            blockedByOutbound.push(s);
+          }
+        }
+        out.push({
+          partition: pid,
+          target: broker,
+          candidateSources: sources,
+          preferredSource: sources.length > 0 ? sources[0] : null,
+          blockedByOutbound,
+          blockedByInbound: inboundFull,
+        });
+      }
+    }
+    return out;
   }
 
   private buildBlockedReport(noSource: boolean): BlockedReport {
     const fullBrokers: BlockedReport['fullBrokers'] = [];
     const fullSet = new Set<BrokerId>();
     const pending: BlockedReport['pending'] = [];
+    const pendingCopies = this.classifyPending();
+    const usage = this.quotas.usage(this.state);
 
-    for (const pid of this.partitionOrder) {
-      for (const broker of this.missingPlacements(pid)) {
-        const spec = this.state.brokers.get(broker)!;
-        const occupiedBy: BlockedReport['pending'][number]['occupiedBy'] = [];
-        for (const [otherPid, set] of this.state.actual) {
-          if (set.has(broker)) occupiedBy.push({ partition: otherPid, broker, inflight: false });
+    // 名额受阻明细：域 + 方向 -> 等待中的复制。
+    const quotaWaiters = new Map<
+      string,
+      { domain: string; direction: 'inbound' | 'outbound'; waiting: Array<{ partition: PartitionId; targetBroker: BrokerId; source: BrokerId | null }> }
+    >();
+
+    for (const pc of pendingCopies) {
+      const spec = this.state.brokers.get(pc.target)!;
+      const broker = pc.target;
+      const occupiedBy: BlockedReport['pending'][number]['occupiedBy'] = [];
+      for (const [otherPid, set] of this.state.actual) {
+        if (set.has(broker)) occupiedBy.push({ partition: otherPid, broker, inflight: false });
+      }
+      for (const entry of inflightEntries(this.state)) {
+        if (entry.broker === broker) {
+          occupiedBy.push({ partition: entry.partition, broker, inflight: true });
         }
-        for (const entry of inflightEntries(this.state)) {
-          if (entry.broker === broker) {
-            occupiedBy.push({ partition: entry.partition, broker, inflight: true });
+      }
+      occupiedBy.sort((a, b) =>
+        a.partition.localeCompare(b.partition) || a.broker.localeCompare(b.broker));
+
+      const slotFull = usageOf(this.state, broker) >= spec.capacity;
+      const noQualified = pc.candidateSources.length === 0;
+      let blocker: NonNullable<BlockedReport['pending'][number]['blocker']>;
+      if (noQualified) blocker = 'no-qualified-source';
+      else if (slotFull) blocker = 'no-free-slot';
+      else if (pc.blockedByInbound) blocker = 'inbound-quota';
+      else blocker = 'outbound-quota';
+
+      pending.push({
+        partition: pc.partition,
+        targetBroker: broker,
+        occupiedBy,
+        candidateSources: pc.candidateSources,
+        preferredSource: pc.preferredSource,
+        blocker,
+      });
+
+      if (slotFull && !fullSet.has(broker)) {
+        fullSet.add(broker);
+        const occupants = occupiedBy.map((o) => ({ partition: o.partition, inflight: o.inflight }));
+        fullBrokers.push({ broker, capacity: spec.capacity, occupants, mustRelease: 1 });
+      }
+
+      // 记录名额等待项（槽位已满时不归因于名额）。
+      if (!noQualified && !slotFull) {
+        if (pc.blockedByInbound) {
+          const domain = this.domain(broker);
+          const key = `${domain}␟inbound`;
+          const entry = quotaWaiters.get(key)
+            ?? { domain, direction: 'inbound' as const, waiting: [] };
+          entry.waiting.push({ partition: pc.partition, targetBroker: broker, source: pc.preferredSource });
+          quotaWaiters.set(key, entry);
+        } else {
+          for (const source of pc.blockedByOutbound) {
+            const domain = this.domain(source);
+            const key = `${domain}␟outbound`;
+            const entry = quotaWaiters.get(key)
+              ?? { domain, direction: 'outbound' as const, waiting: [] };
+            entry.waiting.push({ partition: pc.partition, targetBroker: broker, source });
+            quotaWaiters.set(key, entry);
           }
-        }
-        occupiedBy.sort((a, b) =>
-          a.partition.localeCompare(b.partition) || a.broker.localeCompare(b.broker));
-        pending.push({ partition: pid, targetBroker: broker, occupiedBy });
-        if (usageOf(this.state, broker) >= spec.capacity && !fullSet.has(broker)) {
-          fullSet.add(broker);
-          const occupants = occupiedBy.map((o) => ({ partition: o.partition, inflight: o.inflight }));
-          fullBrokers.push({ broker, capacity: spec.capacity, occupants, mustRelease: 1 });
         }
       }
     }
     fullBrokers.sort((a, b) => a.broker.localeCompare(b.broker));
 
+    const quotaBlocked: NonNullable<BlockedReport['quotaBlocked']> = [];
+    for (const entry of [...quotaWaiters.values()].sort((a, b) =>
+      a.domain.localeCompare(b.domain) || a.direction.localeCompare(b.direction))) {
+      const used = entry.direction === 'inbound'
+        ? (usage.inbound.get(entry.domain) ?? 0)
+        : (usage.outbound.get(entry.domain) ?? 0);
+      const limit = entry.direction === 'inbound'
+        ? this.quotas.inboundOf(entry.domain)
+        : this.quotas.outboundOf(entry.domain);
+      quotaBlocked.push({ domain: entry.domain, direction: entry.direction, limit, used, waiting: entry.waiting });
+    }
+
+    const quotaNames = quotaBlocked.map((q) => `${q.domain}(${q.direction === 'inbound' ? '入站' : '出站'})`);
+    let reason: BlockedReport['reason'];
+    if (noSource) reason = 'no-source-replica';
+    else if (quotaBlocked.length > 0 && fullBrokers.length === 0) reason = 'domain-quota';
+    else reason = 'no-free-slot';
+
     const message = noSource
       ? '存在没有任何实际副本的分区，无法发起复制（需要先恢复该分区的副本源）'
-      : `所有待复制落点都被占满且无进行中复制可等待，需要在 Broker [${fullBrokers
-          .map((b) => b.broker)
-          .join(', ')}] 上释放槽位；可通过临时副本腾挪或删除多余副本推进`;
+      : quotaBlocked.length > 0
+        ? `复制名额占满，需等待故障域 [${quotaNames.join(', ')}] 相关名额释放；其余可行动作不受影响`
+        : `所有待复制落点都被占满且无进行中复制可等待，需要在 Broker [${fullBrokers
+            .map((b) => b.broker)
+            .join(', ')}] 上释放槽位；可通过临时副本腾挪或删除多余副本推进`;
+
     return {
       kind: 'blocked',
-      reason: noSource ? 'no-source-replica' : 'no-free-slot',
+      reason,
       message,
       pending,
       fullBrokers,
+      ...(quotaBlocked.length > 0 ? { quotaBlocked } : {}),
     };
   }
 
@@ -246,7 +450,7 @@ export class MigrationPlanner {
     }
 
     const noSource = this.partitionOrder.some(
-      (pid) => this.missingPlacements(pid).length > 0 && (this.state.actual.get(pid)?.size ?? 0) === 0,
+      (pid) => this.missingPlacements(pid).length > 0 && this.availableSources(pid).length === 0,
     );
     return this.buildBlockedReport(noSource);
   }
@@ -262,6 +466,7 @@ export class MigrationPlanner {
       throw new Error(`requestId 不匹配: 期望 ${current}，收到 ${requestId}`);
     }
     this.state.inflight.delete(key);
+    this.state.inflightSource.delete(key);
     let set = this.state.actual.get(partition);
     if (!set) {
       set = new Set<BrokerId>();
@@ -270,9 +475,11 @@ export class MigrationPlanner {
     set.add(broker);
   }
 
-  /** 适配器取消/失败一个进行中复制：释放它占用的槽位。 */
+  /** 适配器取消/失败一个进行中复制：释放它占用的槽位与两端名额。 */
   cancelInflight(partition: PartitionId, broker: BrokerId): void {
-    this.state.inflight.delete(slotKey(partition, broker));
+    const key = slotKey(partition, broker);
+    this.state.inflight.delete(key);
+    this.state.inflightSource.delete(key);
   }
 
   isDone(): boolean {
@@ -296,8 +503,11 @@ export class MigrationPlanner {
     current: Record<PartitionId, BrokerId[]>,
     target: Assignment,
     inflight: InFlightReplica[] = [],
+    domainQuotas: DomainQuotaSpec[] = [],
   ): PlanResult {
-    const planner = new MigrationPlanner(brokers, partitions, current, target, inflight);
+    const planner = new MigrationPlanner(
+      brokers, partitions, current, target, inflight, 'rep', domainQuotas,
+    );
     const actions: MigrationAction[] = [];
     const maxSteps = 10_000;
     for (let i = 0; i < maxSteps; i++) {

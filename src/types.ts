@@ -35,12 +35,34 @@ export interface PartitionSpec {
   costs: Record<BrokerId, number>;
 }
 
+/**
+ * 故障域的复制名额：限制同时处于“进行中”的复制请求数。
+ *
+ * - inbound：目标落点位于该故障域的进行中复制数上限；
+ * - outbound：源副本位于该故障域的进行中复制数上限；
+ * - 一次复制同时占用“源所在域的一个出站名额”与“目标所在域的一个入站
+ *   名额”；同域复制（源与目标属于同一故障域）同时占用该域的出站与
+ *   入站名额各一个。
+ *
+ * 未在 domainQuotas 中出现的故障域不受名额限制（等价于无穷大）。
+ */
+export interface DomainQuotaSpec {
+  id: DomainId;
+  inbound: number;
+  outbound: number;
+}
+
 /** 进行中（尚未确认追平）的副本，同样占用 Broker 槽位。 */
 export interface InFlightReplica {
   partition: PartitionId;
   broker: BrokerId;
   /** 发起该复制的适配器请求标识，用于与迟到结果对账。 */
   requestId: string;
+  /**
+   * 发起该复制的源副本所在 Broker（可选）。重新规划时带上它，
+   * 才能为“源域出站名额”精确记账；缺省时只计目标域的入站名额。
+   */
+  source?: BrokerId;
 }
 
 /** 分配器/规划器的完整输入。 */
@@ -51,6 +73,8 @@ export interface PlannerInput {
   current: Record<PartitionId, BrokerId[]>;
   /** 当前进行中的复制（可选，重新规划时需要带上以计入槽位占用）。 */
   inflight?: InFlightReplica[];
+  /** 故障域复制名额（可选；缺省表示所有故障域不限名额）。 */
+  domainQuotas?: DomainQuotaSpec[];
 }
 
 /** 一个可行的目标分配：partition -> 排序后的 Broker ID 列表。 */
@@ -132,17 +156,28 @@ export type MigrationAction = ReplicateAction | AwaitAction | DeleteAction;
 /**
  * 迁移无法继续推进时返回的受阻关系。
  * pending 描述“谁需要复制到哪里、卡在哪个满 Broker 上”；
- * fullBrokers 给出需要释放槽位的位置及当前占用者。
+ * fullBrokers 给出需要释放槽位的位置及当前占用者；
+ * quotaBlocked 给出因故障域入站/出站名额占满而受阻的分区集合。
  */
 export interface BlockedReport {
   kind: 'blocked';
-  reason: 'no-free-slot' | 'no-source-replica';
+  reason: 'no-free-slot' | 'no-source-replica' | 'domain-quota';
   message: string;
   pending: Array<{
     partition: PartitionId;
     targetBroker: BrokerId;
     /** 该 Broker 上阻止复制的占用（实际/进行中副本）。 */
     occupiedBy: Array<{ partition: PartitionId; broker: BrokerId; inflight: boolean }>;
+    /** 该落点所有“存活且已追平”的候选源，按字典序。 */
+    candidateSources?: BrokerId[];
+    /** 首选源（候选源首位）；null 表示没有合格源。 */
+    preferredSource?: BrokerId | null;
+    /** 该落点当前无法发起的直接原因。 */
+    blocker?:
+      | 'no-free-slot'
+      | 'no-qualified-source'
+      | 'inbound-quota'
+      | 'outbound-quota';
   }>;
   fullBrokers: Array<{
     broker: BrokerId;
@@ -150,6 +185,14 @@ export interface BlockedReport {
     occupants: Array<{ partition: PartitionId; inflight: boolean }>;
     /** 为推进迁移至少需要在该 Broker 上释放的槽位数。 */
     mustRelease: number;
+  }>;
+  /** 因故障域名额占满而受阻的明细：只等待相关名额，其他动作可继续推进。 */
+  quotaBlocked?: Array<{
+    domain: DomainId;
+    direction: 'inbound' | 'outbound';
+    limit: number;
+    used: number;
+    waiting: Array<{ partition: PartitionId; targetBroker: BrokerId; source: BrokerId | null }>;
   }>;
 }
 
