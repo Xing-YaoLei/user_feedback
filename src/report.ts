@@ -5,7 +5,14 @@
  * hand from the printed failure set, read set and write set.
  */
 
-import type { VerificationReport, PropertyResult, Capability, FailureSet } from "./types.ts";
+import type {
+  VerificationReport,
+  PropertyResult,
+  Capability,
+  FailureSet,
+  StrategySwitchReport,
+  StrategyChecks,
+} from "./types.ts";
 
 function fmtSet(values: readonly string[]): string {
   return values.length === 0 ? "{}" : `{${values.join(", ")}}`;
@@ -137,5 +144,59 @@ export function formatReport(report: VerificationReport, options?: { readonly ve
       `Budget: ${report.budget.maxFailureSets === 0 ? "unlimited" : report.budget.maxFailureSets} failure set(s), ` +
       `${report.budget.maxCandidateChecks === 0 ? "unlimited" : report.budget.maxCandidateChecks} node(s).`,
   );
+  return lines.join("\n");
+}
+
+function renderChecks(checks: StrategyChecks, indent: string): string[] {
+  const intersectionLines = renderIntersection(checks.intersection).map((line) => indent + line);
+  const availabilityLines = renderAvailability(checks.availability).map((line) => indent + line);
+  return [...intersectionLines, "", ...availabilityLines];
+}
+
+/**
+ * Renders a strategy-switch report. Every section keeps the recomputable
+ * witness layout of the single-policy report; the mixing-direction headings
+ * identify which generation supplies the read side and which the write side.
+ */
+export function formatStrategySwitchReport(
+  report: StrategySwitchReport,
+  options?: { readonly verbose?: boolean },
+): string {
+  const verbose = options?.verbose ?? false;
+  const lines: string[] = [];
+
+  lines.push("=== Strategy-switch verification ===");
+  lines.push(
+    `Shared world: ${report.world.replicaCount} replicas in ${report.world.domainCount} domain(s).`,
+  );
+  lines.push(
+    `Failure budget: at most ${report.world.effectiveMaxDomains} whole domain(s) ` +
+      `+ at most ${report.world.effectiveMaxOtherReplicas} other replica(s).`,
+  );
+  if (verbose) {
+    for (const domain of report.world.domains) {
+      lines.push(`  domain ${domain.name}: ${fmtSet(domain.replicas)}`);
+    }
+  }
+  lines.push("");
+  lines.push("--- Each generation judged by its own policy ---");
+  lines.push("OLD STRATEGY:");
+  lines.push(...renderChecks(report.self.old.checks, "  "));
+  lines.push("");
+  lines.push("NEW STRATEGY:");
+  lines.push(...renderChecks(report.self.new.checks, "  "));
+  lines.push("");
+  lines.push("--- Mixed-generation operations during the rollover ---");
+  lines.push(`MIX DIRECTION: ${report.mixes.oldReadNewWrite.direction} (old read may hit a new write):`);
+  lines.push(...renderChecks(report.mixes.oldReadNewWrite.checks, "  "));
+  lines.push("");
+  lines.push(`MIX DIRECTION: ${report.mixes.newReadOldWrite.direction} (new read may hit an old write):`);
+  lines.push(...renderChecks(report.mixes.newReadOldWrite.checks, "  "));
+  lines.push("");
+  lines.push(
+    `Budget per configuration: ${report.budget.maxFailureSets === 0 ? "unlimited" : report.budget.maxFailureSets} ` +
+      `failure set(s), ${report.budget.maxCandidateChecks === 0 ? "unlimited" : report.budget.maxCandidateChecks} node(s).`,
+  );
+  lines.push(`OVERALL: ${report.overallStatus.toUpperCase()}`);
   return lines.join("\n");
 }

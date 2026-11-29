@@ -255,3 +255,92 @@ export interface VerificationReport {
 export interface VerifyOptions {
   readonly budget?: Partial<SearchBudget>;
 }
+
+// ---------------------------------------------------------------------------
+// Strategy switching (rolling migration between two read/write policies)
+// ---------------------------------------------------------------------------
+
+/**
+ * One complete read/write policy generation: independent read and write
+ * weights per replica plus the two qualification thresholds. Two generations
+ * (`old` and `new`) share the same replica ids, fault domains and fault
+ * budget; only the weights and thresholds differ.
+ */
+export interface StrategyWeights {
+  readonly readWeights: Readonly<Record<ReplicaId, number>>;
+  readonly writeWeights: Readonly<Record<ReplicaId, number>>;
+  readonly readPolicy: QuorumPolicy;
+  readonly writePolicy: QuorumPolicy;
+}
+
+/**
+ * Input to the strategy-switch verifier. The replica placement and the fault
+ * budget are shared by both generations; each generation supplies its own
+ * weights and thresholds.
+ */
+export interface StrategySwitchSpec {
+  readonly replicas: ReplicaId[];
+  readonly faultDomains: Readonly<Record<ReplicaId, DomainName>>;
+  readonly faultBudget: FailureBudget;
+  readonly oldStrategy: StrategyWeights;
+  readonly newStrategy: StrategyWeights;
+}
+
+/**
+ * A mixing direction observed while the strategy rolls over:
+ *  - `old-read/new-write`: an old-generation read meets a new-generation write
+ *    (an "old read hits a new write");
+ *  - `new-read/old-write`: a new-generation read meets an old-generation write
+ *    (a "new read hits an old write").
+ */
+export type MixDirection = "old-read/new-write" | "new-read/old-write";
+
+/** The two checks decided for a single (possibly mixed) policy world. */
+export interface StrategyChecks {
+  readonly intersection: PropertyResult<IntersectionDetail>;
+  readonly availability: PropertyResult<AvailabilityDetail>;
+}
+
+/** The verdict for one standalone generation, judged by its own policy. */
+export interface StrategyVerdict {
+  readonly strategy: "old" | "new";
+  readonly checks: StrategyChecks;
+}
+
+/** The verdict for one mixing direction under the shared fault budget. */
+export interface MixVerdict {
+  readonly direction: MixDirection;
+  readonly checks: StrategyChecks;
+}
+
+/**
+ * Full report of a strategy-switch verification.
+ *
+ * `self.old` and `self.new` judge each generation against its own policy.
+ * `mixes` checks both mixing directions: for every allowed failure, whether
+ * every cross-generation read/write pair still has a surviving common replica
+ * (intersection safety) and whether the surviving replicas can still form the
+ * read set and the write set of that mixed configuration (availability).
+ * `overallStatus` is `violated` if any check is violated, otherwise
+ * `undetermined` if any check is unproven, otherwise `holds`.
+ */
+export interface StrategySwitchReport {
+  readonly self: {
+    readonly old: StrategyVerdict;
+    readonly new: StrategyVerdict;
+  };
+  readonly mixes: {
+    readonly oldReadNewWrite: MixVerdict;
+    readonly newReadOldWrite: MixVerdict;
+  };
+  readonly overallStatus: PropertyStatus;
+  /** Effective budget after defaults were merged in. */
+  readonly budget: SearchBudget;
+  readonly world: {
+    readonly replicaCount: number;
+    readonly domainCount: number;
+    readonly domains: Array<{ readonly name: DomainName; readonly replicas: ReplicaId[] }>;
+    readonly effectiveMaxDomains: number;
+    readonly effectiveMaxOtherReplicas: number;
+  };
+}

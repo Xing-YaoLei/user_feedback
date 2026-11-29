@@ -1,0 +1,17 @@
+{
+  "replicas": ["a", "b"],
+  "faultDomains": { "a": "da", "b": "db" },
+  "faultBudget": { "maxDomains": 0, "maxOtherReplicas": 0 },
+  "oldStrategy": {
+    "readWeights":  { "a": 1, "b": 0 },
+    "writeWeights": { "a": 1, "b": 0 },
+    "readPolicy":  { "minWeight": 1, "minDomains": 1 },
+    "writePolicy": { "minWeight": 1, "minDomains": 1 }
+  },
+  "newStrategy": {
+    "readWeights":  { "a": 0, "b": 1 },
+    "writeWeights": { "a": 0, "b": 1 },
+    "readPolicy":  { "minWeight": 1, "minDomains": 1 },
+    "writePolicy": { "minWeight": 1, "minDomains": 1 }
+  }
+}

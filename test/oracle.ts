@@ -14,7 +14,7 @@
  * cross-checks the maximal-failure reduction.
  */
 
-import type { FailureSet, QuorumPolicy, WorldSpec } from "../src/types.ts";
+import type { FailureSet, QuorumPolicy, WorldSpec, StrategySwitchSpec, MixDirection } from "../src/types.ts";
 
 export interface OracleResult {
   intersectionHolds: boolean;
@@ -179,3 +179,80 @@ export function oracle(spec: WorldSpec): OracleResult {
 }
 
 export { qualifies, legalFailures, subsets };
+
+/**
+ * Independent brute-force oracle for a strategy switch.
+ *
+ * For each of the four configurations (old on its own, new on its own, and the
+ * two mixing directions) it rebuilds a plain world spec and runs the existing
+ * oracle over every legal failure — including non-maximal ones — and every
+ * replica subset, sharing none of the implementation's search reductions.
+ */
+export interface SwitchOracleResult {
+  /** Keyed per configuration: "old", "new", and both mixing directions. */
+  readonly verdicts: Readonly<
+    Record<"old" | "new" | MixDirection, {
+      readonly intersectionHolds: boolean;
+      readonly availabilityHolds: boolean;
+    }>
+  >;
+}
+
+function strategyWorld(spec: StrategySwitchSpec, strategy: {
+  readWeights: Readonly<Record<string, number>>;
+  writeWeights: Readonly<Record<string, number>>;
+  readPolicy: QuorumPolicy;
+  writePolicy: QuorumPolicy;
+}): WorldSpec {
+  return {
+    replicas: [...spec.replicas],
+    faultDomains: { ...spec.faultDomains },
+    readWeights: { ...strategy.readWeights },
+    writeWeights: { ...strategy.writeWeights },
+    readPolicy: strategy.readPolicy,
+    writePolicy: strategy.writePolicy,
+    faultBudget: { ...spec.faultBudget },
+  };
+}
+
+export function switchOracle(spec: StrategySwitchSpec): SwitchOracleResult {
+  const oldResult = oracle(strategyWorld(spec, spec.oldStrategy));
+  const newResult = oracle(strategyWorld(spec, spec.newStrategy));
+  const oldReadNewWrite = oracle(
+    strategyWorld(spec, {
+      readWeights: spec.oldStrategy.readWeights,
+      writeWeights: spec.newStrategy.writeWeights,
+      readPolicy: spec.oldStrategy.readPolicy,
+      writePolicy: spec.newStrategy.writePolicy,
+    }),
+  );
+  const newReadOldWrite = oracle(
+    strategyWorld(spec, {
+      readWeights: spec.newStrategy.readWeights,
+      writeWeights: spec.oldStrategy.writeWeights,
+      readPolicy: spec.newStrategy.readPolicy,
+      writePolicy: spec.oldStrategy.writePolicy,
+    }),
+  );
+
+  return {
+    verdicts: {
+      old: {
+        intersectionHolds: oldResult.intersectionHolds,
+        availabilityHolds: oldResult.availabilityHolds,
+      },
+      new: {
+        intersectionHolds: newResult.intersectionHolds,
+        availabilityHolds: newResult.availabilityHolds,
+      },
+      "old-read/new-write": {
+        intersectionHolds: oldReadNewWrite.intersectionHolds,
+        availabilityHolds: oldReadNewWrite.availabilityHolds,
+      },
+      "new-read/old-write": {
+        intersectionHolds: newReadOldWrite.intersectionHolds,
+        availabilityHolds: newReadOldWrite.availabilityHolds,
+      },
+    },
+  };
+}

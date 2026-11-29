@@ -80,10 +80,11 @@ npm test                      # run the full assertion suite
 npm run cli -- examples/safe-multidomain.json
 npm run cli -- examples/unsafe-classic.json --verbose
 npm run cli -- examples/availability-gap.json
+npm run cli -- --switch examples/strategy-switch-zero-budget.json
 ```
 
-CLI exit codes: `0` both hold, `1` at least one violated, `2` at least one
-`undetermined`, `3` bad input.
+CLI exit codes: `0` all checks hold, `1` at least one violated, `2` at least
+one `undetermined`, `3` bad input.
 
 As a module:
 
@@ -102,6 +103,61 @@ console.log(formatReport(report));
 specific message on bad input) and returns a `VerificationReport`. The input
 JSON shape is the same object shown above; see `examples/`.
 
+## Strategy-switch verification
+
+While a read/write quorum strategy is replaced gradually, the two generations
+coexist: an old-generation read can meet a new-generation write ("old read
+hits a new write") and vice versa. `verifyStrategySwitch` (in `src/verify.ts`,
+engine in `src/strategy-switch.ts`) takes the **shared** replica list, fault
+domains and fault budget plus two generations (`oldStrategy` and
+`newStrategy`), each with its own read/write weights and thresholds, and
+decides four configurations:
+
+1. **Old on its own policy** and **new on its own policy** — each generation
+   is judged exactly as a normal `verify` world.
+2. **Mix direction `old-read/new-write`** — read weights and read policy come
+   from the old generation, write weights and write policy from the new one.
+3. **Mix direction `new-read/old-write`** — the reverse assignment.
+
+For every legal failure, each mixed configuration is checked for:
+
+- **intersection safety** — every cross-generation read/write quorum pair has
+  a surviving common replica (a failed check reports the direction, the
+  failure set, both quorum sets and the recomputable empty surviving
+  intersection);
+- **availability** — the surviving replicas can still form the read set and
+  the write set of that mixed configuration (a failed check reports which
+  side cannot be formed, the failure set, the survivors and both capability
+  measurements).
+
+The search budget applies independently to every configuration and each
+property. On exhaustion the unfinished check is `undetermined` and any
+counterexample already found is retained; the report's `overallStatus` is
+`violated` if any check failed, else `undetermined` if any is unproven, else
+`holds`.
+
+### Zero-budget migration corner case
+
+With a zero fault budget, an old policy whose only weight-bearing replica is
+`a` and a new policy whose only weight-bearing replica is `b` **each pass on
+their own**. Both mix directions nevertheless fail intersection safety with
+an empty-intersection witness (the old read `{a}` and new write `{b}` are
+disjoint even under the empty failure), while each mixed read and write set
+can still be formed. `examples/strategy-switch-zero-budget.json` is exactly
+this case; see `test/strategy-switch.test.ts`.
+
+```ts
+import { verifyStrategySwitch, formatStrategySwitchReport } from "./src/index.ts";
+
+const switchReport = verifyStrategySwitch(switchSpec, {
+  budget: { maxFailureSets: 100_000, maxCandidateChecks: 1_000_000 },
+});
+switchReport.self.old.checks.intersection.status;            // each generation alone
+switchReport.mixes.oldReadNewWrite.checks.intersection.status; // mixed direction
+switchReport.overallStatus;                                   // holds | violated | undetermined
+console.log(formatStrategySwitchReport(switchReport));
+```
+
 ## Report shape
 
 - `intersection.detail.kind`: `holds` (with coverage counts and a completeness
@@ -119,24 +175,30 @@ JSON shape is the same object shown above; see `examples/`.
 
 ```
 src/
-  types.ts          world, policy, failure, report types + the model in comments
-  model.ts          validation and normalized world
-  quorum.ts         qualification, measurement, witness construction
-  failures.ts       legal failures, maximal enumeration, witness minimization
-  intersection.ts   property 1
-  availability.ts   property 2
-  verify.ts         top-level verify()
-  report.ts         human-readable rendering
-  cli.ts            command-line entry point
-  combinatorics.ts  subset helpers
-examples/           synthetic worlds (safe, unsafe, availability-gap)
-test/               node:test suites and an independent brute-force oracle
+  types.ts            world, policy, failure, report and strategy-switch types + the model in comments
+  model.ts            validation and normalized world
+  quorum.ts           qualification, measurement, witness construction
+  failures.ts         legal failures, maximal enumeration, witness minimization
+  intersection.ts     property 1
+  availability.ts     property 2
+  strategy-switch.ts  two-generation migration checks (self + both mix directions)
+  verify.ts           top-level verify() and verifyStrategySwitch()
+  report.ts           human-readable rendering (both report kinds)
+  cli.ts              command-line entry point (--switch selects migration mode)
+  combinatorics.ts    subset helpers
+examples/             synthetic worlds (safe, unsafe, availability-gap, strategy switch)
+test/                 node:test suites and an independent brute-force oracle
 ```
 
 ## Testing approach
 
-`npm test` runs 44 test cases across:
+`npm test` runs 67 test cases across:
 
+- `strategy-switch.test.ts` — the zero-budget a/b migration corner case,
+  randomized differential checks of all eight switch verdicts against the
+  brute-force `switchOracle`, budget exhaustion with counterexample
+  retention, mixed-direction availability gaps, malformed-input rejection,
+  witness recomputability and determinism.
 - `differential.test.ts` — randomized worlds cross-checked against
   `test/oracle.ts`, a separate brute-force implementation that enumerates every
   legal failure (maximal *and* non-maximal) and every replica subset as a

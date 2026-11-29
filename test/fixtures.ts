@@ -2,7 +2,7 @@
  * World-spec factories used by the tests. All synthetic; no external services.
  */
 
-import type { QuorumPolicy, WorldSpec } from "../src/types.ts";
+import type { QuorumPolicy, WorldSpec, StrategySwitchSpec } from "../src/types.ts";
 
 export interface ReplicaGroup {
   readonly domain: string;
@@ -117,5 +117,63 @@ export function randomWorld(rng: () => number, constraints: RandomWorldConstrain
       minDomains: Math.floor(rng() * (domainCount + 1)),
     },
     faultBudget: { maxDomains, maxOtherReplicas },
+  };
+}
+
+/** One generation's weights and thresholds, independently drawn. */
+function randomStrategy(
+  rng: () => number,
+  replicas: readonly string[],
+  constraints: RandomWorldConstraints,
+  domainCount: number,
+): StrategySwitchSpec["oldStrategy"] {
+  const readWeights: Record<string, number> = {};
+  const writeWeights: Record<string, number> = {};
+  for (const id of replicas) {
+    readWeights[id] = Math.floor(rng() * (constraints.maxWeight + 1));
+    writeWeights[id] = Math.floor(rng() * (constraints.maxWeight + 1));
+  }
+  return {
+    readWeights,
+    writeWeights,
+    readPolicy: {
+      minWeight: Math.floor(rng() * (constraints.maxThreshold + 1)),
+      minDomains: Math.floor(rng() * (domainCount + 1)),
+    },
+    writePolicy: {
+      minWeight: Math.floor(rng() * (constraints.maxThreshold + 1)),
+      minDomains: Math.floor(rng() * (domainCount + 1)),
+    },
+  };
+}
+
+/**
+ * Generates a small random strategy-switch spec: shared replicas, fault
+ * domains and fault budget, with two independently drawn generations.
+ */
+export function randomSwitchWorld(
+  rng: () => number,
+  constraints: RandomWorldConstraints,
+): StrategySwitchSpec {
+  const replicaCount = 1 + Math.floor(rng() * constraints.maxReplicas);
+  const domainCount = 1 + Math.floor(rng() * Math.min(constraints.maxDomains, replicaCount));
+  const domainNames = Array.from({ length: domainCount }, (_, i) => `d${i}`);
+
+  const replicas: string[] = [];
+  const faultDomains: Record<string, string> = {};
+  for (let i = 0; i < replicaCount; i += 1) {
+    const id = `r${i}`;
+    replicas.push(id);
+    faultDomains[id] = domainNames[Math.floor(rng() * domainCount)];
+  }
+  const maxDomains = Math.floor(rng() * (constraints.maxDomains + 1));
+  const maxOtherReplicas = Math.floor(rng() * (replicaCount + 1));
+
+  return {
+    replicas,
+    faultDomains,
+    faultBudget: { maxDomains, maxOtherReplicas },
+    oldStrategy: randomStrategy(rng, replicas, constraints, domainCount),
+    newStrategy: randomStrategy(rng, replicas, constraints, domainCount),
   };
 }

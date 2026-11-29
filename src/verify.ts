@@ -2,11 +2,12 @@
  * Top-level verifier: validates the world, then checks both properties.
  */
 
-import type { VerificationReport, VerifyOptions, WorldSpec } from "./types.ts";
+import type { VerificationReport, VerifyOptions, WorldSpec, StrategySwitchReport, StrategySwitchSpec, SearchBudget } from "./types.ts";
 import { normalizeWorld, resolveBudget, PolicyModelError } from "./model.ts";
 import type { NormalizedWorld } from "./model.ts";
 import { checkIntersection } from "./intersection.ts";
 import { checkAvailability } from "./availability.ts";
+import { verifyStrategySwitch as runStrategySwitch, normalizeStrategySwitch } from "./strategy-switch.ts";
 
 export interface Verifier {
   readonly world: NormalizedWorld;
@@ -28,6 +29,26 @@ export function createVerifier(spec: WorldSpec): Verifier {
 export function verify(spec: WorldSpec, options?: VerifyOptions): VerificationReport {
   return verifyWorld(normalizeWorld(spec), options);
 }
+
+/**
+ * Strategy-switch verification for a rolling migration between two
+ * read/write policies over a shared replica placement and fault budget.
+ *
+ * Judges each generation against its own weights and thresholds, then checks
+ * both mixing directions (`old-read/new-write` and `new-read/old-write`):
+ * for every allowed failure the cross-generation read/write sets must keep a
+ * surviving common member, and the surviving replicas must still be able to
+ * form each side of the mixed configuration. See `src/strategy-switch.ts` for
+ * the full semantics and witness layout.
+ */
+export function verifyStrategySwitch(
+  spec: StrategySwitchSpec,
+  options?: { readonly budget?: Partial<SearchBudget> },
+): StrategySwitchReport {
+  return runStrategySwitch(spec, options);
+}
+
+export { normalizeStrategySwitch };
 
 function verifyWorld(world: NormalizedWorld, options?: VerifyOptions): VerificationReport {
   const budget = resolveBudget(options?.budget);

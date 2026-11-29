@@ -8,12 +8,12 @@
  *   report.availability.status;  // "holds" | "violated" | "undetermined"
  */
 
-export { verify, createVerifier, PolicyModelError } from "./verify.ts";
+export { verify, createVerifier, PolicyModelError, verifyStrategySwitch, normalizeStrategySwitch } from "./verify.ts";
 export { normalizeWorld } from "./model.ts";
 export type { NormalizedWorld } from "./model.ts";
 export { checkIntersection } from "./intersection.ts";
 export { checkAvailability } from "./availability.ts";
-export { formatReport } from "./report.ts";
+export { formatReport, formatStrategySwitchReport } from "./report.ts";
 export { binomial, combinations } from "./combinatorics.ts";
 export {
   maximalFailures,
@@ -34,6 +34,8 @@ export type {
   FailureBudget,
   FailureSet,
   IntersectionDetail,
+  MixDirection,
+  MixVerdict,
   PropertyResult,
   PropertyStatus,
   QuorumKind,
@@ -42,6 +44,11 @@ export type {
   ReplicaId,
   Slack,
   SearchBudget,
+  StrategyChecks,
+  StrategySwitchReport,
+  StrategySwitchSpec,
+  StrategyVerdict,
+  StrategyWeights,
   TightestSurvivor,
   VerificationReport,
   VerifyOptions,
