@@ -1,10 +1,12 @@
 export { TransactionalLog, txnKey } from './txn-log.ts';
-export type { FenceAppendResult, MarkerAppendResult } from './txn-log.ts';
+export type { CursorAppendResult, FenceAppendResult, MarkerAppendResult } from './txn-log.ts';
 export type {
   AbortMarker,
   CommitMarker,
+  CursorRecord,
   DataRecord,
   FenceRecord,
+  GroupCursorStatus,
   LogRecord,
   PlainDataRecord,
   ReadOptions,

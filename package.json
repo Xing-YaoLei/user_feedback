@@ -8,7 +8,7 @@
     "node": ">=22.6.0"
   },
   "scripts": {
-    "test": "node --test test/txn-log.test.ts test/epoch.test.ts",
+    "test": "node --test test/txn-log.test.ts test/epoch.test.ts test/cursor.test.ts",
     "demo": "node src/demo.ts"
   }
 }

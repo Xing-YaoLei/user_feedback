@@ -1,8 +1,10 @@
 import {
   type AbortMarker,
   type CommitMarker,
+  type CursorRecord,
   type DataRecord,
   type FenceRecord,
+  type GroupCursorStatus,
   type LogRecord,
   type ReadOptions,
   type ReadResult,
@@ -41,6 +43,14 @@ function cloneRecord<T>(record: LogRecord<T>): LogRecord<T> {
       return { kind: record.kind, offset: record.offset, txnId: { ...record.txnId } };
     case 'fence':
       return { kind: 'fence', offset: record.offset, producer: record.producer, epoch: record.epoch };
+    case 'cursor':
+      return {
+        kind: 'cursor',
+        offset: record.offset,
+        txnId: { ...record.txnId },
+        group: record.group,
+        nextOffset: record.nextOffset,
+      };
   }
 }
 
@@ -49,6 +59,8 @@ interface TxnStateInternal {
   state: TxnState;
   firstOffset: number;
   terminalOffset?: number;
+  /** 该事务是否登记过消费组游标更新；为 true 时其已提交可见性要求提交标记被稳定前缀覆盖。 */
+  hasCursorUpdates: boolean;
 }
 
 export interface MarkerAppendResult {
@@ -65,6 +77,22 @@ export interface FenceAppendResult {
   abortedTxns: TxnId[];
 }
 
+/** 消费组游标登记结果。 */
+export interface CursorAppendResult {
+  /** 游标控制记录的 offset。 */
+  offset: number;
+  /** 该事务是否因此首次登记游标更新。 */
+  firstForTxn: boolean;
+}
+
+/** 内部：一条游标更新的登记信息（可见性由其事务终态与稳定前缀共同决定）。 */
+interface CursorUpdateEntry {
+  offset: number;
+  txnId: TxnId;
+  group: string;
+  nextOffset: number;
+}
+
 /**
  * 单分区事务日志视图。
  *
@@ -79,6 +107,8 @@ export class TransactionalLog<T = unknown> {
   private readonly txns = new Map<string, TxnStateInternal>();
   /** producer -> 当前（最高）代次。 */
   private readonly producerEpoch = new Map<string, number>();
+  /** 已登记的全部消费组游标更新，按登记顺序。 */
+  private readonly cursorUpdates: CursorUpdateEntry[] = [];
 
   // ---------------------------------------------------------------------------
   // 追加写入
@@ -112,6 +142,7 @@ export class TransactionalLog<T = unknown> {
         txnId: { ...txnId },
         state: 'pending',
         firstOffset: offset,
+        hasCursorUpdates: false,
       });
     }
     return offset;
@@ -144,6 +175,27 @@ export class TransactionalLog<T = unknown> {
   /** 追加中止标记。相同终态可重复应用（幂等）；冲突终态拒绝。 */
   appendAbort(txnId: TxnId): MarkerAppendResult {
     return this.appendTerminal(txnId, 'abort');
+  }
+
+  /**
+   * 在事务内登记一条消费组游标更新，作为日志控制记录参与重放。
+   *
+   * 游标更新不立即生效：它是否生效由该事务的提交标记决定。
+   * - 事务必须存在且仍为 pending，否则拒绝（已终结抛 TransactionAlreadyFinalizedError，
+   *   不存在抛 TransactionNotFoundError，代次陈旧抛 StaleEpochError）。
+   * - 同一次提交里，事务数据、游标更新、提交标记一起被稳定前缀覆盖后才一起可见；
+   *   同组的可见位置只前进，且只取已提交可见更新中的最大值。
+   * - 事务中止或被代次栅栏作废时，其游标更新一并作废。
+   *
+   * @param txnId 游标更新所属的事务身份。
+   * @param group 消费组。
+   * @param nextOffset 该组提交后的下一消费位置。
+   */
+  appendCursorUpdate(txnId: TxnId, group: string, nextOffset: number): CursorAppendResult {
+    this.checkEpoch(txnId);
+    this.assertGroupName(group);
+    this.assertOffset(nextOffset);
+    return this.registerCursorRecord(txnId, group, nextOffset);
   }
 
   // ---------------------------------------------------------------------------
@@ -180,15 +232,18 @@ export class TransactionalLog<T = unknown> {
 
   /**
    * read_committed：只返回普通数据与已提交事务的数据。
-   * 可读边界 = 最早未决事务首条数据的位置；没有未决事务时边界即日志末尾。
+   * 可读边界 = 同时覆盖“事务数据 + 游标更新 + 提交标记”的稳定前缀末尾：
+   * 未决事务首条数据位置，以及登记过游标更新但提交标记尚未被前缀覆盖的已提交事务
+   * 首条数据位置，取最小值；没有约束时边界即日志末尾。
    * - 已中止事务数据与控制记录：跳过不返回，但推进扫描位置（允许空数据但推进）。
    * - 请求位置 >= 边界：保持原位置，wait=true，绝不替调用方越过未决事务障碍。
+   * - 带游标更新的事务：其数据不会在提交标记进入稳定前缀之前单独可见。
    */
   readCommitted(offset: number, options: ReadOptions = {}): ReadResult<T> {
     this.assertOffset(offset);
     const maxRecords = this.normalizeMaxRecords(options.maxRecords);
 
-    const highWatermark = this.committedHighWatermark();
+    const highWatermark = this.stablePrefixEnd();
     if (offset >= highWatermark) {
       // 越过/抵达当前可读边界：不能推进，调用方等待。
       return { records: [], nextOffset: offset, wait: true };
@@ -224,6 +279,8 @@ export class TransactionalLog<T = unknown> {
   /**
    * 当前 read_committed 可读边界（LSO）。
    * 所有未决事务首条数据 offset 的最小值；无未决事务时等于日志末尾 offset。
+   * 登记过游标更新的已提交事务同样受此边界约束：其数据、游标更新与提交标记
+   * 必须被同一个稳定前缀覆盖。
    */
   committedHighWatermark(): number {
     let watermark = this.records.length;
@@ -233,6 +290,77 @@ export class TransactionalLog<T = unknown> {
       }
     }
     return watermark;
+  }
+
+  /**
+   * 稳定前缀末尾（不含）：读取该位置之前的记录时，所有“已提交”的事务都满足
+   * 数据、游标更新与提交标记一起被覆盖。对登记过游标更新的已提交事务，
+   * 前缀必须同时覆盖其提交标记；否则把它（连同其数据与游标更新）视作不可见。
+   *
+   * 结果取所有未决事务首条数据位置与“登记游标更新且提交标记仍在前缀之外”的
+   * 已提交事务首条数据位置的最小值；无约束时等于日志末尾。
+   *
+   * 收窄一处分区可能使别的已提交事务的提交标记也暴露在前缀之外，因此需要
+   * 迭代到不动点，结果与事务的登记顺序无关。
+   */
+  stablePrefixEnd(): number {
+    let watermark = this.committedHighWatermark();
+    let narrowed = true;
+    while (narrowed) {
+      narrowed = false;
+      for (const state of this.txns.values()) {
+        if (state.state !== 'committed' || !state.hasCursorUpdates) continue;
+        const markerOffset = state.terminalOffset ?? this.records.length;
+        // 提交标记必须严格落在稳定前缀之内（即 markerOffset < watermark）；
+        // 若 markerOffset >= watermark，则本次提交的提交标记尚未被覆盖。
+        if (state.firstOffset < watermark && markerOffset >= watermark) {
+          watermark = state.firstOffset;
+          narrowed = true;
+        }
+      }
+    }
+    return watermark;
+  }
+
+  /** 查询某消费组当前可见的已提交下一消费位置（稳定前缀内同组更新的最大值）。 */
+  getGroupCursor(group: string): GroupCursorStatus {
+    this.assertGroupName(group);
+    const boundary = this.stablePrefixEnd();
+
+    let committedOffset = 0;
+    let pendingUpdates = 0;
+    let awaitingBoundary = 0;
+    let discardedUpdates = 0;
+
+    for (const update of this.cursorUpdates) {
+      if (update.group !== group) continue;
+      const state = this.txns.get(txnKey(update.txnId));
+      if (state === undefined) continue; // 不会再出现：登记时事务必然存在。
+
+      if (state.state === 'aborted') {
+        // 中止或旧代次栅栏作废：游标更新一并作废。
+        discardedUpdates += 1;
+        continue;
+      }
+      if (state.state === 'pending') {
+        pendingUpdates += 1;
+        continue;
+      }
+
+      // 已提交：要求数据、游标更新与提交标记同时被稳定前缀覆盖。
+      const visible =
+        update.offset < boundary &&
+        state.firstOffset < boundary &&
+        (state.terminalOffset ?? this.records.length) < boundary;
+      if (!visible) {
+        awaitingBoundary += 1;
+        continue;
+      }
+      // 同组可见位置只前进。
+      if (update.nextOffset > committedOffset) committedOffset = update.nextOffset;
+    }
+
+    return { group, committedOffset, pendingUpdates, awaitingBoundary, discardedUpdates };
   }
 
   // ---------------------------------------------------------------------------
@@ -285,6 +413,39 @@ export class TransactionalLog<T = unknown> {
     record.offset = this.records.length;
     this.records.push(record);
     return record.offset;
+  }
+
+  /** 校验 + 写入一条游标控制记录，并把该更新登记进组的可见性索引。 */
+  private registerCursorRecord(
+    txnId: TxnId,
+    group: string,
+    nextOffset: number,
+  ): CursorAppendResult {
+    const state = this.txns.get(txnKey(txnId));
+    if (state === undefined) {
+      throw new TransactionNotFoundError(
+        `cannot register cursor update for unknown transaction ${txnKey(txnId)}; it never wrote data`,
+      );
+    }
+    if (state.state !== 'pending') {
+      throw new TransactionAlreadyFinalizedError(
+        `transaction ${txnKey(txnId)} is already ${state.state}; cannot register cursor update`,
+      );
+    }
+
+    const record: CursorRecord = {
+      kind: 'cursor',
+      offset: -1,
+      txnId: { ...txnId },
+      group,
+      nextOffset,
+    };
+    const offset = this.appendRecord(record);
+
+    const firstForTxn = !state.hasCursorUpdates;
+    state.hasCursorUpdates = true;
+    this.cursorUpdates.push({ offset, txnId: { ...txnId }, group, nextOffset });
+    return { offset, firstForTxn };
   }
 
   /** 代次守卫：旧代次消息拒绝；更高代次先隐式栅栏并中止旧代次未决事务。 */
@@ -375,6 +536,7 @@ export class TransactionalLog<T = unknown> {
             txnId: { ...record.txnId },
             state: 'pending',
             firstOffset: offset,
+            hasCursorUpdates: false,
           });
         }
         return;
@@ -398,6 +560,15 @@ export class TransactionalLog<T = unknown> {
         }
         return;
       }
+      case 'cursor': {
+        const result = this.registerCursorRecord(record.txnId, record.group, record.nextOffset);
+        if (result.offset !== record.offset) {
+          throw new TxnLogError(
+            `replay: cursor offset mismatch (expected ${record.offset}, got ${result.offset})`,
+          );
+        }
+        return;
+      }
     }
   }
 
@@ -414,6 +585,12 @@ export class TransactionalLog<T = unknown> {
   private assertOffset(offset: number): void {
     if (typeof offset !== 'number' || !Number.isInteger(offset) || offset < 0) {
       throw new InvalidOffsetError(`offset must be a non-negative integer, got ${String(offset)}`);
+    }
+  }
+
+  private assertGroupName(group: string): void {
+    if (typeof group !== 'string' || group.length === 0) {
+      throw new InvalidArgumentError(`group must be a non-empty string, got ${String(group)}`);
     }
   }
 

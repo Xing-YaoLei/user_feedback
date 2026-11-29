@@ -38,6 +38,39 @@ function main(): void {
   for (const record of log.snapshot()) {
     console.log(record.offset, record);
   }
+
+  cursorDemo();
+}
+
+/**
+ * 消费组游标场景：先写的事务已经收到提交标记，但后续事务卡住稳定边界——
+ * 读者既看不到它的数据，也不能单独推进组游标；边界放开后两者一起生效。
+ */
+function cursorDemo(): void {
+  console.log('\n\n=== 消费组游标：两份事实一起生效 ===');
+  const log = new TransactionalLog<string>();
+
+  const early: TxnId = { producer: 'p1', epoch: 0, txnId: 'EARLY' };
+  const late: TxnId = { producer: 'p1', epoch: 0, txnId: 'LATE' };
+
+  log.appendData('early', early); // offset 1（offset 0 是隐式栅栏）
+  log.appendCursorUpdate(early, 'g1', 4); // offset 2
+  log.appendData('late', late); // offset 3：卡住稳定边界
+  log.appendCommit(early); // offset 4：early 先收到提交标记
+
+  console.log('--- early 已收到提交标记，但 late 仍未决 ---');
+  console.log('stablePrefixEnd =', log.stablePrefixEnd());
+  console.log('read_committed(0) =', JSON.stringify(log.readCommitted(0)));
+
+  log.appendCommit(late); // offset 5：边界放开
+
+  console.log('\n--- late 提交后边界放开 ---');
+  console.log('stablePrefixEnd =', log.stablePrefixEnd());
+  console.log('read_committed(0) =', JSON.stringify(log.readCommitted(0).records.map((r) => r.payload)));
+  console.log('getGroupCursor("g1") =', JSON.stringify(log.getGroupCursor('g1')));
+
+  const replayed = TransactionalLog.replay(log.snapshot());
+  console.log('重放后 getGroupCursor("g1") =', JSON.stringify(replayed.getGroupCursor('g1')));
 }
 
 main();

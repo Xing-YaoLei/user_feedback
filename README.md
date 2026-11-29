@@ -32,6 +32,7 @@
 | `commit`  | 事务提交标记 | 否（控制记录） |
 | `abort`   | 事务中止标记 | 否（控制记录） |
 | `fence`   | 生产者代次栅栏 | 否（控制记录） |
+| `cursor`  | 事务内登记的消费组游标更新 | 否（控制记录） |
 
 控制记录不返回给消费者，但**仍计入扫描位置**（游标会越过它们）。
 
@@ -47,12 +48,31 @@
 ### `readCommitted(offset, options?)`
 
 - 只返回普通数据与**已提交**事务的数据；已中止事务的数据跳过。
-- 可读边界（LSO）= 所有未决事务首条数据 offset 的最小值；没有未决事务时边界即日志末尾。
+- 稳定前缀末尾（可读边界）= 同时覆盖“事务数据 + 游标更新 + 提交标记”的位置：
+  取所有未决事务首条数据 offset，以及**登记过游标更新、但提交标记尚未被前缀覆盖的已提交事务**
+  首条数据 offset 的最小值；没有约束时边界即日志末尾。
 - **请求位置 ≥ 边界时保持原位置不动并返回 `wait: true`**，日志不替调用方跳过未决事务障碍；
   待事务终结、边界推进后，调用方从同一位置继续即可顺序读到新放开的数据。
 - 允许“返回空数据但推进”：当游标落在已确定中止的数据或控制记录上时，这些记录不返回，
   但 `nextOffset` 会向前推进。
 - `maxRecords` 可选，分页时达到条数上限即返回（`wait: false`），下次从 `nextOffset` 继续。
+
+### 消费组游标
+
+- `appendCursorUpdate(txnId, group, nextOffset)`：在事务内登记一条游标更新，作为 `cursor`
+  控制记录参与重放，不返回给消费者但计入扫描位置。
+  - 事务必须存在且仍为 pending：不存在抛 `TransactionNotFoundError`，已终结抛
+    `TransactionAlreadyFinalizedError`，代次陈旧抛 `StaleEpochError`。
+  - 游标更新是否生效由该事务的提交标记决定：事务提交后，只有其数据、游标更新与提交标记
+    **一起被同一个稳定前缀覆盖**时，游标才可见；事务中止或被代次栅栏作废时一并作废。
+  - **同组可见位置只前进**：取历史可见更新中的最大值，绝不回退。
+- `getGroupCursor(group)`：返回 `{ group, committedOffset, pendingUpdates, awaitingBoundary,
+  discardedUpdates }`。`committedOffset` 是稳定前缀内可见的已提交下一消费位置（从未登记时为 0）；
+  `pendingUpdates` 为所属事务仍未决的更新数；`awaitingBoundary` 为所属事务已提交、但提交标记
+  尚未进入稳定前缀的更新数；`discardedUpdates` 为随中止/旧代次栅栏作废的更新数。
+- **两份事实一起生效**：先写的事务即使先收到提交标记，只要后续有事务卡住稳定边界，读者既
+  看不到它的数据，也不能单独推进组游标；边界放开后两者一起变为可见，且用相同日志重放得到
+  相同游标。
 
 ### 题目场景
 
@@ -69,6 +89,8 @@ read_committed 停在 A 的首条数据前等待。A 中止后边界放开，从
   - **冲突终态拒绝**：已提交再中止、已中止再提交均抛 `ConflictTerminalError`。
   - 对从未写过数据的事务终结抛 `TransactionNotFoundError`。
 - **向已终结事务追加数据**抛 `TransactionAlreadyFinalizedError`。
+- **游标更新只能登记在未决事务内**；已终结事务登记游标更新同样抛
+  `TransactionAlreadyFinalizedError`，未知事务抛 `TransactionNotFoundError`。
 
 ## 生产者代次（epoch）
 
@@ -82,15 +104,16 @@ read_committed 停在 A 的首条数据前等待。A 中止后边界放开，从
 
 ## 持久化与重放
 
-- `snapshot()` 返回含控制记录在内的完整日志深拷贝；`TransactionalLog.replay(records)`
+- `snapshot()` 返回含控制记录（含 `cursor`）在内的完整日志深拷贝；`TransactionalLog.replay(records)`
   可从记录序列重放出等价日志（要求 offset 从 0 连续，否则抛 `InvalidOffsetError`）。
-- 测试中包含重放等价性断言：重放前后水位、事务状态、两种读取结果完全一致。
+- 测试中包含重放等价性断言：重放前后水位、事务状态、组游标、两种读取结果完全一致；
+  相同日志重放得到相同的稳定前缀与组游标。
 
 ## 目录结构
 
 ```
 src/
-  types.ts      事务身份、日志记录、读取结果等类型
+  types.ts      事务身份、日志记录、读取结果、组游标状态等类型
   errors.ts     分层错误类型
   txn-log.ts    TransactionalLog 核心实现
   index.ts      模块入口
@@ -98,6 +121,7 @@ src/
 test/
   txn-log.test.ts  读取/终态/重放语义（16 个用例）
   epoch.test.ts    代次栅栏专题（8 个用例）
+  cursor.test.ts   消费组游标 / 稳定前缀专题（11 个用例）
 package.json    npm test / npm run demo
 tsconfig.json   仅用于编辑器类型检查（noEmit，代码由 Node 原生擦除类型运行）
 ```

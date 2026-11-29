@@ -34,6 +34,23 @@ export interface ReadResult<T = unknown> {
   wait: boolean;
 }
 
+/**
+ * 消费组游标的查询结果。
+ * 游标更新登记在事务内，只有“所属事务已提交、且其数据与提交标记同时被稳定前缀覆盖”
+ * 时才计入 committedOffset；同组的可见位置只前进（取历史可见更新的最大值）。
+ */
+export interface GroupCursorStatus {
+  group: string;
+  /** 稳定前缀内可见的已提交下一消费位置；该组从未登记过游标时为 0。 */
+  committedOffset: number;
+  /** 已登记但所属事务尚未终结（仍为 pending）的游标更新数。 */
+  pendingUpdates: number;
+  /** 所属事务已提交，但提交标记尚未被稳定前缀覆盖、暂时不可见的游标更新数。 */
+  awaitingBoundary: number;
+  /** 随事务中止或被生产者代次栅栏作废的游标更新数。 */
+  discardedUpdates: number;
+}
+
 export type TxnState = 'pending' | 'committed' | 'aborted';
 
 export interface TxnStatus {
@@ -83,9 +100,25 @@ export interface FenceRecord {
   epoch: number;
 }
 
+/**
+ * 消费组游标更新：日志控制记录，不返回给消费者，但计入扫描位置。
+ * 它属于某个事务（txnId），是否生效由该事务的提交标记决定：
+ * - 事务提交：游标更新与事务数据、提交标记一起被稳定前缀覆盖后生效。
+ * - 事务中止、被代次栅栏作废、或代次陈旧：游标更新一并作废。
+ */
+export interface CursorRecord {
+  kind: 'cursor';
+  offset: number;
+  txnId: TxnId;
+  group: string;
+  /** 该消费组提交后的下一消费位置。可见的组位置只前进。 */
+  nextOffset: number;
+}
+
 export type LogRecord<T = unknown> =
   | PlainDataRecord<T>
   | TxnDataRecord<T>
   | CommitMarker
   | AbortMarker
-  | FenceRecord;
+  | FenceRecord
+  | CursorRecord;
