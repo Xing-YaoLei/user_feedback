@@ -1,0 +1,12 @@
+{
+  "name": "rendezvous-rule-kernel",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Meeting-point rule kernel for Node.js: atomic multi-channel composition, revocation, and async dispatch.",
+  "main": "src/index.ts",
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "demo": "node examples/basic.ts"
+  }
+}
