@@ -1,0 +1,13 @@
+{
+  "name": "partitioned-message-batcher",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Partition-aware message batching/framing module with byte-exact prefix fitting",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --test test/batcher.test.ts"
+  }
+}

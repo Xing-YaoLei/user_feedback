@@ -1,0 +1,291 @@
+/**
+ * Partitioned message batcher.
+ *
+ * The caller supplies:
+ *  - an async framing/compression adapter (`frameBatch`): payloads -> frame bytes.
+ *    The produced byte length is NOT guaranteed to be monotonic in the record
+ *    count (a wrapper may compress 2 messages into an over-limit frame yet fit
+ *    3 under the limit), so fitting is decided by the adapter's actual bytes.
+ *  - a send adapter (`sendFrame`): frame + callback. The callback may fire
+ *    more than once; only the first invocation settles the batch.
+ *  - `maxRecordsPerBatch`: bound on records per batch (the candidate prefix).
+ *  - `maxFrameBytes`: bound on the final frame size in bytes.
+ *  - `maxBatchWaitMs`: longest batching wait before an unsealed candidate is
+ *    sealed and processed.
+ *
+ * Per round, a bounded prefix of the partition's pending messages is fixed as
+ * the candidate. The longest prefix whose actual frame fits is sent; if no
+ * head-containing candidate fits, only the head fails as `too-large` and the
+ * remaining records are processed. Messages may be cancelled any time before
+ * their batch is handed to the send adapter; cancelled messages never appear
+ * in a frame, and a frame computed while a cancellation landed mid-compression
+ * is discarded and recomputed. Once the transport accepts a batch, each
+ * message resolves `sent` — no recall is promised. Batches of one partition
+ * are sent strictly after the previous batch settles; different partitions
+ * proceed in parallel.
+ */
+
+export type MessageResult =
+  | { readonly status: 'sent'; readonly batchId: number }
+  | { readonly status: 'cancelled' }
+  | { readonly status: 'too-large' }
+  | { readonly status: 'failed'; readonly error: unknown };
+
+export interface MessageHandle {
+  readonly id: number;
+  readonly partition: string;
+  /** Resolves exactly once with this message's own outcome (traceable per message). */
+  readonly result: Promise<MessageResult>;
+  /**
+   * Cancel while the message has not yet been handed to the send adapter.
+   * Returns true when the cancellation took effect.
+   */
+  cancel(): boolean;
+}
+
+export interface BatcherOptions {
+  /** Maximum number of records in one batch (bounds the candidate prefix). */
+  readonly maxRecordsPerBatch: number;
+  /** Maximum allowed size in bytes of the final frame. */
+  readonly maxFrameBytes: number;
+  /** Longest time to assemble a batch before the open candidate is sealed. */
+  readonly maxBatchWaitMs: number;
+  /** Async framing/compression adapter: record payloads -> final frame bytes. */
+  frameBatch(payloads: readonly Uint8Array[]): Promise<Uint8Array>;
+  /** Send adapter. `done` may be invoked repeatedly; only the first call counts. */
+  sendFrame(frame: Uint8Array, done: (err?: unknown) => void): void;
+}
+
+type MsgState =
+  | 'queued' // waiting in the partition queue
+  | 'candidate' // inside the open/sealed candidate, still cancellable
+  | 'sending' // handed to the send adapter, no longer cancellable
+  | 'settled'; // final result delivered
+
+interface Msg {
+  id: number;
+  payload: Uint8Array;
+  state: MsgState;
+  settle: (r: MessageResult) => void;
+}
+
+class PartitionState {
+  queue: Msg[] = [];
+  candidate: Msg[] | null = null; // non-null while the batching window is open
+  timer: ReturnType<typeof setTimeout> | null = null;
+  roundActive = false; // a round (candidate assembly + sends) is in progress
+}
+
+export class PartitionedMessageBatcher {
+  private readonly opts: BatcherOptions;
+  private readonly partitions = new Map<string, PartitionState>();
+  private nextMessageId = 1;
+  private nextBatchId = 1;
+
+  constructor(opts: BatcherOptions) {
+    if (!Number.isInteger(opts.maxRecordsPerBatch) || opts.maxRecordsPerBatch < 1) {
+      throw new RangeError('maxRecordsPerBatch must be a positive integer');
+    }
+    if (!Number.isInteger(opts.maxFrameBytes) || opts.maxFrameBytes < 1) {
+      throw new RangeError('maxFrameBytes must be a positive integer');
+    }
+    if (!(opts.maxBatchWaitMs >= 0)) {
+      throw new RangeError('maxBatchWaitMs must be a non-negative number');
+    }
+    if (typeof opts.frameBatch !== 'function' || typeof opts.sendFrame !== 'function') {
+      throw new TypeError('frameBatch and sendFrame adapters are required');
+    }
+    this.opts = opts;
+  }
+
+  /** Enqueue a message for a partition. Returns a handle with a per-message result promise. */
+  enqueue(partition: string, payload: Uint8Array): MessageHandle {
+    const ps = this.partitionState(partition);
+    let settleFn!: (r: MessageResult) => void;
+    const result = new Promise<MessageResult>((resolve) => {
+      settleFn = resolve;
+    });
+    const msg: Msg = { id: this.nextMessageId++, payload, state: 'queued', settle: settleFn };
+    ps.queue.push(msg);
+    const handle: MessageHandle = {
+      id: msg.id,
+      partition,
+      result,
+      cancel: () => this.cancel(msg),
+    };
+    this.drive(ps);
+    return handle;
+  }
+
+  private cancel(msg: Msg): boolean {
+    // Only cancellable before the batch is handed to the send adapter.
+    if (msg.state === 'queued' || msg.state === 'candidate') {
+      msg.state = 'settled';
+      msg.settle({ status: 'cancelled' });
+      return true;
+    }
+    return false;
+  }
+
+  private partitionState(name: string): PartitionState {
+    let ps = this.partitions.get(name);
+    if (!ps) {
+      ps = new PartitionState();
+      this.partitions.set(name, ps);
+    }
+    return ps;
+  }
+
+  /**
+   * Advance a partition after an enqueue or at the end of a round: join the
+   * open candidate, or start a new round fixing a bounded prefix of the queue.
+   */
+  private drive(ps: PartitionState): void {
+    if (ps.candidate) {
+      this.fillCandidate(ps);
+      if (ps.candidate.length >= this.opts.maxRecordsPerBatch) this.seal(ps);
+      return;
+    }
+    if (ps.roundActive) return;
+    this.compactQueue(ps);
+    if (ps.queue.length === 0) return;
+    ps.roundActive = true;
+    ps.candidate = [];
+    this.fillCandidate(ps);
+    if (ps.candidate.length >= this.opts.maxRecordsPerBatch) {
+      this.seal(ps); // full batch: no need to wait out the batching window
+      return;
+    }
+    ps.timer = setTimeout(() => {
+      ps.timer = null;
+      this.seal(ps); // batching wait expired: seal the unsealed candidate
+    }, this.opts.maxBatchWaitMs);
+    if (typeof ps.timer.unref === 'function') ps.timer.unref();
+  }
+
+  /** Move queued messages into the open candidate, up to the record bound. */
+  private fillCandidate(ps: PartitionState): void {
+    const cand = ps.candidate!;
+    while (cand.length < this.opts.maxRecordsPerBatch) {
+      this.compactQueue(ps);
+      const head = ps.queue.shift();
+      if (!head) break;
+      head.state = 'candidate';
+      cand.push(head);
+    }
+  }
+
+  /** Drop settled (cancelled) messages from the queue front. */
+  private compactQueue(ps: PartitionState): void {
+    while (ps.queue.length > 0 && ps.queue[0].state === 'settled') ps.queue.shift();
+  }
+
+  /** Close the batching window and process the sealed candidate. */
+  private seal(ps: PartitionState): void {
+    if (ps.timer) {
+      clearTimeout(ps.timer);
+      ps.timer = null;
+    }
+    const cand = ps.candidate;
+    ps.candidate = null;
+    if (!cand) return;
+    void this.processCandidate(cand).then(
+      () => {
+        ps.roundActive = false;
+        this.drive(ps);
+      },
+      () => {
+        ps.roundActive = false;
+        this.drive(ps);
+      },
+    );
+  }
+
+  /**
+   * Fit and send the sealed candidate. Within one partition the next batch is
+   * sent only after the previous batch's send has settled (awaited here).
+   */
+  private async processCandidate(candidate: Msg[]): Promise<void> {
+    let msgs = candidate;
+    while (true) {
+      // Cancelled messages never enter a frame.
+      msgs = msgs.filter((m) => m.state === 'candidate');
+      if (msgs.length === 0) return;
+
+      // Choose the longest prefix that fits, judging by the adapter's actual
+      // bytes. Sizes are not monotonic in record count, so a shorter prefix
+      // may fit where a longer one does not and vice versa; never truncate at
+      // the first over-limit result while growing.
+      let chosen: Msg[] | null = null;
+      let chosenFrame: Uint8Array | null = null;
+      let cancelledDuringFit = false;
+      for (let len = msgs.length; len >= 1; len--) {
+        const prefix = msgs.slice(0, len);
+        let frame: Uint8Array;
+        try {
+          frame = await this.opts.frameBatch(prefix.map((m) => m.payload));
+        } catch (err) {
+          this.failAll(msgs, err);
+          return;
+        }
+        // A cancellation landed while the async compression was in flight:
+        // the frame just produced is stale and must not be sent.
+        if (prefix.some((m) => m.state !== 'candidate')) {
+          cancelledDuringFit = true;
+          break;
+        }
+        if (frame.byteLength <= this.opts.maxFrameBytes) {
+          chosen = prefix;
+          chosenFrame = frame;
+          break;
+        }
+      }
+      if (cancelledDuringFit) continue; // recompute with the remaining messages
+
+      if (!chosen) {
+        // No head-containing candidate fits: only the head fails as too large,
+        // subsequent records are still processed.
+        const head = msgs[0];
+        head.state = 'settled';
+        head.settle({ status: 'too-large' });
+        continue;
+      }
+
+      // Handoff point: messages become uncancellable once given to the sender.
+      for (const m of chosen) m.state = 'sending';
+      const batchId = this.nextBatchId++;
+      await this.sendBatch(batchId, chosen, chosenFrame!);
+      msgs = msgs.slice(chosen.length);
+    }
+  }
+
+  private failAll(msgs: Msg[], err: unknown): void {
+    for (const m of msgs) {
+      if (m.state === 'candidate') {
+        m.state = 'settled';
+        m.settle({ status: 'failed', error: err });
+      }
+    }
+  }
+
+  /** Send one frame and settle every message of the batch on the first callback. */
+  private sendBatch(batchId: number, batch: Msg[], frame: Uint8Array): Promise<void> {
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      const done = (err?: unknown) => {
+        if (settled) return; // duplicate callbacks settle only once
+        settled = true;
+        for (const m of batch) {
+          m.state = 'settled';
+          m.settle(err == null ? { status: 'sent', batchId } : { status: 'failed', error: err });
+        }
+        resolve();
+      };
+      try {
+        this.opts.sendFrame(frame, done);
+      } catch (err) {
+        done(err); // synchronous send-adapter crash: fail the batch, keep going
+      }
+    });
+  }
+}
