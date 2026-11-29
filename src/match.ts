@@ -42,3 +42,32 @@ export function matchFilter(filter: string, topic: string): boolean {
   }
   return fLevels.length === tLevels.length;
 }
+
+/**
+ * A shared subscription filter is `$share/<group>/<topic-filter>`. The literal
+ * `$share` prefix is case-sensitive and both `<group>` and `<topic-filter>` must
+ * be non-empty. The group name is a single level (it may not contain `/`, `+`
+ * or `#`); the remainder is validated as an ordinary topic filter.
+ */
+export interface SharedFilterParts {
+  group: string;
+  filter: string;
+}
+
+export function parseSharedFilter(filter: string): SharedFilterParts | null {
+  if (!filter.startsWith('$share/')) return null;
+  const rest = filter.slice('$share/'.length);
+  const slash = rest.indexOf('/');
+  if (slash < 0) return null; // missing topic-filter
+  const group = rest.slice(0, slash);
+  const topicFilter = rest.slice(slash + 1);
+  if (group.length === 0) return null;
+  if (group.includes('+') || group.includes('#')) return null;
+  if (!isValidFilter(topicFilter)) return null;
+  return { group, filter: topicFilter };
+}
+
+/** True when the filter text uses the (case-sensitive) `$share/` prefix. */
+export function isSharedSubscriptionFilter(filter: string): boolean {
+  return filter.startsWith('$share/');
+}

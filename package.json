@@ -2,7 +2,7 @@
   "name": "mqtt5-retained-router",
   "version": "1.0.0",
   "private": true,
-  "description": "MQTT 5 non-shared subscription routing kernel with retained-message semantics",
+  "description": "MQTT 5 subscription routing kernel with retained-message and shared-subscription semantics",
   "type": "module",
   "exports": {
     ".": "./src/router.ts",

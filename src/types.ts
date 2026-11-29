@@ -48,7 +48,52 @@ export interface AdvanceTimeInput {
   seconds: number;
 }
 
-export type RouterInput = PublishInput | SubscribeInput | UnsubscribeInput | AdvanceTimeInput;
+/**
+ * Updates a shared-subscription member's availability and/or receive allowance.
+ *
+ * Members are identified by client ID, independently of their subscriptions:
+ * the state survives unsubscribe/re-subscribe and is part of the snapshot.
+ * `online` defaults to true and `quota` defaults to unlimited when a client
+ * first joins a shared group. Members that are offline or out of quota are
+ * skipped by shared selection; normal subscriptions are unaffected.
+ */
+export interface SharedMemberUpdateInput {
+  type: 'sharedMemberUpdate';
+  clientId: string;
+  /** Omitted leaves the current online flag unchanged. */
+  online?: boolean;
+  /**
+   * Absolute remaining number of shared deliveries this member may still
+   * receive. `null` restores unlimited allowance; omitted leaves it unchanged.
+   */
+  quota?: number | null;
+}
+
+/** Convenience alias: update only a shared member's online flag. */
+export interface SharedMemberOnlineInput {
+  type: 'sharedMemberOnline';
+  clientId: string;
+  online: boolean;
+}
+
+/** Convenience alias: update only a shared member's remaining allowance. */
+export interface SharedMemberQuotaInput {
+  type: 'sharedMemberQuota';
+  clientId: string;
+  quota: number | null;
+}
+
+export type SharedMemberEvent =
+  | SharedMemberUpdateInput
+  | SharedMemberOnlineInput
+  | SharedMemberQuotaInput;
+
+export type RouterInput =
+  | PublishInput
+  | SubscribeInput
+  | UnsubscribeInput
+  | AdvanceTimeInput
+  | SharedMemberEvent;
 
 /**
  * One outbound message for one client. `matchedFilters` explains which of the
@@ -64,6 +109,8 @@ export interface Delivery {
   subscriptionIds: number[];
   matchedFilters: string[];
   source: 'live' | 'retained';
+  /** Shared group that selected this client, when the delivery came from a shared subscription. */
+  sharedGroup?: string;
   /** Remaining Message Expiry Interval (seconds); present only on retained re-deliveries that carry an expiry. */
   expiryIntervalRemaining?: number;
 }
@@ -73,6 +120,22 @@ export interface SubscriptionSnapshot {
   qos: QoS;
   retainAsPublished: boolean;
   subscriptionIds: number[];
+}
+
+/** A shared-group selection cursor, keyed by group name + underlying filter. */
+export interface SharedCursorSnapshot {
+  group: string;
+  filter: string;
+  /** Client ID of the member selected by the most recent round; null before the first. */
+  lastClientId: string | null;
+}
+
+/** Per-client shared-member availability and allowance. */
+export interface SharedMemberSnapshot {
+  clientId: string;
+  online: boolean;
+  /** Remaining shared allowance; null means unlimited. */
+  quota: number | null;
 }
 
 /** JSON-serializable kernel state, usable for crash recovery. */
@@ -89,4 +152,6 @@ export interface RouterSnapshot {
     clientId: string;
     subscriptions: SubscriptionSnapshot[];
   }>;
+  sharedMembers: SharedMemberSnapshot[];
+  sharedCursors: SharedCursorSnapshot[];
 }
