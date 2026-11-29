@@ -1,0 +1,14 @@
+{
+  "name": "reliable-broadcast-kernel",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Byzantine reliable broadcast state kernel for n = 3f + 1 members (TypeScript, Node.js)",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "test": "node --test test/",
+    "demo": "node examples/demo.ts"
+  }
+}
