@@ -1,0 +1,14 @@
+{
+  "name": "mesh-two-choice-router",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Two-choice weighted endpoint router with decaying latency peaks, generations and attempt tokens.",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "test": "node --test test/",
+    "demo": "node src/demo.ts"
+  }
+}
