@@ -1,0 +1,15 @@
+{
+  "name": "view-switch-backfill",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Deterministic view-switch module that backfills old-view multicast gaps before opening a new view.",
+  "type": "module",
+  "scripts": {
+    "start": "node src/demo.ts",
+    "demo": "node src/demo.ts",
+    "test": "node --test --test-reporter=spec test/*.test.ts"
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
+}
