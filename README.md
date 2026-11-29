@@ -12,7 +12,7 @@ verified on Node 26) — no compiler, bundler, or `node_modules` required.
 ## Quick start
 
 ```bash
-npm test        # full suite: 54 tests across 6 files, real search and replay
+npm test        # full suite: 74 tests across 7 files, real search and replay
 npm run demo    # human-readable walkthrough of the main flows
 ```
 
@@ -168,6 +168,56 @@ session.solve();
 - Every result and every progress token binds all offer versions; an old
   solution is never reported as the answer for a new offer set.
 
+## Smooth re-negotiation
+
+When a deployment is already running a feature set and a new offer round
+arrives, `renegotiate` (or `session.renegotiate`) finds the plan that changes
+the running configuration as little as possible. The input supplies the
+**current** feature set and the features **locked** by in-flight sessions; the
+offers always come from the latest published round.
+
+```ts
+const outcome = session.renegotiate({
+  currentFeatures: ['audio', 'video'],
+  lockedFeatures: ['audio'],        // must stay enabled
+});
+```
+
+Admissible plans are ranked in strict priority order:
+
+1. every party accepts the plan **and no locked capability is lost** (plans
+   that drop a lock are filtered out first);
+2. minimum churn — fewest `added + removed` features against the current set;
+3. maximum total benefit among the minimum-churn plans;
+4. the existing deterministic order (smallest ascending feature list, then
+   smallest common protocol).
+
+A higher-benefit candidate that would delete an in-use locked capability is
+therefore rejected even though plain `negotiate` would prefer it. Outcomes:
+
+- `status: 'success'` — the chosen plan plus `addedFeatures`,
+  `removedFeatures`, `retainedFeatures` and `changeCount`;
+- `status: 'conflict'` — a new offer makes a lock impossible
+  (`reason: 'locked-feature-unavailable'`), the parties no longer share a
+  protocol (`'protocol-conflict'`), or the rules admit no plan
+  (`'unsatisfiable'`). The minimal `core` names the exact constraints
+  responsible and each member has a satisfiable removal witness;
+- `status: 'undetermined'` — the step budget was exhausted; `progress` is a
+  JSON-serializable continuation token.
+
+The continuation token is bound to the **offer snapshot, the current set and
+the locks**. Reusing it after changing any of those — for example re-solving
+with an old token after only the current plan changed — raises
+`StaleProgressError`; pass `staleProgress: 'restart'` to discard it and solve
+the current input from scratch.
+
+```ts
+let outcome = session.renegotiate(input, { maxSteps: 50 });
+while (outcome.status === 'undetermined') {
+  outcome = session.renegotiate(input, { maxSteps: 50, resume: outcome.progress });
+}
+```
+
 ## Determinism
 
 1. Maximize `totalBenefit`.
@@ -189,11 +239,15 @@ the result. Inputs are never mutated.
   Decisions are ordered by descending benefit; pruning uses a positive-benefit
   suffix bound that never cuts a possible lexicographic tie. The same file holds
   a resumable SAT engine for core minimization.
-- **Diagnosis** (`src/core.ts`): deletion-based MUS. Starting from all rules of
-  the failing dimension, test each rule's removal; keep it if the remainder
-  becomes satisfiable (recording the witness), drop it otherwise. Because later
-  tests only shrink the set, each recorded witness also satisfies the final
-  core minus that rule.
+- **Minimal cores** (`src/mus.ts`): deletion-based MUS shared by both drivers.
+  Starting from all rules of the failing dimension, test each rule's removal;
+  keep it if the remainder becomes satisfiable (recording the witness), drop it
+  otherwise. Because later tests only shrink the set, each recorded witness
+  also satisfies the final core minus that rule.
+- **Smooth re-negotiation** (`src/renegotiation.ts`): a churn-minimizing
+  branch-and-bound over the same compiled rules, with lock requirements added
+  as individually identifiable constraints and a continuation token bound to
+  the offers, current set and locks.
 - **Reference oracle** (`src/reference.ts`): a deliberately independent
   brute-force enumerator used by tests to confirm optimality, unsatisfiability,
   minimality, and witness validity.
@@ -202,22 +256,25 @@ the result. Inputs are never mutated.
 
 ```
 src/
-  index.ts      public entry point
-  types.ts      data model
-  errors.ts     typed errors
-  normalize.ts  validation + canonical fingerprint
-  eval.ts       two- and three-valued expression evaluation
-  problem.ts    rule compilation, protocol intersection
-  search.ts     resumable optimizer and SAT engines
-  core.ts       driver, MUS, progress serialization, outcome builders
-  session.ts    immutable offers with version enforcement
-  verify.ts     independent result verification
-  reference.ts  exhaustive oracle
-  demo.ts       runnable walkthrough
+  index.ts        public entry point
+  types.ts        data model
+  errors.ts       typed errors
+  normalize.ts    validation + canonical fingerprint
+  eval.ts         two- and three-valued expression evaluation
+  problem.ts      rule compilation, protocol intersection
+  search.ts       resumable optimizer and SAT engines
+  mus.ts          shared deletion-based minimal-core engine
+  core.ts         driver, progress serialization, outcome builders
+  renegotiation.ts smooth re-negotiation: churn-minimizing, lock-aware search
+  session.ts      immutable offers with version enforcement
+  verify.ts       independent result verification
+  reference.ts    exhaustive oracle
+  demo.ts         runnable walkthrough
 test/
   negotiation.test.ts  core behavior + reference agreement
   scenarios.test.ts    cross-service scenarios from the brief
   resume.test.ts       budgets, resume, staleness, replay
+  renegotiation.test.ts smooth re-negotiation, locks, staleness, cross-check
   replay.test.ts       budget sweep vs uninterrupted outcomes
   crosscheck.test.ts   exhaustive random cross-checks
   validation.test.ts   input validation and determinism

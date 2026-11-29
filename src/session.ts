@@ -15,6 +15,9 @@ import type {
   NegotiationOutcome,
   NegotiationParams,
   Offer,
+  RenegotiationInput,
+  RenegotiationOutcome,
+  RenegotiationSolveOptions,
   SolveOptions,
 } from './types.ts';
 import {
@@ -28,6 +31,7 @@ import {
   type NormalizedOffer,
 } from './normalize.ts';
 import { solveNormalized } from './core.ts';
+import { renegotiate } from './renegotiation.ts';
 
 export class NegotiationSession {
   /** Party id -> current normalized offer. */
@@ -107,6 +111,28 @@ export class NegotiationSession {
   solve(options: SolveOptions = {}): NegotiationOutcome {
     const request = normalizeRequest(this.listOffers(), this.benefits);
     return solveNormalized(request, options);
+  }
+
+  /**
+   * Smooth re-negotiation against the latest published offer round.
+   *
+   * `input` carries the currently enabled feature set and the features that
+   * are temporarily locked. Plans dropping a lock are filtered out first; the
+   * remaining plans are ranked by fewest changes against the current set, then
+   * by total benefit, then by the stable deterministic order. A new offer that
+   * makes a lock impossible to keep yields a `conflict` outcome whose core
+   * names the responsible constraints.
+   *
+   * A continuation token is bound to the offers, current set and locks in
+   * effect when it was minted: changing any of them makes a later `renegotiate`
+   * call reject the token with `StaleProgressError` unless
+   * `staleProgress: 'restart'` is set.
+   */
+  renegotiate(
+    input: RenegotiationInput,
+    options: RenegotiationSolveOptions = {},
+  ): RenegotiationOutcome {
+    return renegotiate(this.listOffers(), this.benefits, input, options);
   }
 
   /** Frozen benefits map (copied at construction; not replaceable). */

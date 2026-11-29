@@ -8,8 +8,9 @@
  * if (outcome.status === 'success') console.log(outcome.features);
  */
 
-export { negotiate, solveNormalized, DEFAULT_MAX_STEPS } from './core.ts';
+export { negotiate, solveNormalized, DEFAULT_MAX_STEPS, buildSuccessOutcome } from './core.ts';
 export { NegotiationSession } from './session.ts';
+export { renegotiate, normalizeRenegotiationInput } from './renegotiation.ts';
 export {
   NegotiationInputError,
   OfferVersionConflictError,

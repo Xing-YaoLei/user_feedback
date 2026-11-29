@@ -27,12 +27,10 @@ import type {
   NegotiationUndetermined,
   Offer,
   PartyCertificate,
-  ProtocolVersion,
   RemovalWitness,
   SearchProgress,
   SearchSummary,
   SolveOptions,
-  Witness,
 } from './types.ts';
 import { evaluate } from './eval.ts';
 import {
@@ -46,14 +44,18 @@ import {
 import { normalizeRequest, type NormalizedRequest } from './normalize.ts';
 import {
   advanceOptimize,
-  advanceSat,
   buildSpace,
   createOptimizeState,
-  createSatState,
-  selectedFeatures,
   type OptimizeState,
-  type SatState,
 } from './search.ts';
+import {
+  createMus,
+  stepMus,
+  serializeMus,
+  restoreMus,
+  finishedCoreIds,
+  type MusState,
+} from './mus.ts';
 import {
   InvalidProgressError,
   NegotiationInputError,
@@ -113,7 +115,7 @@ export function solveNormalized(
         continue;
       }
       if (optimize.bestFeatures !== null) {
-        return buildSuccess(problem, optimize.bestFeatures, optimize.bestBenefit ?? 0, {
+        return buildSuccessOutcome(problem, optimize.bestFeatures, optimize.bestBenefit ?? 0, {
           explored: state.explored,
           exhaustedBudget: false,
           resumed,
@@ -165,33 +167,12 @@ function normalizeBudget(maxSteps: number | undefined): number {
 /* -------------------------------------------------------------------------- */
 
 type Phase = 'optimize' | 'core';
-type Dimension = 'protocol' | 'feature';
 
 interface DriverState {
   phase: Phase;
   explored: number;
   optimize: OptimizeState | null;
   mus: MusState | null;
-}
-
-interface PendingCheck {
-  readonly subset: readonly string[];
-  readonly testedId: string;
-  readonly protocolVersion: ProtocolVersion | null;
-  readonly sat: SatState | null;
-  readonly satisfiable: boolean | null;
-  readonly witness: Witness | null;
-}
-
-interface MusState {
-  readonly dimension: Dimension;
-  readonly ruleOrder: readonly string[];
-  current: Set<string>;
-  cursor: number;
-  readonly witnesses: Map<string, Witness>;
-  check: PendingCheck | null;
-  done: boolean;
-  core: string[] | null;
 }
 
 function initialState(problem: Problem): DriverState {
@@ -213,145 +194,6 @@ function initialState(problem: Problem): DriverState {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Minimal unsatisfiable core (deletion based)                                */
-/* -------------------------------------------------------------------------- */
-
-function createMus(problem: Problem, dimension: Dimension): MusState {
-  const ruleOrder = (
-    dimension === 'protocol'
-      ? problem.protocolRules.map((rule) => rule.id)
-      : problem.featureRules.map((rule) => rule.id)
-  )
-    .slice()
-    .sort();
-  return {
-    dimension,
-    ruleOrder,
-    current: new Set(ruleOrder),
-    cursor: 0,
-    witnesses: new Map(),
-    check: null,
-    done: false,
-    core: null,
-  };
-}
-
-/**
- * Advance the deletion loop by one budgeted unit, returning nodes consumed.
- *
- * Invariant: `current` starts as the full dimension and is always
- * unsatisfiable. For each candidate id, test `current \ {id}`:
- *  - satisfiable  -> id is necessary; keep it and remember a witness,
- *  - unsatisfiable -> id is redundant; drop it.
- * Later test sets only shrink, so a witness for a larger satisfiable set also
- * satisfies the final core minus that constraint.
- */
-function stepMus(problem: Problem, mus: MusState): number {
-  if (mus.check !== null) {
-    return advanceCheck(problem, mus);
-  }
-
-  if (mus.cursor < mus.ruleOrder.length) {
-    const testedId = mus.ruleOrder[mus.cursor];
-    if (!mus.current.has(testedId)) {
-      mus.cursor += 1;
-      return 0;
-    }
-    const subset = mus.ruleOrder.filter((id) => id !== testedId && mus.current.has(id));
-    mus.check = startCheck(problem, mus.dimension, subset, testedId);
-    return 1;
-  }
-
-  mus.done = true;
-  mus.core = mus.ruleOrder.filter((id) => mus.current.has(id));
-  return 1;
-}
-
-function advanceCheck(problem: Problem, mus: MusState): number {
-  const pending = mus.check!;
-  if (pending.satisfiable !== null) {
-    applyCheck(mus);
-    return 0;
-  }
-  const sat = pending.sat;
-  if (sat === null) {
-    mus.check = { ...pending, satisfiable: false, witness: null };
-    return 0;
-  }
-  const verdict = advanceSat(sat);
-  if (verdict === 'found') {
-    mus.check = {
-      ...pending,
-      satisfiable: true,
-      witness: {
-        protocolVersion: pending.protocolVersion!,
-        features: selectedFeatures(problem, sat.foundMask ?? 0n),
-      },
-    };
-  } else if (verdict === 'unsat') {
-    mus.check = { ...pending, satisfiable: false, witness: null };
-  }
-  return 1;
-}
-
-function startCheck(
-  problem: Problem,
-  dimension: Dimension,
-  subset: readonly string[],
-  testedId: string,
-): PendingCheck {
-  const protocols = commonProtocols(problem, new Set(subset));
-
-  if (dimension === 'protocol') {
-    if (protocols.length === 0) {
-      return {
-        subset,
-        testedId,
-        protocolVersion: null,
-        sat: null,
-        satisfiable: false,
-        witness: null,
-      };
-    }
-    return {
-      subset,
-      testedId,
-      protocolVersion: protocols[0],
-      sat: null,
-      satisfiable: true,
-      witness: { protocolVersion: protocols[0], features: [] },
-    };
-  }
-
-  const globalProtocols = commonProtocols(problem, new Set(problem.ruleIds));
-  if (globalProtocols.length === 0) {
-    throw new Error('Feature core requested although no common protocol exists.');
-  }
-  return {
-    subset,
-    testedId,
-    protocolVersion: globalProtocols[0],
-    sat: createSatState(buildSpace(problem, new Set(subset), problem.request.featureUniverse)),
-    satisfiable: null,
-    witness: null,
-  };
-}
-
-function applyCheck(mus: MusState): void {
-  const check = mus.check;
-  if (check === null || check.satisfiable === null) {
-    throw new Error('applyCheck called before the check was resolved.');
-  }
-  if (check.satisfiable) {
-    mus.witnesses.set(check.testedId, check.witness!);
-  } else {
-    mus.current.delete(check.testedId);
-  }
-  mus.cursor += 1;
-  mus.check = null;
-}
-
-/* -------------------------------------------------------------------------- */
 /* Outcome construction                                                       */
 /* -------------------------------------------------------------------------- */
 
@@ -362,7 +204,7 @@ function binding(problem: Problem) {
   };
 }
 
-function buildSuccess(
+export function buildSuccessOutcome(
   problem: Problem,
   features: readonly FeatureId[],
   totalBenefit: number,
@@ -443,10 +285,7 @@ function buildUnsat(
   mus: MusState,
   search: SearchSummary,
 ): NegotiationUnsatisfiable {
-  const coreIds = mus.core;
-  if (coreIds === null || coreIds.length === 0) {
-    throw new Error('Internal error: unsatisfiable outcome without a core.');
-  }
+  const coreIds = finishedCoreIds(mus);
   const core: CoreConstraint[] = coreIds.map((id) => {
     const rule = problem.ruleById.get(id);
     if (rule === undefined) throw new Error(`Internal error: unknown rule ${id}.`);
@@ -508,45 +347,7 @@ function serializeProgress(problem: Problem, state: DriverState): SearchProgress
             bestBenefit: optimize.bestBenefit,
             complete: optimize.done,
           },
-    mus:
-      mus === null
-        ? null
-        : {
-            dimension: mus.dimension,
-            ruleOrder: [...mus.ruleOrder],
-            currentIds: mus.ruleOrder.filter((id) => mus.current.has(id)),
-            cursor: mus.cursor,
-            witnesses: [...mus.witnesses.entries()]
-              .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-              .map(([removedConstraintId, witness]) => ({ removedConstraintId, witness })),
-            check:
-              mus.check === null
-                ? null
-                : {
-                    subsetIds: [...mus.check.subset],
-                    testedId: mus.check.testedId,
-                    protocolVersion: mus.check.protocolVersion,
-                    sat:
-                      mus.check.sat === null
-                        ? null
-                        : {
-                            stack: mus.check.sat.stack.map((frame) => ({
-                              depth: frame.depth,
-                              mask: maskToString(frame.mask),
-                              branch: frame.branch,
-                            })),
-                            foundFeatures:
-                              mus.check.sat.foundMask === null
-                                ? null
-                                : selectedFeatures(problem, mus.check.sat.foundMask),
-                            complete: mus.check.sat.done,
-                          },
-                    satisfiable: mus.check.satisfiable,
-                    witness: mus.check.witness,
-                  },
-            complete: mus.done,
-            coreIds: mus.core === null ? null : [...mus.core],
-          },
+    mus: mus === null ? null : serializeMus(mus, problem),
   };
 }
 
@@ -579,44 +380,7 @@ function restoreProgress(problem: Problem, progress: SearchProgress): DriverStat
     return { phase: 'optimize', explored: progress.explored, optimize: state, mus: null };
   }
 
-  const serialized = progress.mus!;
-  const mus: MusState = {
-    dimension: serialized.dimension,
-    ruleOrder: [...serialized.ruleOrder],
-    current: new Set(serialized.currentIds),
-    cursor: serialized.cursor,
-    witnesses: new Map(serialized.witnesses.map((w) => [w.removedConstraintId, w.witness])),
-    check: null,
-    done: serialized.complete,
-    core: serialized.coreIds === null ? null : [...serialized.coreIds],
-  };
-
-  if (serialized.check !== null) {
-    const check = serialized.check;
-    let sat: SatState | null = null;
-    if (check.sat !== null) {
-      sat = createSatState(buildSpace(problem, new Set(check.subsetIds), problem.request.featureUniverse));
-      sat.stack.length = 0;
-      for (const frame of check.sat.stack) {
-        sat.stack.push({
-          depth: frame.depth,
-          mask: maskFromString(frame.mask),
-          branch: frame.branch,
-        });
-      }
-      sat.foundMask = null;
-      sat.done = check.sat.complete;
-    }
-    mus.check = {
-      subset: [...check.subsetIds],
-      testedId: check.testedId,
-      protocolVersion: check.protocolVersion,
-      sat,
-      satisfiable: check.satisfiable,
-      witness: check.witness,
-    };
-  }
-
+  const mus = restoreMus(problem, progress.mus!);
   return { phase: 'core', explored: progress.explored, optimize: null, mus };
 }
 
@@ -656,29 +420,9 @@ function validateProgressAgainstProblem(problem: Problem, progress: SearchProgre
     for (const frame of progress.optimize.stack) checkMask(frame.mask, 'optimize frame');
   }
   if (progress.mus !== null) {
-    for (const id of progress.mus.ruleOrder) {
-      if (!problem.ruleById.has(id)) {
-        throw new InvalidProgressError(`Progress references unknown constraint ${JSON.stringify(id)}.`);
-      }
-    }
-    for (const proven of progress.mus.witnesses) {
-      if (!problem.ruleById.has(proven.removedConstraintId)) {
-        throw new InvalidProgressError(
-          `Progress witness references unknown constraint ${JSON.stringify(proven.removedConstraintId)}.`,
-        );
-      }
-    }
-    if (progress.mus.check !== null) {
-      for (const id of progress.mus.check.subsetIds) {
-        if (!problem.ruleById.has(id)) {
-          throw new InvalidProgressError(
-            `Progress check references unknown constraint ${JSON.stringify(id)}.`,
-          );
-        }
-      }
-      if (progress.mus.check.sat !== null) {
-        for (const frame of progress.mus.check.sat.stack) checkMask(frame.mask, 'sat frame');
-      }
+    // Rule-id membership is re-checked while restoring the MUS state.
+    if (progress.mus.check !== null && progress.mus.check.sat !== null) {
+      for (const frame of progress.mus.check.sat.stack) checkMask(frame.mask, 'sat frame');
     }
   }
 }

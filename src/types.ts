@@ -95,6 +95,12 @@ export interface SolveOptions {
   readonly staleProgress?: 'throw' | 'restart';
 }
 
+/** Construction parameters for a stateful `NegotiationSession`. */
+export interface NegotiationParams {
+  readonly offers: readonly Offer[];
+  readonly benefits: Readonly<Record<FeatureId, number>>;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Results                                                                    */
 /* -------------------------------------------------------------------------- */
@@ -269,5 +275,126 @@ export interface SearchProgress {
   readonly explored: number;
   readonly phase: 'optimize' | 'core';
   readonly optimize: OptimizeSearchProgress | null;
+  readonly mus: MusSearchProgress | null;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Smooth renegotiation                                                        */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Inputs for a smooth re-negotiation. Offers always come from the latest
+ * published round (the session's current offers); only the in-use context is
+ * supplied here.
+ */
+export interface RenegotiationInput {
+  /** Feature set currently enabled in the running deployment. */
+  readonly currentFeatures: readonly FeatureId[];
+  /**
+   * Capabilities that are temporarily locked (e.g. pinned by an in-flight
+   * session). Every admissible plan must keep all of them enabled.
+   */
+  readonly lockedFeatures?: readonly FeatureId[];
+}
+
+export interface RenegotiationSolveOptions {
+  /** Maximum number of search nodes for this call. Defaults to 200000. */
+  readonly maxSteps?: number;
+  /** Progress token returned by a previous `undetermined` renegotiation. */
+  readonly resume?: RenegotiationProgress;
+  /**
+   * What to do when `resume` was produced for a different snapshot (different
+   * offers, current set or locks):
+   *  - 'throw' (default): raise `StaleProgressError`;
+   *  - 'restart': discard the stale token and solve the current input fresh.
+   */
+  readonly staleProgress?: 'throw' | 'restart';
+}
+
+/**
+ * Why a renegotiation cannot return an admissible plan.
+ *  - `locked-feature-unavailable`: a lock cannot be kept under the new offers
+ *    (the core names the lock and the rules that break it);
+ *  - `protocol-conflict`: the parties no longer share any protocol version;
+ *  - `unsatisfiable`: the combined rules admit no solution.
+ */
+export type RenegotiationConflictReason =
+  | 'locked-feature-unavailable'
+  | 'protocol-conflict'
+  | 'unsatisfiable';
+
+export type RenegotiationOutcome =
+  | RenegotiationSuccess
+  | RenegotiationConflict
+  | RenegotiationUndetermined;
+
+export interface RenegotiationSuccess extends OfferBinding {
+  readonly status: 'success';
+  readonly protocolVersion: ProtocolVersion;
+  readonly features: readonly FeatureId[];
+  readonly totalBenefit: number;
+  /** Features added relative to the previous current set. */
+  readonly addedFeatures: readonly FeatureId[];
+  /** Features removed relative to the previous current set. */
+  readonly removedFeatures: readonly FeatureId[];
+  /** Features of the previous current set that stay enabled. */
+  readonly retainedFeatures: readonly FeatureId[];
+  /** Symmetric-difference size: `added + removed`. */
+  readonly changeCount: number;
+  readonly featureBenefits: Readonly<Record<FeatureId, number>>;
+  readonly parties: readonly PartyCertificate[];
+  readonly search: SearchSummary;
+}
+
+export interface RenegotiationConflict extends OfferBinding {
+  readonly status: 'conflict';
+  readonly reason: RenegotiationConflictReason;
+  /** Locks that cannot continue under the current offers. */
+  readonly lockedFeatures: readonly FeatureId[];
+  /** Minimal identifiable rules responsible for the conflict. */
+  readonly core: readonly CoreConstraint[];
+  /** Satisfiable witness for `core` minus each individual member. */
+  readonly removalWitnesses: readonly RemovalWitness[];
+  readonly search: SearchSummary;
+}
+
+export interface RenegotiationUndetermined extends OfferBinding {
+  readonly status: 'undetermined';
+  readonly progress: RenegotiationProgress;
+  readonly search: SearchSummary;
+}
+
+export interface RenegotiationOptimizeFrame {
+  readonly depth: number;
+  readonly mask: string;
+  /** 0 = include branch pending, 1 = exclude branch pending, 2 = both done. */
+  readonly nextBranch: 0 | 1 | 2;
+}
+
+export interface RenegotiationOptimizeProgress {
+  readonly stack: readonly RenegotiationOptimizeFrame[];
+  readonly bestFeatures: readonly FeatureId[] | null;
+  readonly bestChangeCount: number | null;
+  readonly bestBenefit: number | null;
+  readonly complete: boolean;
+}
+
+/**
+ * Continuation token for a budgeted renegotiation. It is bound, via
+ * `snapshot`, to the exact offer snapshot *and* the current feature set and
+ * locked features of the request that produced it. Reusing it after any of
+ * those change is rejected as stale.
+ */
+export interface RenegotiationProgress {
+  readonly token: 'capability-negotiation/renegotiation-progress@1';
+  /** Digest over offers + current features + locked features. */
+  readonly snapshot: string;
+  readonly offerVersions: Readonly<Record<string, string>>;
+  readonly currentFeatures: readonly FeatureId[];
+  readonly lockedFeatures: readonly FeatureId[];
+  /** Total nodes explored across every call that produced this token. */
+  readonly explored: number;
+  readonly phase: 'optimize' | 'core';
+  readonly optimize: RenegotiationOptimizeProgress | null;
   readonly mus: MusSearchProgress | null;
 }

@@ -4,7 +4,7 @@
  *   npm run demo
  */
 
-import { negotiate, NegotiationSession } from './index.ts';
+import { negotiate, NegotiationSession, renegotiate } from './index.ts';
 
 function line(title: string): void {
   console.log(`\n=== ${title} ===`);
@@ -141,5 +141,80 @@ line('Offer update and resumable search');
   if (partial.status === 'success') {
     console.log(`resumed ${rounds} times; explored ${partial.search.explored} nodes total`);
     console.log('selected', partial.features.length, 'of', big.length, 'features');
+  }
+}
+
+line('Smooth re-negotiation with locked capabilities');
+{
+  const session = new NegotiationSession({
+    offers: [
+      {
+        partyId: 'media-core',
+        offerVersion: '2026.1',
+        protocolVersions: ['rtp/3'],
+        supportedFeatures: ['audio', 'video', 'hdr'],
+      },
+      {
+        partyId: 'edge-relay',
+        offerVersion: 'edge-7',
+        protocolVersions: ['rtp/3'],
+        supportedFeatures: ['audio', 'video', 'hdr'],
+      },
+    ],
+    benefits: { audio: 1, video: 4, hdr: 9 },
+  });
+
+  // The running deployment enables audio+video; audio is locked in-flight.
+  const stable = session.renegotiate({
+    currentFeatures: ['audio', 'video'],
+    lockedFeatures: ['audio'],
+  });
+  if (stable.status === 'success') {
+    console.log('stable plan   :', stable.features, 'churn', stable.changeCount);
+  }
+
+  // New relay offer drops support for the locked audio capability.
+  session.updateOffer({
+    partyId: 'edge-relay',
+    offerVersion: 'edge-8',
+    protocolVersions: ['rtp/3'],
+    supportedFeatures: ['video', 'hdr'],
+  });
+  const conflict = session.renegotiate({
+    currentFeatures: ['audio', 'video'],
+    lockedFeatures: ['audio'],
+  });
+  if (conflict.status === 'conflict') {
+    console.log('conflict      :', conflict.reason);
+    for (const entry of conflict.core) console.log(`  - [${entry.kind}] ${entry.id}`);
+  }
+
+  // Releasing the lock lets the session settle on a minimum-churn plan.
+  const settled = session.renegotiate({ currentFeatures: ['audio', 'video'] });
+  if (settled.status === 'success') {
+    console.log('settled plan  :', settled.features, 'added', settled.addedFeatures,
+      'removed', settled.removedFeatures, 'churn', settled.changeCount);
+  }
+}
+
+line('Renegotiation continuation token bound to the input snapshot');
+{
+  const features = Array.from({ length: 12 }, (_, i) => `cap${String(i).padStart(2, '0')}`);
+  const offers = [
+    { partyId: 'left', offerVersion: '1', protocolVersions: ['v1'], supportedFeatures: features },
+    { partyId: 'right', offerVersion: '1', protocolVersions: ['v1'], supportedFeatures: features.slice(0, 8) },
+  ];
+  const benefits = Object.fromEntries(features.map((feature) => [feature, 1]));
+  const input = { currentFeatures: features.slice(0, 3), lockedFeatures: [features[1]] };
+
+  let outcome = renegotiate(offers, benefits, input, { maxSteps: 4 });
+  let rounds = 1;
+  while (outcome.status === 'undetermined') {
+    outcome = renegotiate(offers, benefits, input, { maxSteps: 4, resume: outcome.progress });
+    rounds += 1;
+  }
+  if (outcome.status === 'success') {
+    console.log(`resumed ${rounds} times; plan`, outcome.features, 'keeps the lock:',
+      outcome.features.includes(features[1]));
   }
 }
