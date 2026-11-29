@@ -11,6 +11,8 @@ export type {
   DiagnosticKind,
   ErrorEntry,
   ErrorKind,
+  FallbackOptions,
+  FallbackSwitchPredicate,
   Interceptor,
   InterceptorContext,
   NextFn,

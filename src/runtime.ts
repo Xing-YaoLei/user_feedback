@@ -1,6 +1,7 @@
 import { DiagnosticCollector } from './diagnostics.ts';
 import { RequestScope, createAbortError } from './scope.ts';
 import type {
+  FallbackOptions,
   Interceptor,
   InterceptorContext,
   RequestOutcome,
@@ -12,6 +13,11 @@ export interface DispatchOptions extends SpawnOptions {
   id?: string;
   /** 根请求自带的取消信号；外部 abort 会传播给整条作用域树。 */
   signal?: AbortSignal;
+  /**
+   * 备用链配置：主链在写出响应前报出可切换的业务错误时，
+   * 取消主链在途子请求、等待清理退出后，从原请求输入再跑一次备用链。
+   */
+  fallback?: FallbackOptions;
 }
 
 /**
@@ -27,38 +33,70 @@ export class InterceptorRuntime {
   private rootCounter = 0;
   private scopeSeqCounter = 0;
   private readonly roots: RequestScope[] = [];
-  /** 已记录过的对象错误（按引用去重）。 */
-  private readonly seenObjectErrors = new WeakSet<object>();
-  /** 已记录过的原始值错误（按值去重）。 */
-  private readonly seenPrimitiveErrors = new Set<string>();
+  /**
+   * 已记录过的对象错误：按引用去重，但按「尝试命名空间」隔离。
+   *
+   * - 主链尝试共用 `primary` 命名空间：同一异常沿多层 next、跨父子作用域传播只记录一次；
+   * - 备用链尝试使用独立命名空间：即便抛出的是同一个错误对象实例，也必须作为一次新的失败记录。
+   */
+  private readonly seenObjectErrors = new WeakMap<object, Set<string>>();
+  /** 已记录过的原始值错误，同样按命名空间隔离。 */
+  private readonly seenPrimitiveErrors = new Map<string, Set<string>>();
 
   constructor(chain: Interceptor[]) {
     this.chain = [...chain];
   }
 
   /** 由作用域工厂调用：创建子作用域，分配全局稳定的创建序号。 */
-  createScope(parent: RequestScope | null, id: string, chain?: Interceptor[]): RequestScope {
-    const scope = new RequestScope(this, parent, id, this.scopeSeqCounter++, chain ?? this.chain);
+  createScope(
+    parent: RequestScope | null,
+    id: string,
+    chain?: Interceptor[],
+    fallback?: FallbackOptions | null,
+  ): RequestScope {
+    const scope = new RequestScope(
+      this,
+      parent,
+      id,
+      this.scopeSeqCounter++,
+      chain ?? this.chain,
+      fallback ?? null,
+    );
     return scope;
   }
 
-  /** 标记错误已记录；返回 false 表示同一异常此前已记录过，应跳过。 */
-  markErrorSeen(error: unknown): boolean {
+  /**
+   * 标记错误已记录；返回 false 表示同一异常在该命名空间内此前已记录过，应跳过。
+   *
+   * `namespace` 默认是 `primary`（主链尝试）。备用链尝试必须传自己的命名空间，
+   * 以免复用同一个错误对象实例时被主链的去重状态吞掉。
+   */
+  markErrorSeen(error: unknown, namespace = 'primary'): boolean {
     if (error !== null && (typeof error === 'object' || typeof error === 'function')) {
-      if (this.seenObjectErrors.has(error as object)) return false;
-      this.seenObjectErrors.add(error as object);
+      let seen = this.seenObjectErrors.get(error as object);
+      if (!seen) {
+        seen = new Set();
+        this.seenObjectErrors.set(error as object, seen);
+      }
+      if (seen.has(namespace)) return false;
+      seen.add(namespace);
       return true;
     }
     const key = `${typeof error}:${String(error)}`;
-    if (this.seenPrimitiveErrors.has(key)) return false;
-    this.seenPrimitiveErrors.add(key);
+    let seen = this.seenPrimitiveErrors.get(key);
+    if (!seen) {
+      seen = new Set();
+      this.seenPrimitiveErrors.set(key, seen);
+    }
+    if (seen.has(namespace)) return false;
+    seen.add(namespace);
     return true;
   }
 
   /** 执行一个根请求；失败时 reject，并在 error.outcome 上附带完整结果。 */
   async dispatch(options: DispatchOptions = {}): Promise<RequestOutcome> {
     const id = options.id ?? `root${this.rootCounter++}`;
-    const root = this.createScope(null, id, options.chain ?? this.chain);
+    const root = this.createScope(null, id, options.chain ?? this.chain, options.fallback ?? null);
     this.roots.push(root);
 
     if (options.signal) {

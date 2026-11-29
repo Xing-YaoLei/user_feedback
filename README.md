@@ -7,7 +7,8 @@
 - 通过 `ctx.deferCleanup(fn)` 登记异步清理动作；
 - 通过 `ctx.spawn()` 递归发起经过**同一套拦截器**的子请求；
 - 通过 `ctx.response` 输出响应流；
-- 通过 `ctx.signal` 感知取消，并由 `ctx.reportDiagnostic` 上报迟到事件。
+- 通过 `ctx.signal` 感知取消，并由 `ctx.reportDiagnostic` 上报迟到事件；
+- 在写出响应前报出可降级业务错误时，切换到**备用链**完成同一个请求（见下文「备用链降级」）。
 
 ## 运行环境
 
@@ -53,6 +54,8 @@ npm test
 - 使用 Node 内置测试框架（`node --test`），运行真实断言；
 - 覆盖主场景（两个并发根请求：重入自身、遗漏 await `next`、取消后迟到失败；另一条持续输出响应流）
   与单元语义（重复 next、取消传播、流错误、上下文隔离、错误去重与稳定排序、深层嵌套清理等）；
+- 另覆盖备用链降级场景（`test/fallback.test.ts`）：首块前后同类错误的对照、切换时取消主链子请求、
+  等待清理期间取消、提交判定（首块与空响应）、`canSwitch` 过滤、备用链自身失败等；
 - 断言失败时进程以非零码退出；所有数据均为测试内合成，不访问任何外部服务。
 
 ## 核心语义
@@ -104,8 +107,34 @@ npm test
   均通过诊断入口 `runtime.getDiagnostics()` / `getDiagnosticsFor(requestId)` 报告，
   每条 `DiagnosticEvent` 都带原请求 ID、作用域 ID 与时间戳。
 
-## 目录结构
+### 7. 备用链降级
 
+主处理链在**写出响应之前**报出「允许降级」的业务错误时，可以改用备用链完成同一个请求。
+通过 `dispatch` / `spawn` 的 `fallback` 选项显式配置（子请求也可配置自己的备用链）：
+
+```ts
+await runtime.dispatch({
+  id: 'gateway',
+  init: (ctx) => (ctx.input = incoming),       // 原请求输入
+  fallback: {
+    chain: backupChain,                        // 备用拦截器链
+    canSwitch: (err) => err.name !== 'Fatal',  // 可选：哪些错误允许降级（缺省全部业务错误）
+  },
+});
+```
+
+- **提交判定**：已送出的首块响应、显式正常结束的空响应都算已提交。提交后的错误不再降级，
+  由原响应流（`responseEnded = 'error'` 且 `responseTerminationCount = 1`）或其请求结果结算。
+- **切换顺序**：决定切换时，先取消主链尚在运行的子请求，再等后续任务、子作用域与清理动作全部退出，
+  然后**从原请求输入**启动一次备用链（`attemptCount = 2`，`fallbackUsed = true`）。备用链只跑一次。
+- **等待清理期间取消**：收到取消直接结束请求，不启动备用链。
+- **结果归属**：降级成功时对外只看到备用链的响应与结果；主链的错误（含主链清理错误）归档在
+  `supersededErrors`（不计入 `mainError`/`errors`，不对外结算）。备用链自身失败时只保留其错误。
+- **隔离**：备用链尝试使用独立的错误去重命名空间（复用同一错误对象实例也会被如实记录）；
+  主链迟到的游离回调不能再用父作用域发起子请求（以 `FallbackSealedError` 拒绝并走诊断入口）；
+  主链若已用流错误终结过一条从未送出块的流，备用链会拿到一条干净的新流。
+
+## 目录结构
 ```
 src/
   index.ts            模块公共出口
@@ -117,14 +146,16 @@ src/
 test/
   runtime.test.ts     主场景（两个并发根请求的完整交错/崩溃/取消/清理观察）
   unit.test.ts        单元语义测试
+  fallback.test.ts    备用链降级场景（首块前后对照、切换与取消、提交判定）
   helpers.ts          测试辅助
 ```
 
 ## 主要入口类型
 
 - `new InterceptorRuntime(chain: Interceptor[])`
-- `runtime.dispatch(options?: { id?; signal?; init?; chain? }): Promise<RequestOutcome>`
+- `runtime.dispatch(options?: { id?; signal?; init?; chain?; fallback? }): Promise<RequestOutcome>`
 - `runtime.cancelRoot(requestId, reason?)` / `runtime.cancelAll(reason?)`
 - `runtime.settleAll(): Promise<RequestOutcome[]>`
 - `runtime.getDiagnostics()` / `runtime.getDiagnosticsFor(requestId)`
 - 插件上下文：`ctx.deferCleanup` / `ctx.spawn` / `ctx.response` / `ctx.signal` / `ctx.reportDiagnostic`
+- 备用链配置：`fallback: { chain: Interceptor[]; canSwitch?: (error) => boolean }`（可挂在 `dispatch` 或 `spawn`）

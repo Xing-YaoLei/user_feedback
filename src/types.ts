@@ -65,6 +65,26 @@ export interface DiagnosticEvent {
   at: number;
 }
 
+/** 判定主链报出的错误是否允许切换到备用链（返回 true 表示可以降级）。 */
+export type FallbackSwitchPredicate = (error: unknown) => boolean;
+
+/**
+ * 备用链配置。
+ *
+ * 网关主处理链在写出响应前报出的业务错误若被判定为「可切换」，运行模块会：
+ * 取消主链尚在运行的子请求 → 等待后续任务、子作用域与清理动作退出 →
+ * 从原请求输入启动一次备用链完成同一个请求。
+ *
+ * 一旦响应已提交（首块已送出，或已显式正常结束的空响应），错误不再触发降级，
+ * 而是由原响应流或其请求结果结算。
+ */
+export interface FallbackOptions {
+  /** 备用拦截器链，从原请求输入再执行一次（仅执行一次，不再二次降级）。 */
+  chain: Interceptor[];
+  /** 哪些错误允许降级切换；缺省视为全部业务错误都可切换。 */
+  canSwitch?: FallbackSwitchPredicate;
+}
+
 /** 一个请求（作用域）执行结束后的完整结果。 */
 export interface RequestOutcome {
   requestId: string;
@@ -84,10 +104,19 @@ export interface RequestOutcome {
   responseEnded: 'end' | 'error' | 'destroyed' | null;
   /** 响应终结次数：正确实现下恒为 0 或 1。 */
   responseTerminationCount: number;
-  /** 该作用域内实际执行的清理动作数量（不含被拒绝的迟到登记）。 */
+  /** 该作用域内实际执行的清理动作数量（不含被拒绝的迟到登记；含主链与备用链两次尝试）。 */
   cleanupCount: number;
   /** 作用域创建序号，根请求从 0 开始。 */
   scopeSeq: number;
+  /** 是否实际执行了备用链（主链错误可切换、响应未提交且等待清理期间未取消）。 */
+  fallbackUsed: boolean;
+  /**
+   * 发生降级时被备用链吸收的主链尝试错误（业务错误与主链清理错误，按主链稳定排序）；
+   * 未降级为 null。它们不计入本结果的 mainError/errors，对外只看到备用链的结果。
+   */
+  supersededErrors: ErrorEntry[] | null;
+  /** 本请求实际执行的链路尝试次数：1 表示只跑主链，2 表示主链 + 备用链。 */
+  attemptCount: number;
 }
 
 /** 发起子请求时的可选参数。 */
@@ -98,6 +127,8 @@ export interface SpawnOptions {
   init?: (ctx: InterceptorContext) => void | Promise<void>;
   /** 覆盖默认链路（测试或特殊场景使用）。 */
   chain?: Interceptor[];
+  /** 子请求自己的备用链配置。 */
+  fallback?: FallbackOptions;
 }
 
 /**
