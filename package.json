@@ -1,0 +1,14 @@
+{
+  "name": "paginated-rpc-iterator",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Prefetching, crash-resumable paginated RPC iterator for Node.js (TypeScript, no build step)",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node examples/demo.ts",
+    "test": "node --test test/iterator.test.ts"
+  }
+}
