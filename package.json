@@ -1,0 +1,13 @@
+{
+  "name": "protobuf-wire-length-analyzer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Protobuf 风格规范线长精确分析与构造计划生成（TypeScript，零依赖）",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.ts"
+  }
+}
