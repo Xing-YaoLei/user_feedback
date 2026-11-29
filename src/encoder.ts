@@ -49,10 +49,21 @@ export type CompressorFactory = (coding: string, context: CompressorContext) => 
 export interface EncoderOptions {
   /** Codings the gateway can produce, in preference order. Default: `['gzip', 'br']`. */
   codings?: readonly string[];
-  /** Buffer cap for the source and compressor streams. Default: 64 KiB. */
+  /** Buffer cap for the source, decompressor and compressor streams. Default: 64 KiB. */
   highWaterMark?: number;
   gzipOptions?: zlib.ZlibOptions;
   brotliOptions?: zlib.BrotliOptions;
+  /**
+   * Opt in to streaming transcoding of a full `200` response that already
+   * carries a `Content-Encoding` chain the client cannot consume as-is.
+   *
+   * When the client accepts the existing chain the bytes are still forwarded
+   * untouched; only a chain that is not acceptable is decoded (in reverse
+   * order) and re-encoded with the negotiated coding (or `identity`). `206`
+   * responses and responses marked `Cache-Control: no-transform` are never
+   * transcoded. Default: `false`.
+   */
+  transcode?: boolean;
   /** Aborts the response the same way {@link EncodedResponse.cancel} does. */
   signal?: AbortSignal;
   /** Advanced hook, mostly for tests and for gateways with custom dictionaries. */
@@ -67,6 +78,11 @@ export interface NegotiatedResponse {
   coding: string;
   /** True only when this module applies a content coding. */
   compressed: boolean;
+  /**
+   * True when the existing coding chain is decoded and re-encoded. Implies
+   * the bytes and their metadata change; `coding` is the new output coding.
+   */
+  transcoded: boolean;
   /** Codings that were already present on the response (empty for a plain response). */
   existingCodings: readonly string[];
 }
@@ -92,6 +108,8 @@ export interface EncodedResponse {
   headers: ResponseHeaders;
   coding: string;
   compressed: boolean;
+  /** True when the existing coding chain was decoded and re-encoded. */
+  transcoded: boolean;
   body: ResponseBody;
   completion: Promise<void>;
   /** Bytes handed to the consumer so far; `0` means the wire is still clean. */
@@ -124,6 +142,7 @@ interface ResolvedOptions {
   gzipOptions: zlib.ZlibOptions;
   brotliOptions: zlib.BrotliOptions;
   compressorFactory: CompressorFactory | undefined;
+  transcode: boolean;
   signal: AbortSignal | undefined;
 }
 
@@ -178,7 +197,10 @@ export function encodeResponse(request: EncodeRequest): EncodedResponse {
 
   const source = toNodeReadable(request.body, options.highWaterMark);
   const coding = plan.compressed ? plan.coding : 'identity';
-  const body = new EncodedBodyStream(source, coding, options);
+  const body =
+    plan.transcoded
+      ? new TranscodedBodyStream(source, plan.existingCodings, plan.coding, options)
+      : new EncodedBodyStream(source, coding, options);
   if (options.signal !== undefined) body.attachSignal(options.signal);
 
   return {
@@ -186,6 +208,7 @@ export function encodeResponse(request: EncodeRequest): EncodedResponse {
     headers: plan.headers,
     coding: plan.coding,
     compressed: plan.compressed,
+    transcoded: plan.transcoded,
     body,
     completion: body.completion,
     get bytesEmitted() {
@@ -239,16 +262,16 @@ function buildPlan(input: PlanInput): NegotiatedResponse {
   // actually applied to the representation.
   if (response.status === 206 || existingCodings.length > 0) {
     const representation = existingCodings.length > 0 ? existingCodings : ['identity'];
-    for (const coding of representation) {
-      if (qualityFor(prefs, coding) <= 0) {
-        throw notAcceptable(response.status, coding, prefs, headers, options);
-      }
+    const unacceptable = representation.find((coding) => qualityFor(prefs, coding) <= 0);
+    if (unacceptable !== undefined) {
+      return transcodeOrReject({ prefs, response, options, headers, existingCodings, hasBody, coding: unacceptable });
     }
     return {
       status: response.status,
       headers,
       coding: representation.join(', '),
       compressed: false,
+      transcoded: false,
       existingCodings,
     };
   }
@@ -263,6 +286,7 @@ function buildPlan(input: PlanInput): NegotiatedResponse {
       headers,
       coding: 'identity',
       compressed: false,
+      transcoded: false,
       existingCodings,
     };
   }
@@ -277,6 +301,7 @@ function buildPlan(input: PlanInput): NegotiatedResponse {
       headers,
       coding: 'identity',
       compressed: false,
+      transcoded: false,
       existingCodings,
     };
   }
@@ -290,8 +315,91 @@ function buildPlan(input: PlanInput): NegotiatedResponse {
     headers,
     coding: choice.coding,
     compressed: true,
+    transcoded: false,
     existingCodings,
   };
+}
+
+/**
+ * Decide what to do with an existing representation the client cannot accept.
+ *
+ * Only a full `200` response can be transcoded, only when the caller opted in,
+ * and never when `Cache-Control: no-transform` forbids it. A `206` is a range
+ * of some larger representation: decoding and re-encoding it on its own would
+ * produce bytes that do not correspond to the range. Everything else keeps the
+ * historical behaviour — a 406 before any byte is read.
+ */
+function transcodeOrReject(input: {
+  prefs: ParsedPreferences;
+  response: ResponseDescription;
+  options: ResolvedOptions;
+  headers: ResponseHeaders;
+  existingCodings: readonly string[];
+  hasBody: boolean;
+  /** The first coding of the representation that the client rejected. */
+  coding: string;
+}): NegotiatedResponse {
+  const { prefs, response, options, headers, existingCodings, hasBody, coding } = input;
+  if (
+    options.transcode !== true ||
+    response.status !== 200 ||
+    existingCodings.length === 0 ||
+    !hasBody ||
+    isNoTransform(headers)
+  ) {
+    throw notAcceptable(response.status, coding, prefs, headers, options);
+  }
+
+  // Deciding this lazily would commit the headers and then fail mid-stream
+  // with no way to fall back to the 406 this case deserves.
+  for (const existing of existingCodings) {
+    if (existing !== 'identity' && !SUPPORTED_CODINGS.has(existing)) {
+      throw notAcceptable(response.status, coding, prefs, headers, options);
+    }
+  }
+
+  const choice = selectCoding(prefs, options.codings);
+  if (choice === undefined) {
+    // Nothing at all is acceptable; re-encoding would be pointless.
+    throw notAcceptable(response.status, coding, prefs, headers, options);
+  }
+
+  const outputCoding = choice.coding;
+  if (outputCoding === 'identity') {
+    headers.delete('Content-Encoding');
+  } else {
+    headers.set('Content-Encoding', outputCoding);
+  }
+  // The byte length of the old representation describes bytes that no longer
+  // exist. Re-encoding (or even decoding) changes them, so it must go.
+  headers.delete('Content-Length');
+  // A strong validator no longer matches the transformed bytes. A weak one
+  // already promised only semantic equivalence, which transcoding preserves.
+  headers.transformValues('ETag', weakenEtag);
+
+  return {
+    status: response.status,
+    headers,
+    coding: outputCoding,
+    compressed: outputCoding !== 'identity',
+    transcoded: true,
+    existingCodings,
+  };
+}
+
+/**
+ * True when the response forbids transformations. `no-transform` is a
+ * directive of `Cache-Control`; a bare token (no `=`) or a directive list may
+ * be spread over several header lines.
+ */
+function isNoTransform(headers: ResponseHeaders): boolean {
+  for (const value of headers.values('cache-control')) {
+    for (const directive of value.split(',')) {
+      const name = directive.split('=')[0]!.trim().toLowerCase();
+      if (name === 'no-transform') return true;
+    }
+  }
+  return false;
 }
 
 function notAcceptable(
@@ -359,12 +467,18 @@ function resolveOptions(options: EncoderOptions): ResolvedOptions {
     throw new TypeError(`options.highWaterMark must be a positive integer, got ${String(options.highWaterMark)}`);
   }
 
+  const transcode = options.transcode ?? false;
+  if (typeof transcode !== 'boolean') {
+    throw new TypeError(`options.transcode must be a boolean, got ${typeof transcode}`);
+  }
+
   return {
     codings,
     highWaterMark: hwm,
     gzipOptions: options.gzipOptions ?? {},
     brotliOptions: options.brotliOptions ?? {},
     compressorFactory: options.compressorFactory,
+    transcode,
     signal: options.signal,
   };
 }
@@ -412,19 +526,20 @@ function toBuffer(chunk: unknown): Buffer {
 }
 
 /**
- * A pull-driven body stream.
+ * Shared lifecycle for the body streams: one-shot iteration, cancellation,
+ * signal wiring, byte accounting and an honest `completion`.
  *
- *  - `identity`: chunks are forwarded one at a time as the consumer asks for
- *    them, so the upstream is read at the consumer's pace.
- *  - `gzip`/`br`: a bounded `pipeline(source, compressor)` supplies the
- *    compressor, and the consumer reads the compressor's output. Backpressure
- *    propagates all the way to the source; the compressor is flushed after
- *    every chunk so the first bytes are available without ending the body.
+ * Subclasses provide the actual bytes through {@link run}. The base class
+ * guarantees that:
+ *  - `completion` resolves only after {@link run} has finished and every
+ *    registered stream (compressor trailer included) has been drained;
+ *  - any error, or a consumer that stops early, rejects `completion`;
+ *  - teardown destroys every stream this body created, so a paused client
+ *    stops the upstream.
  */
-class EncodedBodyStream implements ResponseBody {
-  readonly #source: Readable | null;
-  readonly #coding: string;
-  readonly #options: ResolvedOptions;
+abstract class BodyStreamBase implements ResponseBody {
+  protected readonly source: Readable | null;
+  protected readonly options: ResolvedOptions;
   readonly #completion: Promise<void>;
   #resolveCompletion!: () => void;
   #rejectCompletion!: (error: Error) => void;
@@ -432,16 +547,15 @@ class EncodedBodyStream implements ResponseBody {
   #cancelled = false;
   #started = false;
   #bytesEmitted = 0;
-  #compressor: Duplex | null = null;
+  #streams: Duplex[] = [];
   #iterator: AsyncGenerator<Uint8Array> | null = null;
   #abortReason: Error | null = null;
   #signal: AbortSignal | null = null;
   #onAbort: (() => void) | null = null;
 
-  constructor(source: Readable | null, coding: string, options: ResolvedOptions) {
-    this.#source = source;
-    this.#coding = coding;
-    this.#options = options;
+  constructor(source: Readable | null, options: ResolvedOptions) {
+    this.source = source;
+    this.options = options;
     this.#completion = new Promise<void>((resolve, reject) => {
       this.#resolveCompletion = resolve;
       this.#rejectCompletion = reject;
@@ -455,10 +569,6 @@ class EncodedBodyStream implements ResponseBody {
     return this.#completion;
   }
 
-  get coding(): string {
-    return this.#coding;
-  }
-
   get started(): boolean {
     return this.#started;
   }
@@ -467,16 +577,24 @@ class EncodedBodyStream implements ResponseBody {
     return this.#bytesEmitted;
   }
 
-  /** Records a chunk right before it is yielded to the consumer. */
-  #track(bytes: Buffer): Buffer {
-    this.#started = true;
-    this.#bytesEmitted += bytes.length;
-    return bytes;
+  protected get cancelled(): boolean {
+    return this.#cancelled;
   }
+
+  protected get abortReason(): Error {
+    return this.#abortReason ?? new BodyAbortedError();
+  }
+
+  protected get highWaterMark(): number {
+    return this.options.highWaterMark;
+  }
+
+  /** Produces the body bytes. Errors thrown here abort the response. */
+  protected abstract run(): AsyncGenerator<Uint8Array>;
 
   [Symbol.asyncIterator](): AsyncGenerator<Uint8Array> {
     if (this.#iterator === null) {
-      this.#iterator = this.#coding === 'identity' ? this.#runIdentity() : this.#runCompressed();
+      this.#iterator = this.#drive();
     }
     return this.#iterator;
   }
@@ -502,20 +620,70 @@ class EncodedBodyStream implements ResponseBody {
       this.#abortReason = reason instanceof Error ? reason : new BodyAbortedError();
       this.#detachSignal();
     }
-    this.#teardown();
-    this.#fail(this.#abortReason ?? new BodyAbortedError());
+    this.teardown();
+    this.fail(this.abortReason);
   }
 
-  #succeed(): void {
+  protected succeed(): void {
     if (this.#settled) return;
     this.#settled = true;
     this.#resolveCompletion();
   }
 
-  #fail(error: Error): void {
+  protected fail(error: Error): void {
     if (this.#settled) return;
     this.#settled = true;
     this.#rejectCompletion(error);
+  }
+
+  /** Records a chunk right before it is yielded to the consumer. */
+  protected track(bytes: Buffer): Buffer {
+    this.#started = true;
+    this.#bytesEmitted += bytes.length;
+    return bytes;
+  }
+
+  /** Registers a stream whose bytes belong to this response only. */
+  protected register<T extends Duplex>(stream: T): T {
+    this.#streams.push(stream);
+    // Pipeline installs its own error handling; this listener only prevents an
+    // uncaught 'error' if one arrives after the pipeline has detached.
+    stream.on('error', () => {});
+    return stream;
+  }
+
+  protected teardown(): void {
+    this.#detachSignal();
+    for (const stream of this.#streams) {
+      if (!stream.destroyed) stream.destroy();
+    }
+    const source = this.source;
+    if (source !== null && !source.destroyed) source.destroy();
+  }
+
+  async *#drive(): AsyncGenerator<Uint8Array> {
+    if (this.#cancelled) {
+      this.fail(this.abortReason);
+      throw this.abortReason;
+    }
+    this.#started = true;
+    try {
+      yield* this.run();
+      if (this.#cancelled) throw this.abortReason;
+      this.succeed();
+    } catch (error) {
+      this.fail(this.#cancelled ? this.abortReason : toError(error));
+      throw this.#cancelled ? this.abortReason : toError(error);
+    } finally {
+      this.teardown();
+      if (!this.#settled) {
+        this.fail(
+          this.#cancelled
+            ? this.abortReason
+            : new BodyAbortedError('response body was not fully consumed'),
+        );
+      }
+    }
   }
 
   #detachSignal(): void {
@@ -525,61 +693,41 @@ class EncodedBodyStream implements ResponseBody {
     this.#signal = null;
     this.#onAbort = null;
   }
+}
 
-  #teardown(): void {
-    this.#detachSignal();
-    const compressor = this.#compressor;
-    if (compressor !== null && !compressor.destroyed) compressor.destroy();
-    const source = this.#source;
-    if (source !== null && !source.destroyed) source.destroy();
+/**
+ * The regular encoder body stream.
+ *
+ *  - `identity`: chunks are forwarded one at a time as the consumer asks for
+ *    them, so the upstream is read at the consumer's pace.
+ *  - `gzip`/`br`: a bounded `pipeline(source, compressor)` supplies the
+ *    compressor, and the consumer reads the compressor's output. Backpressure
+ *    propagates all the way to the source; the compressor is flushed after
+ *    every chunk so the first bytes are available without ending the body.
+ */
+class EncodedBodyStream extends BodyStreamBase {
+  readonly #coding: string;
+
+  constructor(source: Readable | null, coding: string, options: ResolvedOptions) {
+    super(source, options);
+    this.#coding = coding;
   }
 
-  async *#runIdentity(): AsyncGenerator<Uint8Array> {
-    if (this.#cancelled) {
-      this.#fail(this.#abortReason!);
-      throw this.#abortReason;
-    }
-    this.#started = true;
-    try {
-      const source = this.#source;
+  protected async *run(): AsyncGenerator<Uint8Array> {
+    if (this.#coding === 'identity') {
+      const source = this.source;
       if (source !== null) {
         for await (const chunk of source) {
-          if (this.#cancelled) throw this.#abortReason!;
+          if (this.cancelled) throw this.abortReason;
           const bytes = toBuffer(chunk);
-          if (bytes.length > 0) yield this.#track(bytes);
+          if (bytes.length > 0) yield this.track(bytes);
         }
       }
-      if (this.#cancelled) throw this.#abortReason!;
-      this.#succeed();
-    } catch (error) {
-      this.#settleFailure(error);
-      throw this.#cancelled ? this.#abortReason! : toError(error);
-    } finally {
-      this.#teardown();
-      if (!this.#settled) {
-        this.#fail(
-          this.#cancelled
-            ? this.#abortReason!
-            : new BodyAbortedError('response body was not fully consumed'),
-        );
-      }
+      return;
     }
-  }
 
-  async *#runCompressed(): AsyncGenerator<Uint8Array> {
-    if (this.#cancelled) {
-      this.#fail(this.#abortReason!);
-      throw this.#abortReason;
-    }
-    this.#started = true;
-
-    const compressor = this.#createCompressor();
-    this.#compressor = compressor;
-    // Pipeline installs its own error handling; this listener only prevents an
-    // uncaught 'error' if one arrives after the pipeline has detached.
-    compressor.on('error', () => {});
-
-    const source = this.#source ?? Readable.from([], { objectMode: false });
+    const compressor = this.register(createCompressor(this.#coding, this.options));
+    const source = this.source ?? Readable.from([], { objectMode: false });
     const piped = new Promise<void>((resolve, reject) => {
       pipeline(source, compressor, (error) => {
         if (error) reject(error);
@@ -588,66 +736,126 @@ class EncodedBodyStream implements ResponseBody {
     });
     piped.catch(() => {});
 
-    try {
-      for await (const chunk of compressor) {
-        if (this.#cancelled) throw this.#abortReason!;
-        const bytes = toBuffer(chunk);
-        if (bytes.length > 0) yield this.#track(bytes);
-      }
-      // The readable side is drained, but the success terminal state must
-      // wait for the compressor to have written its trailer.
-      await piped;
-      if (this.#cancelled) throw this.#abortReason!;
-      this.#succeed();
-    } catch (error) {
-      this.#settleFailure(error);
-      throw this.#cancelled ? this.#abortReason! : toError(error);
-    } finally {
-      this.#teardown();
-      if (!this.#settled) {
-        this.#fail(
-          this.#cancelled
-            ? this.#abortReason!
-            : new BodyAbortedError('response body was not fully consumed'),
-        );
-      }
+    for await (const chunk of compressor) {
+      if (this.cancelled) throw this.abortReason;
+      const bytes = toBuffer(chunk);
+      if (bytes.length > 0) yield this.track(bytes);
     }
+    // The readable side is drained, but the success terminal state must wait
+    // for the compressor to have written its trailer.
+    await piped;
+  }
+}
+
+/**
+ * Streams an existing coding chain through its decoders (in reverse order,
+ * since the last-applied coding must be peeled off first) and then through the
+ * negotiated output coding. Every stream is created per response, so no bytes
+ * from another response can ever appear in this one.
+ *
+ * Failure semantics match the encoder: once a byte has been yielded, a
+ * truncated upstream or broken decoder aborts the response instead of ending
+ * it. The output compressor is destroyed rather than flushed in that case, so
+ * the already-sent bytes never form a decodable, "complete-looking" stream.
+ */
+class TranscodedBodyStream extends BodyStreamBase {
+  readonly #inputCodings: readonly string[];
+  readonly #outputCoding: string;
+
+  constructor(
+    source: Readable | null,
+    inputCodings: readonly string[],
+    outputCoding: string,
+    options: ResolvedOptions,
+  ) {
+    super(source, options);
+    this.#inputCodings = inputCodings;
+    this.#outputCoding = outputCoding;
   }
 
-  #settleFailure(error: unknown): void {
-    this.#fail(this.#cancelled ? this.#abortReason! : toError(error));
-  }
+  protected async *run(): AsyncGenerator<Uint8Array> {
+    const stages: Duplex[] = [];
+    // `Content-Encoding: gzip, br` means gzip was applied first and br on top.
+    // Decoding therefore peels the codings off in reverse order. `identity`
+    // in the chain is a no-op, not a stream stage.
+    for (const coding of [...this.#inputCodings].reverse()) {
+      if (coding === 'identity') continue;
+      stages.push(this.register(createDecompressor(coding, this.options)));
+    }
+    if (this.#outputCoding !== 'identity') {
+      stages.push(this.register(createCompressor(this.#outputCoding, this.options)));
+    }
 
-  #createCompressor(): Duplex {
-    const options = this.#options;
-    if (options.compressorFactory !== undefined) {
-      return options.compressorFactory(this.#coding, { coding: this.#coding, highWaterMark: options.highWaterMark });
+    // `transcodeOrReject` only routes here when the chain has at least one
+    // non-identity coding, so there is always at least one stage and the
+    // variadic `pipeline` shape (source + transform(s) + callback) holds. The
+    // published overloads cannot prove that from a spread array.
+    const sink = stages[stages.length - 1]!;
+    const source = this.source ?? Readable.from([], { objectMode: false });
+    const piped = new Promise<void>((resolve, reject) => {
+      (pipeline as unknown as (...streams: unknown[]) => void)(source, ...stages, (error: Error | null) => {
+        if (error) reject(error);
+        else resolve();
+      });
+    });
+    piped.catch(() => {});
+
+    for await (const chunk of sink) {
+      if (this.cancelled) throw this.abortReason;
+      const bytes = toBuffer(chunk);
+      if (bytes.length > 0) yield this.track(bytes);
     }
-    const hwm = options.highWaterMark;
-    // `readableHighWaterMark`/`writableHighWaterMark` are accepted by zlib at
-    // runtime (they are honoured by the underlying Duplex) but are absent from
-    // the published `ZlibOptions`/`BrotliOptions` types.
-    if (this.#coding === 'gzip') {
-      return zlib.createGzip({
-        ...options.gzipOptions,
-        flush: zlib.constants.Z_SYNC_FLUSH,
-        readableHighWaterMark: hwm,
-        writableHighWaterMark: hwm,
-      } as zlib.ZlibOptions);
-    }
-    if (this.#coding === 'br') {
-      const brotli = options.brotliOptions;
-      return zlib.createBrotliCompress({
-        ...brotli,
-        params: {
-          [zlib.constants.BROTLI_PARAM_QUALITY]: 4,
-          ...(brotli.params ?? {}),
-        },
-        flush: zlib.constants.BROTLI_OPERATION_FLUSH,
-        readableHighWaterMark: hwm,
-        writableHighWaterMark: hwm,
-      } as zlib.BrotliOptions);
-    }
-    throw new InvalidResponseError(`no compressor for content coding "${this.#coding}"`);
+    // As with fresh compression, success is only reported once the final
+    // stage (and therefore any encoder trailer) has finished.
+    await piped;
   }
+}
+
+function createDecompressor(coding: string, options: ResolvedOptions): Duplex {
+  const hwm = options.highWaterMark;
+  if (coding === 'gzip') {
+    return zlib.createGunzip({
+      readableHighWaterMark: hwm,
+      writableHighWaterMark: hwm,
+    } as zlib.ZlibOptions);
+  }
+  if (coding === 'br') {
+    return zlib.createBrotliDecompress({
+      readableHighWaterMark: hwm,
+      writableHighWaterMark: hwm,
+    } as zlib.BrotliOptions);
+  }
+  throw new InvalidResponseError(`no decompressor for content coding "${coding}"`);
+}
+
+function createCompressor(coding: string, options: ResolvedOptions): Duplex {
+  if (options.compressorFactory !== undefined) {
+    return options.compressorFactory(coding, { coding, highWaterMark: options.highWaterMark });
+  }
+  const hwm = options.highWaterMark;
+  // `readableHighWaterMark`/`writableHighWaterMark` are accepted by zlib at
+  // runtime (they are honoured by the underlying Duplex) but are absent from
+  // the published `ZlibOptions`/`BrotliOptions` types.
+  if (coding === 'gzip') {
+    return zlib.createGzip({
+      ...options.gzipOptions,
+      flush: zlib.constants.Z_SYNC_FLUSH,
+      readableHighWaterMark: hwm,
+      writableHighWaterMark: hwm,
+    } as zlib.ZlibOptions);
+  }
+  if (coding === 'br') {
+    const brotli = options.brotliOptions;
+    return zlib.createBrotliCompress({
+      ...brotli,
+      params: {
+        [zlib.constants.BROTLI_PARAM_QUALITY]: 4,
+        ...(brotli.params ?? {}),
+      },
+      flush: zlib.constants.BROTLI_OPERATION_FLUSH,
+      readableHighWaterMark: hwm,
+      writableHighWaterMark: hwm,
+    } as zlib.BrotliOptions);
+  }
+  throw new InvalidResponseError(`no compressor for content coding "${coding}"`);
 }

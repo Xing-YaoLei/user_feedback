@@ -10,6 +10,8 @@ import { syntheticBytes, withTimeout } from './support/gateway.ts';
 interface UpstreamFixture {
   status: number;
   headers: Record<string, string | number>;
+  /** Encoder options for this fixture's call. */
+  options?: { transcode?: boolean };
   /**
    * Yields body chunks. `afterFirstDelivery` resolves once the gateway has
    * flushed at least one chunk to the client; awaiting it lets a fixture fail
@@ -47,6 +49,7 @@ before(async () => {
         preferences: request.headers['accept-encoding'] ?? '',
         response: { status: fixture.status, headers: fixture.headers },
         body: fixture.source(delivered),
+        options: fixture.options,
       });
     } catch (error) {
       if (error instanceof NotAcceptableError) {
@@ -258,5 +261,63 @@ describe('end-to-end over a real HTTP socket', () => {
     assert.equal(result.headers['content-encoding'], 'br');
     assert.equal(result.headers['content-length'], undefined);
     assert.deepEqual(zlib.brotliDecompressSync(result.body), payload);
+  });
+
+  test('a gzip+br upstream is transcoded to gzip for a gzip-only client', async () => {
+    const wire = zlib.brotliCompressSync(zlib.gzipSync(payload));
+    FIXTURES.set('double', {
+      status: 200,
+      headers: {
+        'content-type': 'text/html',
+        'content-encoding': 'gzip, br',
+        'content-length': wire.length,
+        etag: '"doc-double"',
+      },
+      options: { transcode: true },
+      source: async function* () {
+        for (let offset = 0; offset < wire.length; offset += 512) {
+          yield wire.subarray(offset, offset + 512);
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+      },
+    });
+
+    const result = await fetchOverHttp('double', 'gzip');
+    assert.equal(result.status, 200);
+    assert.equal(result.headers['content-encoding'], 'gzip');
+    assert.equal(result.headers['content-length'], undefined);
+    assert.equal(result.headers.etag, 'W/"doc-double"');
+    assert.deepEqual(zlib.gunzipSync(result.body), payload);
+  });
+
+  test('a gzip+br upstream truncated mid-stream aborts the connection', async () => {
+    const wire = zlib.brotliCompressSync(zlib.gzipSync(payload));
+    const cut = wire.subarray(0, Math.floor(wire.length * 0.6));
+    FIXTURES.set('double-dies', {
+      status: 200,
+      headers: { 'content-encoding': 'gzip, br', 'content-length': wire.length, etag: '"doc-double"' },
+      options: { transcode: true },
+      source: async function* (delivered: Promise<void>) {
+        for (let offset = 0; offset < cut.length; offset += 256) {
+          yield cut.subarray(offset, offset + 256);
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+        // At this point the truncated upstream has hit EOF: the transcode
+        // pipeline fails on its own. The handler's catch destroys the socket.
+        await delivered;
+        throw new Error('upstream failed mid-transcode');
+      },
+    });
+
+    const result = await fetchOverHttp('double-dies', 'gzip');
+    assert.equal(result.headers['content-encoding'], 'gzip');
+    assert.equal(result.headers['content-length'], undefined);
+    assert.equal(result.headers.etag, 'W/"doc-double"');
+    assert.equal(result.aborted, true, 'the connection must not look like a clean end');
+    assert.ok(result.body.length > 0, 'some bytes reached the client');
+    // Whatever arrived must not decode as a complete gzip stream, nor as a
+    // valid empty one.
+    assert.throws(() => zlib.gunzipSync(result.body));
+    assert.notEqual(result.body.length, zlib.gzipSync(Buffer.alloc(0)).length);
   });
 });

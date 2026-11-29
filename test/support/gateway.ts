@@ -33,6 +33,8 @@ export interface WireResponse {
   decode(): Buffer;
   /** True when the module actually applied a content coding. */
   compressed: boolean;
+  /** True when an existing coding chain was decoded and re-encoded. */
+  transcoded: boolean;
   /** Resolves when the encoder has finished writing the trailer, rejects on abort/failure. */
   completion: Promise<void>;
   /** Cancel the body the way a dropped client connection would. */
@@ -81,6 +83,7 @@ export async function callGateway(
           body: Buffer.alloc(0),
           decode: () => Buffer.alloc(0),
           compressed: false,
+          transcoded: false,
           completion: Promise.resolve(),
           cancel: async () => {},
         },
@@ -111,6 +114,7 @@ export async function callGateway(
       headers,
       body,
       compressed: encoded.compressed,
+      transcoded: encoded.transcoded,
       completion: encoded.completion,
       cancel: (reason?: unknown) => encoded.cancel(reason),
       decode: () => decodeBody(body, headers),

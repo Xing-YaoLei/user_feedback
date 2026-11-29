@@ -15,7 +15,7 @@ import type { AddressInfo } from 'node:net';
 
 import { encodeResponse, NotAcceptableError, createResponseEncoder } from './index.ts';
 
-const encoder = createResponseEncoder({ highWaterMark: 16 * 1024 });
+const encoder = createResponseEncoder({ highWaterMark: 16 * 1024, transcode: true });
 
 function payload(): Buffer {
   return Buffer.concat([
@@ -77,16 +77,39 @@ const fixtures: Record<string, Fixture> = {
       yield gzipPayload();
     },
   },
+  '/double-encoded': {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'content-encoding': 'gzip, br',
+      'content-length': String(gzipThenBrotliPayload().length),
+      etag: '"double-v1"',
+    },
+    makeBody: async function* () {
+      const wire = gzipThenBrotliPayload();
+      for (const chunk of chunksOf(wire, 512)) {
+        yield chunk;
+        await new Promise((resolve) => setTimeout(resolve, 1));
+      }
+    },
+  },
 };
 
 function gzipPayload(): Buffer {
   return zlib.gzipSync(payload());
 }
 
+function gzipThenBrotliPayload(): Buffer {
+  return zlib.brotliCompressSync(zlib.gzipSync(payload()));
+}
+
 export function createDemoServer(): http.Server {
   return http.createServer(async (request, response) => {
     const url = new URL(request.url ?? '/', 'http://localhost');
-    const fixtureName = url.pathname === '/range' || url.pathname === '/already-encoded' ? url.pathname : '/text';
+    const fixtureName =
+      url.pathname === '/range' || url.pathname === '/already-encoded' || url.pathname === '/double-encoded'
+        ? url.pathname
+        : '/text';
     const fixture = fixtures[fixtureName];
     if (fixture === undefined) {
       response.writeHead(404).end('not found');
@@ -136,6 +159,8 @@ async function main(): Promise<void> {
       `  curl -s -D- -o /dev/null -H 'Accept-Encoding: gzip;q=0, br;q=0, identity;q=0' http://127.0.0.1:${port}/text`,
       `  curl -s -D- -o /dev/null -H 'Accept-Encoding: gzip, br'       http://127.0.0.1:${port}/range`,
       `  curl -s -D- -o /dev/null -H 'Accept-Encoding: br;q=0'         http://127.0.0.1:${port}/already-encoded`,
+      `  curl -s -D- -o /dev/null -H 'Accept-Encoding: gzip'           http://127.0.0.1:${port}/double-encoded   # transcoded gzip -> gzip`,
+      `  curl -s -H 'Accept-Encoding: gzip' http://127.0.0.1:${port}/double-encoded | gunzip | wc -c`,
       '',
       'Round-trip check:',
       `  curl -s -H 'Accept-Encoding: gzip' http://127.0.0.1:${port}/text | gunzip | wc -c`,

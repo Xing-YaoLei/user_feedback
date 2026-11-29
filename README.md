@@ -89,6 +89,7 @@ try {
 | `preferences` | An `Accept-Encoding` header string, or an array/record/`Map` of `{ coding, q }` / `[coding, q]` / `{ gzip: 0.8 }` entries. `*` is supported. |
 | `response.status` | `200` or `206`. Anything else throws `InvalidResponseError`. |
 | `response.headers` | A `ResponseHeaders`, an array of `[name, value]` tuples, or a plain record. The input is never mutated. |
+| `options.transcode` | Opt in to streaming transcode of a full `200` whose coding chain the client rejects. Default `false`. |
 | `body` | Node `Readable`, async iterable, iterable, `string`, `Uint8Array`, or `null`. `null`/omitted means "no body". |
 
 ### Outputs
@@ -98,6 +99,7 @@ try {
 | `status`, `headers` | The response to send. Headers are case-insensitive; `headers.toObject()` gives a lower-case record. |
 | `coding` | Coding of the **output** representation (`gzip`, `br`, `identity`, or a pre-existing chain such as `gzip, br`). |
 | `compressed` | `true` only when this module applied a coding. |
+| `transcoded` | `true` when an existing coding chain was decoded and re-encoded. |
 | `body` | `AsyncIterable<Uint8Array>`. Reading it is what starts the upstream. |
 | `completion` | Resolves after the last compressed byte (trailer included). Rejects on upstream/compressor failure or cancellation. |
 | `cancel(reason?)` | Stops the upstream, closes the compressor, rejects `completion`. |
@@ -132,8 +134,38 @@ gateway-wide defaults (`codings`, `highWaterMark`, `gzipOptions`,
 - **206 responses** are forwarded byte-for-byte.
 - **Responses that already carry `Content-Encoding`** are forwarded
   byte-for-byte; the coding is not doubled.
-- In both cases the existing representation's coding(s) must be acceptable to
-  the client, otherwise the result is a 406 before output.
+- **Responses marked `Cache-Control: no-transform`** are forwarded byte-for-byte.
+- In all cases the existing representation's coding(s) must be acceptable to
+  the client, otherwise the result is a 406 before output — unless transcoding
+  is opted in (below).
+
+### Opt-in streaming transcode
+
+Set `options.transcode: true` to let a full `200` response whose
+`Content-Encoding` chain the client cannot consume be decoded and re-encoded on
+stream:
+
+- The chain is decoded **in reverse order** (the last-applied coding first),
+  through one streaming decoder per coding, then re-encoded with the coding
+  negotiated from `Accept-Encoding` (which may be `identity`, in which case
+  `Content-Encoding` is dropped).
+- If the client *does* accept the existing chain, the bytes are still passed
+  through untouched — the option only widens what is possible, it never forces
+  a transcode.
+- `206` responses and responses carrying `Cache-Control: no-transform` keep the
+  pass-through-or-406 behaviour regardless of the option.
+- During transcode the response's `Content-Length` is removed and a strong
+  `ETag` is weakened, exactly as for fresh compression. Other headers,
+  including the rest of `Cache-Control`, are preserved.
+- A paused consumer applies backpressure through the decoder and encoder
+  pipelines back to the source; nothing is buffered in full.
+- A truncated source (or a corrupt coding) rejects `completion`. The output
+  compressor is destroyed rather than flushed, so the bytes already sent never
+  decode, and are never a valid "empty" stream — a truncated response can
+  never look successful. Every decoder/encoder is created per response, so no
+  bytes from another in-flight response can appear.
+
+`transcoded` on the returned object is `true` exactly when this path ran.
 
 ### Metadata follows the bytes
 
@@ -179,6 +211,7 @@ test/
   negotiation.test.ts     parsing, q rules, selection, Vary, ETag
   passthrough.test.ts     206 and pre-encoded responses, 406 decisions
   streaming.test.ts       round-trips, incremental output, backpressure, trailer
+  transcode.test.ts       opt-in streaming transcode (gzip+br chains, truncation)
   failure-and-cancel.test.ts  failure after output, cancellation, "not an empty body"
   http-integration.test.ts    end-to-end over a real socket
   api.test.ts             AbortSignal, reusable encoder, demo server
