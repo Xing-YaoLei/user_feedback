@@ -1,0 +1,10 @@
+{
+  "name": "shared-dedup-window",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared-memory deduplication window over SharedArrayBuffer for multiple Node.js workers",
+  "scripts": {
+    "test": "node --test test/*.test.ts"
+  }
+}
