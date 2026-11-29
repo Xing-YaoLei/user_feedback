@@ -111,6 +111,49 @@ interface LogAdapter {
 - 较慢的读取可能以更旧的基线修订挂起：此时以旧修订重放订阅，速度快者最多多收若干
   重复通知（仅触发一次无需等待的复查），不会漏掉变化。
 
+## 可重连的读取会话
+
+长轮询响应写出去之后、消费端确认之前，连接可能断掉。`ReadSession` 把"发出响应"与
+"推进续读位置"分开：会话记录每个分区的已确认位置，只有 `ack` 才推进，而且只推进
+本次响应**实际返回了记录**的分区。
+
+```ts
+const session = reader.session();          // 或 reader.session({ startOffsets })
+
+const result = await session.read({        // 位置由会话持有，请求里不再传 startOffsets
+  partitions: ['orders', 'payments'],
+  minBytes: 1024,
+  maxBytes: 4096,
+  maxRecords: 32,
+  waitMs: 5000,
+  signal: ac.signal,
+});
+
+// 断线：同一请求重发，取回原来那份结果与快照修订（即使分区已有新数据）
+const again = await session.read(sameRequest);
+session.ack(again);                        // 或 session.ack(again.generation)
+
+// 消费端彻底重建时丢弃未确认结果，保留已确认位置
+session.reset();                           // 也可 reset({ startOffsets })
+```
+
+规则：
+
+| 行为 | 语义 |
+| --- | --- |
+| 代次 | 每个非取消响应分配一个递增代次；会话最多保留**一个未确认结果** |
+| 重发 | 相同请求（分区与三个上限；`waitMs`、`signal` 不参与）在未确认时原样重放：相同记录、相同 `revision`、相同代次，不重新读适配器 |
+| 并发重发 | 首次读取仍在挂起时，相同请求加入同一次读取，不会开出第二个代次 |
+| 确认 | 只推进本响应**实际返回记录**的分区，各至该响应的 `nextOffset`；返回该代次的结算 |
+| 重复确认 | 返回同一结算对象内容（`committed`、`advanced`、`positions` 一致） |
+| 不同请求 | 覆盖旧未确认结果；旧代次的确认结算为 `stale-generation` |
+| 取消 | `generation === null`，不占用代次、不替换保留结果 |
+| `reset()` | 清空保留结果与所有结算，之后的旧代次确认一律 `stale-generation`；默认保留已确认位置 |
+| `ack` 结果 | `{ generation, committed, reason?, revision, positions, advanced }` |
+
+会话复用底层 `LongPollReader`：同样的快照修订钉住、轮流装包、字节/记录上限、
+`minBytes`/`deadline`/`cancelled` 状态与长轮询唤醒规则，以及共享订阅。
+
 ## 可重复的本地验证
 
 `npm test` 使用 Node 内置测试框架与本地合成数据（`InMemoryLogAdapter`），断言失败时
@@ -122,6 +165,9 @@ interface LogAdapter {
 - `tests/races.test.ts`：判定→订阅窗口追加、订阅建立窗口追加、同一轮修订、
   共享订阅与最后一个使用者撤订、取消只结束自己、按分区唤醒、交错时只结算一次
 - `tests/limits.test.ts`：等待中追加也不越过上限、超大首条与 `maxRecords` 组合
+- `tests/session.test.ts`：部分分区装包后断线重发取回原结果与修订、确认只推进实际返回的
+  分区、重复确认同结算、覆盖与重置后旧代次失效、取消不占代次、并发重发只读一次、
+  会话沿用字节上限与唤醒规则
 - `tests/stress.test.ts`：60 路并发读取 + 80 次追加 + 随机取消，无泄漏；
   反复短读取恰好排干每条记录一次
 

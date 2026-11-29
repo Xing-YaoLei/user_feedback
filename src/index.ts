@@ -1,6 +1,8 @@
 export { InMemoryLogAdapter } from './adapters/in-memory.ts';
-export { LongPollReader, createReader } from './reader.ts';
+export { LongPollReader, ReadSession, createReader } from './reader.ts';
 export type {
+  AckFailureReason,
+  AckResult,
   ChangeListener,
   ChangeNotification,
   LogAdapter,
@@ -10,6 +12,9 @@ export type {
   ReadPartitionResult,
   ReadRequest,
   ReadResult,
+  ReadSessionOptions,
   ReadStatus,
+  SessionReadRequest,
+  SessionReadResult,
   Unsubscribe,
 } from './types.ts';

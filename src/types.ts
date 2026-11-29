@@ -130,6 +130,64 @@ export interface ReadPartitionResult {
   bytes: number;
 }
 
+/** Options used to open a read session, or to reset one. */
+export interface ReadSessionOptions {
+  /**
+   * Per-partition resume positions. Partitions not listed start at offset 0.
+   *
+   * When passed to `ReadSession.reset`, these positions replace the session's
+   * committed positions; omitting them keeps the committed positions so a
+   * reconnecting consumer resumes exactly where it acknowledged.
+   */
+  startOffsets?: Readonly<Record<string, number>>;
+}
+
+/**
+ * One read request inside a session. Start offsets are owned by the session
+ * (they advance only on acknowledgement), so they are not part of the request.
+ */
+export type SessionReadRequest = Omit<ReadRequest, 'startOffsets'>;
+
+/**
+ * A read response tagged with the generation it was delivered in.
+ *
+ * A session keeps at most one unacknowledged response per generation. Sending
+ * the same request again before acknowledging returns the retained response —
+ * same records and same snapshot revision — even if the partitions advanced in
+ * the meantime. A cancelled read carries `generation: null` because it never
+ * produced an acknowledgeable pack.
+ */
+export interface SessionReadResult extends ReadResult {
+  /** Delivery generation, or `null` for a cancelled/voided read. */
+  generation: number | null;
+}
+
+/** Why an acknowledgement did not commit. */
+export type AckFailureReason = 'stale-generation';
+
+/**
+ * Settlement of one acknowledgement.
+ *
+ * Committing advances only the partitions that actually returned records in
+ * the acknowledged response, placing each at that response's `nextOffset`.
+ * Acknowledging the same generation again returns the exact same settlement
+ * object; after `reset` every older generation is stale.
+ */
+export interface AckResult {
+  /** Generation this acknowledgement refers to. */
+  generation: number;
+  /** Whether this call advanced the session's positions. */
+  committed: boolean;
+  /** Set when `committed` is false. */
+  reason?: AckFailureReason;
+  /** Snapshot revision of the acknowledged response, or `null` if stale. */
+  revision: number | null;
+  /** A copy of the session positions after this acknowledgement. */
+  positions: Record<string, number>;
+  /** `partition -> cursor` for the partitions this acknowledgement advanced. */
+  advanced: Record<string, number>;
+}
+
 /** Result of one read. */
 export interface ReadResult {
   status: ReadStatus;

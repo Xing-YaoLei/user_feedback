@@ -1,4 +1,5 @@
 import type {
+  AckResult,
   ChangeNotification,
   LogAdapter,
   LogRecord,
@@ -6,7 +7,10 @@ import type {
   ReadPartitionResult,
   ReadRequest,
   ReadResult,
+  ReadSessionOptions,
   ReadStatus,
+  SessionReadRequest,
+  SessionReadResult,
   Unsubscribe,
 } from './types.ts';
 
@@ -144,6 +148,247 @@ class NotificationHub {
   };
 }
 
+/** One retained, not-yet-acknowledged response of a session. */
+interface RetainedResponse {
+  generation: number;
+  /** Identity of the request that produced the response. */
+  fingerprint: string;
+  result: SessionReadResult;
+  /** Settlement once acknowledged; retained for duplicate acknowledgements. */
+  acked: AckResult | null;
+}
+
+/**
+ * A reconnecting read session over a {@link LongPollReader}.
+ *
+ * The session owns its per-partition resume positions. Opening one and reading
+ * through it is the same long-polling read as {@link LongPollReader.read}, but
+ * positions advance only on {@link ReadSession.ack}, never on delivery. That
+ * separates "the response reached the wire" from "the consumer durably
+ * processed it": after a connection drops mid-response the consumer can resend
+ * the same request and receive the *same* pack at the *same* snapshot revision,
+ * even though the partitions advanced in the meantime.
+ *
+ * Generation rules:
+ *  - Every delivered (non-cancelled) response gets the next generation number.
+ *  - At most one unacknowledged response is retained. Resending the identical
+ *    request replays it; a different request supersedes it, making the older
+ *    generation's acknowledgement stale.
+ *  - Acknowledging a generation commits once: only partitions that actually
+ *    returned records move, each to the response's `nextOffset`. Repeating the
+ *    acknowledgement returns the same settlement.
+ *  - {@link ReadSession.reset} discards the retained response and every
+ *    settlement, so acknowledgements for older generations become stale.
+ */
+export class ReadSession {
+  #reader: LongPollReader;
+  #positions = new Map<string, number>();
+  #generation = 0;
+  #current: RetainedResponse | null = null;
+  /** Settlements by generation, so a duplicate ack is stable across reads. */
+  #acks = new Map<number, AckResult>();
+  /** Identical reads already in flight, so a concurrent resend joins one. */
+  #inflight = new Map<string, Promise<SessionReadResult>>();
+
+  constructor(reader: LongPollReader, options: ReadSessionOptions = {}) {
+    this.#reader = reader;
+    if (options.startOffsets !== undefined) {
+      for (const [partition, offset] of Object.entries(options.startOffsets)) {
+        validateOffset(partition, offset);
+        this.#positions.set(partition, offset);
+      }
+    }
+  }
+
+  /** Highest generation handed out so far (0 before the first response). */
+  get generation(): number {
+    return this.#generation;
+  }
+
+  /** Generation of the single unacknowledged response, or `null`. */
+  get pendingGeneration(): number | null {
+    const current = this.#current;
+    return current !== null && current.acked === null ? current.generation : null;
+  }
+
+  /** Copy of the committed per-partition resume positions. */
+  get positions(): Record<string, number> {
+    return this.#positionSnapshot();
+  }
+
+  /** Alias for {@link ReadSession.positions}. */
+  get startOffsets(): Record<string, number> {
+    return this.#positionSnapshot();
+  }
+
+  /** Copy of the retained unacknowledged response, or `null`. */
+  get retained(): SessionReadResult | null {
+    const current = this.#current;
+    if (current === null || current.acked !== null) return null;
+    return copyResult(current.result, current.generation);
+  }
+
+  /**
+   * Perform one long-poll read starting at the session's committed positions.
+   *
+   * Resending the identical request while its response is still unacknowledged
+   * replays that response verbatim (same records, same snapshot revision, same
+   * generation) without touching the adapter, so records appended after the
+   * original revision do not leak into the retry.
+   */
+  read(request: SessionReadRequest): Promise<SessionReadResult> {
+    if (request === null || typeof request !== 'object') {
+      throw new TypeError('read request must be an object');
+    }
+    const partitions = request.partitions;
+    if (!Array.isArray(partitions)) throw new TypeError('partitions must be an array');
+    for (const partition of partitions) {
+      if (typeof partition !== 'string' || partition.length === 0) {
+        throw new TypeError('partition names must be non-empty strings');
+      }
+    }
+
+    const startOffsets: Record<string, number> = {};
+    for (const partition of partitions) {
+      startOffsets[partition] = this.#positions.get(partition) ?? 0;
+    }
+    // Reuse the base reader's full validation (duplicates, caps, waitMs)
+    // synchronously, so a bad request fails the same way as `reader.read`.
+    validateRequest({ ...request, startOffsets });
+
+    const fingerprint = fingerprintRequest(request);
+    const copied = this.#replay(fingerprint);
+    if (copied !== null) return Promise.resolve(copied);
+
+    // A resend that arrives while the first attempt is still parked joins that
+    // attempt instead of opening a competing generation.
+    const existing = this.#inflight.get(fingerprint);
+    if (existing !== undefined) {
+      return existing.then((result) => copyResult(result, result.generation));
+    }
+
+    const pending = this.#performRead(request, fingerprint, startOffsets);
+    this.#inflight.set(fingerprint, pending);
+    return pending.finally(() => {
+      if (this.#inflight.get(fingerprint) === pending) this.#inflight.delete(fingerprint);
+    });
+  }
+
+  /** The retained response for a still-unacknowledged identical request. */
+  #replay(fingerprint: string): SessionReadResult | null {
+    const current = this.#current;
+    if (current === null || current.acked !== null) return null;
+    if (current.fingerprint !== fingerprint) return null;
+    return copyResult(current.result, current.generation);
+  }
+
+  async #performRead(
+    request: SessionReadRequest,
+    fingerprint: string,
+    startOffsets: Record<string, number>,
+  ): Promise<SessionReadResult> {
+    // Track every requested partition, so `positions` names all of them even
+    // before the first acknowledgement.
+    for (const partition of request.partitions) {
+      if (!this.#positions.has(partition)) this.#positions.set(partition, startOffsets[partition] ?? 0);
+    }
+
+    const result = await this.#reader.read({ ...request, startOffsets });
+    if (result.status === 'cancelled') {
+      // A cancelled read never produced an acknowledgeable pack, so it neither
+      // consumes a generation nor replaces the retained response.
+      return copyResult(result, null);
+    }
+
+    const generation = this.#generation + 1;
+    this.#generation = generation;
+    const sessionResult = copyResult(result, generation);
+    // A superseded response is no longer retained: acknowledging it could only
+    // advance positions past records the consumer has already re-read.
+    this.#current = { generation, fingerprint, result: sessionResult, acked: null };
+    return copyResult(sessionResult, generation);
+  }
+
+  /**
+   * Acknowledge one delivered response.
+   *
+   * On the first successful acknowledgement the session advances exactly the
+   * partitions that returned records, each to that response's `nextOffset`.
+   * Partitions that returned nothing keep their position. Repeating the same
+   * acknowledgement returns an identical settlement; acknowledging a
+   * superseded or reset generation settles as `stale-generation`.
+   */
+  ack(target: number | SessionReadResult): AckResult {
+    const generation = typeof target === 'number' ? target : target.generation;
+    if (typeof generation !== 'number' || !Number.isInteger(generation) || generation < 0) {
+      throw new TypeError('ack requires the generation of a delivered response');
+    }
+
+    const settled = this.#acks.get(generation);
+    if (settled !== undefined) return copyAck(settled);
+
+    const current = this.#current;
+    if (current === null || current.generation !== generation || current.acked !== null) {
+      return {
+        generation,
+        committed: false,
+        reason: 'stale-generation',
+        revision: null,
+        positions: this.#positionSnapshot(),
+        advanced: {},
+      };
+    }
+
+    const advanced: Record<string, number> = {};
+    for (const part of current.result.partitions) {
+      if (part.records.length === 0) continue;
+      this.#positions.set(part.partition, part.nextOffset);
+      advanced[part.partition] = part.nextOffset;
+    }
+
+    const ack: AckResult = {
+      generation,
+      committed: true,
+      revision: current.result.revision,
+      positions: this.#positionSnapshot(),
+      advanced,
+    };
+    current.acked = ack;
+    this.#acks.set(generation, ack);
+    return copyAck(ack);
+  }
+
+  /** Alias for {@link ReadSession.ack}. */
+  acknowledge(target: number | SessionReadResult): AckResult {
+    return this.ack(target);
+  }
+
+  /**
+   * Reset the session, invalidating every earlier generation.
+   *
+   * Without `startOffsets` the committed positions are kept, so a consumer can
+   * discard a failed delivery and reconnect exactly where it last acknowledged.
+   * With `startOffsets` the positions are replaced by the given map.
+   */
+  reset(options: ReadSessionOptions = {}): void {
+    this.#current = null;
+    this.#acks.clear();
+    if (options.startOffsets !== undefined) {
+      this.#positions.clear();
+      for (const [partition, offset] of Object.entries(options.startOffsets)) {
+        validateOffset(partition, offset);
+        this.#positions.set(partition, offset);
+      }
+    }
+  }
+
+  #positionSnapshot(): Record<string, number> {
+    const snapshot: Record<string, number> = {};
+    for (const [partition, offset] of this.#positions) snapshot[partition] = offset;
+    return snapshot;
+  }
+}
+
 /**
  * Long-polling reader over a {@link LogAdapter}.
  *
@@ -168,6 +413,11 @@ export class LongPollReader {
   /** Number of reads currently parked on the shared subscription. */
   get pendingReads(): number {
     return this.#hub.waiterCount;
+  }
+
+  /** Open a reconnecting read session with its own acknowledged positions. */
+  session(options: ReadSessionOptions = {}): ReadSession {
+    return new ReadSession(this, options);
   }
 
   /**
@@ -484,6 +734,64 @@ function checkCount(name: string, value: number): void {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
     throw new TypeError(`${name} must be a non-negative integer`);
   }
+}
+
+function validateOffset(partition: string, offset: unknown): void {
+  if (typeof partition !== 'string' || partition.length === 0) {
+    throw new TypeError('partition names must be non-empty strings');
+  }
+  if (typeof offset !== 'number' || !Number.isInteger(offset) || offset < 0) {
+    throw new TypeError(`startOffsets[${partition}] must be a non-negative integer`);
+  }
+}
+
+/**
+ * Stable identity of a session read request.
+ *
+ * `signal` and `waitMs` are excluded: they bound how long a single attempt
+ * waits, not which records the read covers. A reconnect that resends the same
+ * read with a shorter wait still gets the retained response back.
+ */
+function fingerprintRequest(request: SessionReadRequest): string {
+  const partitions = Array.isArray(request.partitions) ? request.partitions : [];
+  return JSON.stringify([partitions, request.minBytes, request.maxBytes, request.maxRecords]);
+}
+
+function copyResult(result: ReadResult, generation: number | null): SessionReadResult {
+  const partitions: ReadPartitionResult[] = result.partitions.map((part) => ({
+    partition: part.partition,
+    startOffset: part.startOffset,
+    firstOffset: part.firstOffset,
+    nextOffset: part.nextOffset,
+    records: [...part.records],
+    bytes: part.bytes,
+  }));
+  const nextOffsets: Record<string, number> = {};
+  for (const [partition, offset] of Object.entries(result.nextOffsets)) {
+    nextOffsets[partition] = offset;
+  }
+  return {
+    status: result.status,
+    revision: result.revision,
+    partitions,
+    bytes: result.bytes,
+    recordCount: result.recordCount,
+    nextOffsets,
+    stopReason: result.stopReason,
+    generation,
+  };
+}
+
+function copyAck(ack: AckResult): AckResult {
+  const copy: AckResult = {
+    generation: ack.generation,
+    committed: ack.committed,
+    revision: ack.revision,
+    positions: { ...ack.positions },
+    advanced: { ...ack.advanced },
+  };
+  if (ack.reason !== undefined) copy.reason = ack.reason;
+  return copy;
 }
 
 /** Convenience factory so callers need not name the class. */
