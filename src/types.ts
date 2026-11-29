@@ -62,6 +62,8 @@ export interface CacheStats {
       complete: boolean;
       totalLength: number;
       bytes: number;
+      /** 该表示当前关联的全部依赖标签（只读观察用）。 */
+      tags: string[];
     }>;
   }>;
 }

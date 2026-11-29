@@ -25,6 +25,7 @@ import {
   parseHttpDate,
   parseIfNoneMatch,
   parseRangeHeader,
+  parseTagHeaders,
   setHeader,
   strongMatch,
   weakMatch,
@@ -38,12 +39,15 @@ import {
 } from './freshness.ts';
 import {
   type Fragment,
+  type TagSegment,
+  collectTags,
   findGaps,
   fragmentBytes,
   insertFragment,
   isComplete,
   isCovered,
   readBytes,
+  retagAll,
   unionRanges,
 } from './ranges.ts';
 import type {
@@ -89,6 +93,8 @@ interface Waiter {
 
 interface InFlight {
   key: string;
+  /** 发起该回源时的 URI 清除代号；代号变化后不再被新请求复用。 */
+  generation: number;
   controller: AbortController;
   waiters: Waiter[];
   settled: boolean;
@@ -121,6 +127,25 @@ function parseVary(value: string | undefined): string[] {
     .filter(Boolean);
 }
 
+/**
+ * 完整 200 响应的标签：整段正文使用该响应声明的标签。
+ * 响应不声明任何标签时返回空段落（明确表示「无标签」，与缺失区分）。
+ */
+function fullTags(resp: OriginResponse): TagSegment[] {
+  const tags = parseTagHeaders(resp.headers);
+  if (tags.length === 0 || resp.body.length === 0) return [];
+  return [{ start: 0, end: resp.body.length - 1, tags }];
+}
+
+/** 206 分片的标签：段落按该分片自身的 Content-Range 定位。 */
+function chunkTags(resp: OriginResponse): TagSegment[] {
+  const tags = parseTagHeaders(resp.headers);
+  if (tags.length === 0) return [];
+  const cr = parseContentRange(getHeader(resp.headers, 'content-range'));
+  if (!cr) return [];
+  return [{ start: cr.start, end: cr.end, tags }];
+}
+
 export class GatewayCache {
   readonly #maxBytes: number;
   readonly #origin: OriginFetch;
@@ -129,6 +154,14 @@ export class GatewayCache {
   #lru = new Map<number, { entry: UriEntry; rep: Representation }>();
   #totalBytes = 0;
   #nextRepId = 1;
+  /**
+   * 逐 URI 的清除代号。purge / purgeByTag 每清除某个 URI 的表示就推进其代号。
+   * 回源发起时记录当时代号，落地时若代号已变化，说明期间该 URI 发生过清除：
+   * 已在等待的调用仍可拿到自己的回源结果，但迟到结果不再写回，
+   * 因此它不能复活被清除的表示，也不能被随后到达的请求复用。
+   * 代号按 URI 隔离，清除标签 A 不影响其他 URI 上与标签 A 无关的并发回源。
+   */
+  #purgeGeneration = new Map<string, number>();
 
   constructor(options: GatewayCacheOptions) {
     if (!Number.isFinite(options.maxBytes) || options.maxBytes < 0) {
@@ -151,6 +184,7 @@ export class GatewayCache {
           complete: rep.complete,
           totalLength: rep.totalLength,
           bytes: fragmentBytes(rep.fragments),
+          tags: collectTags(rep.fragments),
         })),
       })),
     };
@@ -165,12 +199,60 @@ export class GatewayCache {
   purge(uri: string): boolean {
     const entry = this.#entries.get(uri);
     if (!entry) return false;
+    this.#bumpGeneration(uri);
     for (const rep of entry.reps) {
       this.#lru.delete(rep.id);
       this.#totalBytes -= fragmentBytes(rep.fragments);
     }
     this.#entries.delete(uri);
     return true;
+  }
+
+  /**
+   * 按依赖标签清除。
+   *
+   * 一个标签可能同时关联同一 URI 的多个表示（不同 Vary 变体 / 不同语言），
+   * 也可能跨越多个 URI（列表页与详情页）。只要某个表示有任一字节携带该标签，
+   * 整个表示都会被移除——同一表示的字节属于同一版本，部分保留没有意义。
+   *
+   * 已发起的在途回源不会被中止，仍在等待的调用可以拿到自己的回源结果；
+   * 但回源发起于本次清除之前，因此其结果不会写回，也不会被后续请求复用。
+   *
+   * @returns 被移除的表示数量。
+   */
+  purgeByTag(tag: string): number {
+    const wanted = tag.trim();
+    if (!wanted) return 0;
+    const doomed: Array<{ entry: UriEntry; rep: Representation }> = [];
+    for (const entry of this.#entries.values()) {
+      for (const rep of entry.reps) {
+        if (collectTags(rep.fragments).includes(wanted)) doomed.push({ entry, rep });
+      }
+    }
+    if (doomed.length === 0) return 0;
+    const touched = new Set<UriEntry>();
+    for (const { entry, rep } of doomed) {
+      this.#bumpGeneration(entry.uri);
+      touched.add(entry);
+      this.#detach(rep, entry);
+    }
+    for (const entry of touched) this.#cleanupEntry(entry);
+    return doomed.length;
+  }
+
+  #generation(uri: string): number {
+    return this.#purgeGeneration.get(uri) ?? 0;
+  }
+
+  #bumpGeneration(uri: string): void {
+    this.#purgeGeneration.set(uri, this.#generation(uri) + 1);
+  }
+
+  /** 回源发起时的清除代号；落地写回前必须仍然相等。 */
+  #writeGuard(entry: UriEntry): () => boolean {
+    const generation = this.#generation(entry.uri);
+    return () =>
+      this.#generation(entry.uri) === generation && this.#entries.get(entry.uri) === entry;
   }
 
   // ------------------------------------------------------------------
@@ -237,20 +319,23 @@ export class GatewayCache {
           }
           const filled = await this.#fillRange(entry, rep, req, headers, signal, requestRange.start, end);
           if (!this.#isLive(entry)) {
-            // 补齐等待期间被 purge：迟到片段未写回，直接交付本次回源响应
-            return this.#deliver(filled);
+            // 补齐等待期间整个条目被 purge：迟到片段未写回，只能交付本次回源结果。
+            // 若回源只是缺口而非调用方请求的完整范围，按调用方范围重新回源补足。
+            return await this.#deliverRange(entry, filled, req, headers, signal, requestRange.start, end);
           }
           const current = this.#findRep(entry, headers);
           if (current && isCovered(current.fragments, requestRange.start, this.#clipEnd(current, requestRange))) {
             this.#touch(current);
             return this.#serveRange(current, requestRange.start, this.#clipEnd(current, requestRange));
           }
-          // 新表示仍覆盖不了（例如片段属于新 ETag）：回源取完整表示
           if (current) {
+            // 新表示仍覆盖不了（例如片段属于新 ETag）：回源取完整表示
             const resp = await this.#forwardFull(entry, current, req, headers, signal, false);
             return this.#deliver(resp);
           }
-          return this.#deliver(filled);
+          // 本次补齐的片段因标签清除未能写回（条目仍在但已无匹配表示）。
+          // 补齐只取了缺口，可能不是本次请求的完整范围；缺失时重新按调用方范围回源。
+          return await this.#deliverRange(entry, filled, req, headers, signal, requestRange.start, end);
         }
 
         if (!rep.complete) {
@@ -428,6 +513,7 @@ export class GatewayCache {
       extra,
       dropRange: true,
     });
+    const writeGuard = this.#writeGuard(entry);
 
     const response = await this.#sharedOrigin(
       entry,
@@ -435,8 +521,8 @@ export class GatewayCache {
       originReq,
       signal,
       async (resp) => {
-        // 仅当条目与表示仍然存活时才允许写回
-        if (this.#entries.get(entry.uri) !== entry || !entry.reps.includes(rep)) return;
+        // 仅当条目与表示仍存活、且期间未发生清除时才允许写回
+        if (!writeGuard() || !entry.reps.includes(rep)) return;
         if (resp.status === 304) {
           this.#apply304(rep, resp);
         } else if (resp.status === 200) {
@@ -446,13 +532,14 @@ export class GatewayCache {
     );
 
     if (response.status === 304) {
-      if (this.#entries.get(entry.uri) !== entry || !entry.reps.includes(rep)) {
+      if (!writeGuard() || !entry.reps.includes(rep)) {
         return { kind: 'notmodified', rep: undefined, response };
       }
       return { kind: 'notmodified', rep, response };
     }
     if (response.status === 200) {
-      const current = this.#findRep(entry, headers);
+      // 写回被清除拦截（writeGuard 失败）时不能复用旧表示
+      const current = writeGuard() ? this.#findRep(entry, headers) : undefined;
       return { kind: 'replaced', rep: current, response };
     }
     return { kind: 'passthrough', response };
@@ -465,6 +552,9 @@ export class GatewayCache {
     }
     if (h.etag !== undefined) rep.etag = h.etag;
     if (h['last-modified'] !== undefined) rep.lastModified = h['last-modified'];
+    // 304 未带标签时沿用被验证表示原有的标签；带了标签则整段刷新为该响应声明的标签
+    const tags = parseTagHeaders(h);
+    if (tags.length > 0) retagAll(rep.fragments, tags);
     rep.cacheControl = parseCacheControl(rep.responseHeaders['cache-control']);
     rep.storedAt = this.#clock.now();
     rep.dateMs = parseHttpDate(h.date) ?? rep.storedAt;
@@ -495,6 +585,7 @@ export class GatewayCache {
     if (rep.etag && isStrongEtag(rep.etag)) extra['if-range'] = rep.etag;
 
     const originReq = this.#buildOriginRequest(req, headers, { extra, dropRange: false });
+    const writeGuard = this.#writeGuard(entry);
 
     return this.#sharedOrigin(
       entry,
@@ -502,7 +593,7 @@ export class GatewayCache {
       originReq,
       signal,
       async (resp) => {
-        if (this.#entries.get(entry.uri) !== entry || !entry.reps.includes(rep)) return;
+        if (!writeGuard() || !entry.reps.includes(rep)) return;
         if (resp.status === 206) {
           const cr = parseContentRange(getHeader(resp.headers, 'content-range'));
           const etag = getHeader(resp.headers, 'etag');
@@ -510,7 +601,12 @@ export class GatewayCache {
           if (rep.etag && strongMatch(rep.etag, etag) && cr.total === rep.totalLength) {
             // 同一变体、同一强校验器、一致总长度：允许合并
             const oldBytes = fragmentBytes(rep.fragments);
-            insertFragment(rep.fragments, { start: cr.start, end: cr.end, body: resp.body });
+            insertFragment(rep.fragments, {
+              start: cr.start,
+              end: cr.end,
+              body: resp.body,
+              tagged: chunkTags(resp),
+            });
             this.#afterFragmentChange(entry, rep, oldBytes);
           } else {
             // 新 ETag：重新确定当前表示（片段种子，等待后续完整响应或继续补齐）
@@ -537,13 +633,14 @@ export class GatewayCache {
   ): Promise<OriginResponse> {
     const originReq = this.#buildOriginRequest(req, headers, { extra: {}, dropRange: true });
     const signature = this.#requestSignature(headers, 'full');
+    const writeGuard = this.#writeGuard(entry);
     return this.#sharedOrigin(
       entry,
       `full:${forceNew ? 'new' : rep.id}:${signature}`,
       originReq,
       signal,
       async (resp) => {
-        if (this.#entries.get(entry.uri) !== entry) return;
+        if (!writeGuard()) return;
         if (resp.status === 200) this.#storeFull(entry, resp, headers);
       },
     );
@@ -561,6 +658,7 @@ export class GatewayCache {
       : 'full';
     const originReq = this.#buildOriginRequest(req, headers, { extra: {}, dropRange: false });
     const signature = this.#requestSignature(headers, rangeTag);
+    const writeGuard = this.#writeGuard(entry);
 
     return this.#sharedOrigin(
       entry,
@@ -568,7 +666,7 @@ export class GatewayCache {
       originReq,
       signal,
       async (resp) => {
-        if (this.#entries.get(entry.uri) !== entry) return;
+        if (!writeGuard()) return;
         if (resp.status === 200) {
           this.#storeFull(entry, resp, headers);
         } else if (resp.status === 206) {
@@ -618,14 +716,16 @@ export class GatewayCache {
     leaderSignal: AbortSignal | undefined,
     onSettle: (resp: OriginResponse) => Promise<void> | void,
   ): Promise<OriginResponse> {
+    const generation = this.#generation(entry.uri);
     const existing = entry.inflight.get(key);
-    if (existing) {
+    // 清除前发起的回源不再复用：清除后到达的请求必须重新获取。
+    if (existing && existing.generation === generation) {
       return this.#attachWaiter(existing, leaderSignal);
     }
 
     const controller = new AbortController();
     if (leaderSignal?.aborted) controller.abort();
-    const flight: InFlight = { key, controller, waiters: [], settled: false };
+    const flight: InFlight = { key, generation, controller, waiters: [], settled: false };
     entry.inflight.set(key, flight);
     const leaderPromise = this.#attachWaiter(flight, leaderSignal);
 
@@ -648,7 +748,8 @@ export class GatewayCache {
       }
 
       const waiters = flight.waiters.splice(0);
-      entry.inflight.delete(key);
+      // 清除后可能已用同键发起新回源，只摘除属于本次的回源
+      if (entry.inflight.get(key) === flight) entry.inflight.delete(key);
       for (const w of waiters) {
         if (w.signal) w.signal.removeEventListener('abort', w.onAbort);
         if (captured) {
@@ -740,7 +841,14 @@ export class GatewayCache {
     };
 
     const oldBytes = fragmentBytes(base.fragments);
-    base.fragments = [{ start: 0, end: resp.body.length - 1, body: Buffer.from(resp.body) }];
+    base.fragments = [
+      {
+        start: 0,
+        end: resp.body.length - 1,
+        body: Buffer.from(resp.body),
+        tagged: fullTags(resp),
+      },
+    ];
     base.totalLength = resp.body.length;
     base.responseHeaders = { ...resp.headers };
     base.etag = etag;
@@ -803,7 +911,12 @@ export class GatewayCache {
       } as Representation);
 
     const oldBytes = fragmentBytes(rep.fragments);
-    insertFragment(rep.fragments, { start: cr.start, end: cr.end, body: Buffer.from(resp.body) });
+    insertFragment(rep.fragments, {
+      start: cr.start,
+      end: cr.end,
+      body: Buffer.from(resp.body),
+      tagged: chunkTags(resp),
+    });
     if (!existing) entry.reps.push(rep);
     this.#afterFragmentChange(entry, rep, oldBytes);
     return entry.reps.includes(rep) ? rep : undefined;
@@ -918,5 +1031,48 @@ export class GatewayCache {
     const headers = { ...resp.headers };
     setHeader(headers, 'content-length', String(resp.body.length));
     return { status: resp.status, headers, body: Buffer.from(resp.body) };
+  }
+
+  /**
+   * 交付一次 206 范围补齐的结果。
+   * 正常情况下补齐回源正是本次请求的缺口并集；若期间发生标签清除，回源可能是缺口并集
+   * 而非完整客户端范围，此时不能把缺口字节当成完整范围返回，需按调用方范围重新回源。
+   */
+  async #deliverRange(
+    entry: UriEntry,
+    resp: OriginResponse,
+    req: GatewayRequest,
+    headers: HeadersMap,
+    signal: AbortSignal | undefined,
+    wantStart: number,
+    wantEnd: number,
+  ): Promise<GatewayResponse> {
+    const cr = resp.status === 206 ? parseContentRange(getHeader(resp.headers, 'content-range')) : null;
+    if (cr && cr.start === wantStart && cr.end === wantEnd) return this.#deliver(resp);
+
+    // 清除已发生：以调用方请求的范围重新回源（不再等待旧的缺口回源）
+    let live = this.#entries.get(entry.uri);
+    if (!live) {
+      live = { uri: entry.uri, reps: [], inflight: new Map() };
+      this.#entries.set(entry.uri, live);
+    }
+    const target = live;
+    const originReq = this.#buildOriginRequest(req, headers, { extra: {}, dropRange: false });
+    const signature = this.#requestSignature(headers, `bytes=${wantStart}-${wantEnd}`);
+    const writeGuard = this.#writeGuard(target);
+    const fresh = await this.#sharedOrigin(target, `range:${signature}`, originReq, signal, async (r) => {
+      if (!writeGuard()) return;
+      if (r.status === 206) {
+        const c = parseContentRange(getHeader(r.headers, 'content-range'));
+        const etag = getHeader(r.headers, 'etag');
+        if (c && etag && isStrongEtag(etag) && Number.isFinite(c.total)) {
+          this.#seedPartial(target, r, headers, c, etag);
+        }
+      } else if (r.status === 200) {
+        this.#storeFull(target, r, headers);
+      }
+    });
+    this.#cleanupEntry(target);
+    return this.#deliver(fresh);
   }
 }

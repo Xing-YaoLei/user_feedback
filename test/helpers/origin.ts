@@ -17,6 +17,23 @@ export interface MockResource {
   cacheControl?: string;
   vary?: string;
   extraHeaders?: Record<string, string>;
+  /** 响应声明的依赖标签（写入 cache-tag）。 */
+  cacheTags?: string;
+  /** 304 响应省略标签头部，用于验证「沿用它验证过的表示标签」。 */
+  omitTagsOn304?: boolean;
+  /** 按字节区间声明不同标签，用于验证 206 分片合并保留各片标签。 */
+  shardTags?: Array<{ start: number; end: number; tag: string }>;
+}
+
+/** 按区间解析该响应应携带的标签（空字符串表示不带标签）。 */
+function tagsFor(resource: MockResource, start: number, end: number): string {
+  if (resource.shardTags) {
+    const tags = resource.shardTags
+      .filter((s) => s.start <= end && s.end >= start)
+      .map((s) => s.tag);
+    return [...new Set(tags)].join(',');
+  }
+  return resource.cacheTags ?? '';
 }
 
 export interface OriginCall {
@@ -201,7 +218,10 @@ export class ControlledOrigin {
     if (inm !== undefined) {
       const tags = inm.split(',').map((t) => t.trim());
       if (tags.includes(resource.etag) || tags.includes('*')) {
-        call.resolve({ status: 304, headers: { ...baseHeaders }, body: Buffer.alloc(0) });
+        const headers304: Record<string, string> = { ...baseHeaders };
+        const tags304 = resource.omitTagsOn304 ? '' : tagsFor(resource, 0, resource.body.length - 1);
+        if (tags304) headers304['cache-tag'] = tags304;
+        call.resolve({ status: 304, headers: headers304, body: Buffer.alloc(0) });
         return;
       }
     } else {
@@ -210,7 +230,10 @@ export class ControlledOrigin {
         const imsMs = Date.parse(ims);
         const lmMs = Date.parse(resource.lastModified);
         if (!Number.isNaN(imsMs) && !Number.isNaN(lmMs) && lmMs <= imsMs) {
-          call.resolve({ status: 304, headers: { ...baseHeaders }, body: Buffer.alloc(0) });
+          const headers304: Record<string, string> = { ...baseHeaders };
+          const tags304 = resource.omitTagsOn304 ? '' : tagsFor(resource, 0, resource.body.length - 1);
+          if (tags304) headers304['cache-tag'] = tags304;
+          call.resolve({ status: 304, headers: headers304, body: Buffer.alloc(0) });
           return;
         }
       }
@@ -221,9 +244,14 @@ export class ControlledOrigin {
     const rangeHeader = getHeader(req.headers, 'range');
     const range = rangeHeader ? parseRangeHeader(rangeHeader) : null;
     if (ifRange !== undefined && ifRange.trim() !== resource.etag) {
+      const fullTags = tagsFor(resource, 0, resource.body.length - 1);
       call.resolve({
         status: 200,
-        headers: { ...baseHeaders, 'content-length': String(resource.body.length) },
+        headers: {
+          ...baseHeaders,
+          'content-length': String(resource.body.length),
+          ...(fullTags ? { 'cache-tag': fullTags } : {}),
+        },
         body: Buffer.from(resource.body),
       });
       return;
@@ -241,21 +269,28 @@ export class ControlledOrigin {
         return;
       }
       const slice = resource.body.subarray(start, end + 1);
+      const shardTags = tagsFor(resource, start, end);
       call.resolve({
         status: 206,
         headers: {
           ...baseHeaders,
           'content-range': `bytes ${start}-${end}/${resource.body.length}`,
           'content-length': String(slice.length),
+          ...(shardTags ? { 'cache-tag': shardTags } : {}),
         },
         body: Buffer.from(slice),
       });
       return;
     }
 
+    const fullTags = tagsFor(resource, 0, resource.body.length - 1);
     call.resolve({
       status: 200,
-      headers: { ...baseHeaders, 'content-length': String(resource.body.length) },
+      headers: {
+        ...baseHeaders,
+        'content-length': String(resource.body.length),
+        ...(fullTags ? { 'cache-tag': fullTags } : {}),
+      },
       body: Buffer.from(resource.body),
     });
   }

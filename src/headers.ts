@@ -177,6 +177,27 @@ export const FORWARDABLE_REQUEST_HEADERS = [
   'user-agent',
 ] as const;
 
+/**
+ * 源站声明「依赖标签」的响应头部（逗号分隔）。
+ * `Cache-Tag` 与 `Surrogate-Key` 两种常见写法都识别，取并集。
+ * 标签区分大小写，仅去除首尾空白；空标签忽略。
+ */
+export const TAG_HEADERS = ['cache-tag', 'surrogate-key'] as const;
+
+/** 从响应头部解析依赖标签（去重、保持出现顺序）。 */
+export function parseTagHeaders(headers: HeadersMap): string[] {
+  const out: string[] = [];
+  for (const name of TAG_HEADERS) {
+    const value = getHeader(headers, name);
+    if (!value) continue;
+    for (const part of value.split(',')) {
+      const tag = part.trim();
+      if (tag && !out.includes(tag)) out.push(tag);
+    }
+  }
+  return out;
+}
+
 /** 合成响应时逐字透传的响应头部；其余由缓存按语义重新生成。 */
 export const PASSTHROUGH_RESPONSE_HEADERS = [
   'content-type',

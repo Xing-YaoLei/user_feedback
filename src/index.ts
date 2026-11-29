@@ -14,6 +14,7 @@ export {
   parseRangeHeader,
   parseContentRange,
   parseCacheControl,
+  parseTagHeaders,
   isStrongEtag,
   strongMatch,
   weakMatch,
@@ -25,6 +26,8 @@ export {
   fragmentBytes,
   isCovered,
   isComplete,
+  collectTags,
   type Fragment,
+  type TagSegment,
 } from './ranges.ts';
 export { evaluateFreshness, decideServe, isStorable } from './freshness.ts';
