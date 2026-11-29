@@ -1,4 +1,5 @@
 export { DoubleGateBarrier } from "./barrier.ts";
+export { InMemoryBarrierStorage, JsonFileBarrierStorage } from "./storage.ts";
 export {
   BarrierError,
   BrokenRoundError,
@@ -11,9 +12,15 @@ export {
 export type {
   ArriveOutcome,
   BarrierCallbacks,
+  BarrierStorage,
   BreakReason,
   Credential,
   DepartOutcome,
+  PersistedArrival,
+  PersistedBarrierState,
+  PersistedDeparture,
+  PersistedRejection,
+  PersistedRound,
   RosterEntry,
   RoundCompletion,
   RoundInfo,

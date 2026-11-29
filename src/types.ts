@@ -91,3 +91,87 @@ export interface RoundCompletion {
   nextRoundId: number;
   info: RoundInfo;
 }
+
+/* ------------------------------------------------------------------ */
+/* 持久化与恢复（协调器重启）                                            */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 已结算等待的拒绝终态（可序列化）。
+ * 破坏轮上的到达 / 离开拒绝在恢复后按原错误类型重放。
+ */
+export interface PersistedRejection {
+  /** 错误构造器名（如 BrokenRoundError、StaleCredentialError）。 */
+  name: string;
+  message: string;
+  /** BrokenRoundError 携带的轮次号。 */
+  roundId?: number;
+}
+
+/** 已记录到达的持久化形态（含等待中与已结算两种情况）。 */
+export interface PersistedArrival {
+  participantId: string;
+  sessionId: string;
+  /** 是否已结算；gathering 阶段写入快照后崩溃时可能为 false。 */
+  settled: boolean;
+  /** 已结算的成功终态（含签发凭证），未结算或被拒绝时为 null。 */
+  outcome: ArriveOutcome | null;
+  rejection: PersistedRejection | null;
+}
+
+/** 已记录离开的持久化形态。 */
+export interface PersistedDeparture {
+  participantId: string;
+  settled: boolean;
+  /** 已结算的成功终态，未结算或被拒绝时为 null。 */
+  outcome: DepartOutcome | null;
+  rejection: PersistedRejection | null;
+}
+
+/** 单个历史轮账本的持久化形态。 */
+export interface PersistedRound {
+  roundId: number;
+  state: RoundState;
+  /** 本轮冻结名册：participantId -> 会话代次。 */
+  roster: RosterEntry[];
+  arrivals: PersistedArrival[];
+  departures: PersistedDeparture[];
+  /** 已签发凭证令牌 -> 绑定的 participantId。 */
+  tokens: Array<{ token: string; participantId: string }>;
+  breakReason: BreakReason | null;
+}
+
+/**
+ * 协调器的完整可恢复快照。
+ * 覆盖：冻结名册、已记录的到达与离开、签发凭证、失效会话、终态结果、
+ * 以及待生效的名册变更。
+ */
+export interface PersistedBarrierState {
+  /** 快照格式版本，便于未来演进。 */
+  version: 1;
+  currentId: number;
+  /** 当前生效名册（下一轮冻结来源，不含待应用调整）。 */
+  roster: RosterEntry[];
+  /** 待生效加入：participantId -> 会话代次。 */
+  pendingJoins: RosterEntry[];
+  /** 待生效退出的 participantId 列表。 */
+  pendingLeaves: string[];
+  /** 已失效会话代次。 */
+  invalidSessions: string[];
+  /** 全部历史轮账本（含当前轮），按轮次号升序。 */
+  rounds: PersistedRound[];
+}
+
+/**
+ * 调用方提供的同步存储。
+ *
+ * 屏障在每次同步状态迁移事务结束后整体覆写一次快照（崩溃原子性由调用方保证，
+ * 例如 JSON 文件适配器采用临时文件 + rename）。所有方法均为同步：
+ * 持久化与状态迁移处于同一事务语义内，await 期间的交错状态不会被半写入。
+ */
+export interface BarrierStorage {
+  /** 读取最近一次快照；从未持久化时返回 null。 */
+  load(): PersistedBarrierState | null;
+  /** 整体覆写快照。 */
+  save(state: PersistedBarrierState): void;
+}

@@ -9,9 +9,15 @@ import {
 import type {
   ArriveOutcome,
   BarrierCallbacks,
+  BarrierStorage,
   BreakReason,
   Credential,
   DepartOutcome,
+  PersistedArrival,
+  PersistedBarrierState,
+  PersistedDeparture,
+  PersistedRejection,
+  PersistedRound,
   RosterEntry,
   RoundCompletion,
   RoundInfo,
@@ -33,6 +39,8 @@ interface ArriveRecord {
   settled: boolean;
   /** 结算后的终态结果，结算后到达直接重放。 */
   outcome: ArriveOutcome | null;
+  /** 结算后的拒绝终态（轮次破坏），用于持久化与重放。 */
+  rejection: Error | null;
 }
 
 interface DepartRecord {
@@ -85,7 +93,7 @@ function deferredArrive(sessionId: string): ArriveRecord {
     resolve = res;
     reject = rej;
   });
-  return { promise, resolve, reject, sessionId, settled: false, outcome: null };
+  return { promise, resolve, reject, sessionId, settled: false, outcome: null, rejection: null };
 }
 
 function deferredDepart(): DepartRecord {
@@ -115,6 +123,33 @@ function newToken(roundId: number, participantId: string): string {
       ? globalThis.crypto.randomUUID()
       : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   return `r${roundId}.${participantId}.${random}`;
+}
+
+/** 将拒绝终态序列化为可持久化形态。 */
+function persistRejection(error: Error): PersistedRejection {
+  const persisted: PersistedRejection = { name: error.name, message: error.message };
+  if (error instanceof BrokenRoundError) {
+    persisted.roundId = error.roundId;
+  }
+  return persisted;
+}
+
+/** 按持久化的错误名重建拒绝终态；未知类型回退为 StaleCredentialError。 */
+function restoreRejection(persisted: PersistedRejection): Error {
+  switch (persisted.name) {
+    case "BrokenRoundError":
+      return new BrokenRoundError(persisted.roundId ?? 0, persisted.message);
+    case "StaleCredentialError":
+      return new StaleCredentialError(persisted.message);
+    case "SessionMismatchError":
+      return new SessionMismatchError(persisted.message);
+    case "UnknownParticipantError":
+      return new UnknownParticipantError(persisted.message);
+    case "InvalidRoundStateError":
+      return new InvalidRoundStateError(persisted.message);
+    default:
+      return new StaleCredentialError(persisted.message);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -150,13 +185,77 @@ export class DoubleGateBarrier {
   private pendingLeaves = new Set<string>();
   /** 已失效会话，阻止旧代次重新进入后继轮。 */
   private readonly invalidSessions = new Set<string>();
+  /** 调用方存储；缺省时实例仅在内存中运行（与基线行为一致）。 */
+  private readonly storage: BarrierStorage | null;
 
-  constructor(initialRoster: readonly RosterEntry[], callbacks: BarrierCallbacks = {}) {
+  constructor(
+    initialRoster: readonly RosterEntry[],
+    callbacks: BarrierCallbacks = {},
+    storage: BarrierStorage | null = null,
+  ) {
     this.callbacks = callbacks;
+    this.storage = storage;
     this.roster = new Map(initialRoster.map((e) => [e.participantId, e.sessionId]));
     this.currentId = 0;
     const first = this.advanceRound();
+    this.persist();
     this.callbacks.onRoundStart?.(first);
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* 对外 API：重启恢复                                                  */
+  /* ---------------------------------------------------------------- */
+
+  /**
+   * 从调用方存储恢复协调器。
+   *
+   * 存储中存在快照时：重建冻结名册、已记录的到达 / 离开、签发凭证、失效会话、
+   * 终态结果与待生效名册变更。恢复过程不重放历史事件回调（回调副作用在崩溃前
+   * 已对外发生），但 arrive / depart / completion 的终态结果与凭证均可重放，
+   * 当前轮有效凭证可继续使用。
+   *
+   * 存储为空时：与直接构造等价，以 initialRoster 开启首轮并写入快照。
+   */
+  static restore(
+    storage: BarrierStorage,
+    initialRoster: readonly RosterEntry[] = [],
+    callbacks: BarrierCallbacks = {},
+  ): DoubleGateBarrier {
+    const snapshot = storage.load();
+    if (snapshot === null) {
+      return new DoubleGateBarrier(initialRoster, callbacks, storage);
+    }
+    validateSnapshot(snapshot);
+
+    // 绕过构造函数的首轮初始化，逐字段重建内部状态。
+    const barrier = Object.create(DoubleGateBarrier.prototype) as DoubleGateBarrier;
+    (barrier as { callbacks: BarrierCallbacks }).callbacks = callbacks;
+    (barrier as { storage: BarrierStorage | null }).storage = storage;
+    (barrier as { ledgers: Map<number, RoundLedger> }).ledgers = new Map();
+    barrier.currentId = snapshot.currentId;
+    barrier.roster = new Map(snapshot.roster.map((e) => [e.participantId, e.sessionId]));
+    barrier.pendingJoins = new Map(
+      snapshot.pendingJoins.map((e) => [e.participantId, e.sessionId]),
+    );
+    barrier.pendingLeaves = new Set(snapshot.pendingLeaves);
+    (barrier as { invalidSessions: Set<string> }).invalidSessions = new Set(
+      snapshot.invalidSessions,
+    );
+
+    for (const round of snapshot.rounds) {
+      barrier.ledgers.set(round.roundId, barrier.restoreLedger(round));
+    }
+    if (!barrier.ledgers.has(barrier.currentId)) {
+      throw new InvalidRoundStateError(
+        `持久化快照缺少当前轮 ${barrier.currentId} 的账本，无法恢复`,
+      );
+    }
+    return barrier;
+  }
+
+  /** 导出当前完整快照（调用方可自行备份 / 审计；正常运行时存储由屏障自动写入）。 */
+  exportState(): PersistedBarrierState {
+    return this.snapshotState();
   }
 
   /* ---------------------------------------------------------------- */
@@ -292,6 +391,7 @@ export class DoubleGateBarrier {
         this.completeRound(ledger);
       }
     }
+    this.persist();
     return record.promise;
   }
 
@@ -357,6 +457,7 @@ export class DoubleGateBarrier {
       );
     }
     this.pendingJoins.set(participantId, sessionId);
+    this.persist();
   }
 
   /** 申请正常退出：后继轮起从名册移除；当前轮不受影响。 */
@@ -364,6 +465,7 @@ export class DoubleGateBarrier {
     if (this.pendingJoins.has(participantId)) {
       // 尚未生效的加入直接撤回。
       this.pendingJoins.delete(participantId);
+      this.persist();
       return;
     }
     if (!this.roster.has(participantId)) {
@@ -372,6 +474,7 @@ export class DoubleGateBarrier {
       );
     }
     this.pendingLeaves.add(participantId);
+    this.persist();
   }
 
   /* ---------------------------------------------------------------- */
@@ -396,6 +499,7 @@ export class DoubleGateBarrier {
       );
     }
     this.breakRound(ledger, { kind: "cancelled", participantId });
+    this.persist();
   }
 
   /**
@@ -419,6 +523,7 @@ export class DoubleGateBarrier {
         });
       }
     }
+    this.persist();
   }
 
   /**
@@ -437,6 +542,7 @@ export class DoubleGateBarrier {
     // 新轮以冻结名册中的会话代次作为全新代次重新开始。
     this.invalidSessions.clear();
     const info = this.advanceRound();
+    this.persist();
     this.callbacks.onRoundStart?.(info);
     return info;
   }
@@ -562,6 +668,7 @@ export class DoubleGateBarrier {
     if (ledger.arrivals.size === ledger.roster.size) {
       this.openEntryGate(ledger);
     }
+    this.persist();
     return record.promise;
   }
 
@@ -631,8 +738,10 @@ export class DoubleGateBarrier {
 
     for (const record of ledger.arrivals.values()) {
       if (!record.settled) {
+        const error = new BrokenRoundError(ledger.roundId, message);
         record.settled = true;
-        record.reject(new BrokenRoundError(ledger.roundId, message));
+        record.rejection = error;
+        record.reject(error);
       }
     }
     for (const record of ledger.departures.values()) {
@@ -711,5 +820,152 @@ export class DoubleGateBarrier {
       departed: [...ledger.departures.keys()],
       breakReason: ledger.breakReason,
     };
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* 内部：持久化与恢复                                                  */
+  /* ---------------------------------------------------------------- */
+
+  /** 将完整快照写入调用方存储；无存储时为空操作（纯内存模式）。 */
+  private persist(): void {
+    this.storage?.save(this.snapshotState());
+  }
+
+  private snapshotState(): PersistedBarrierState {
+    const rounds: PersistedRound[] = [];
+    for (const ledger of this.ledgers.values()) {
+      rounds.push(this.snapshotRound(ledger));
+    }
+    return {
+      version: 1,
+      currentId: this.currentId,
+      roster: this.entriesOf(this.roster),
+      pendingJoins: this.entriesOf(this.pendingJoins),
+      pendingLeaves: [...this.pendingLeaves],
+      invalidSessions: [...this.invalidSessions],
+      rounds,
+    };
+  }
+
+  private entriesOf(map: Map<string, string>): RosterEntry[] {
+    return [...map.entries()].map(([participantId, sessionId]) => ({
+      participantId,
+      sessionId,
+    }));
+  }
+
+  private snapshotRound(ledger: RoundLedger): PersistedRound {
+    const arrivals: PersistedArrival[] = [...ledger.arrivals.entries()].map(
+      ([participantId, record]) => ({
+        participantId,
+        sessionId: record.sessionId,
+        settled: record.settled,
+        outcome: record.outcome,
+        rejection: record.rejection === null ? null : persistRejection(record.rejection),
+      }),
+    );
+    const departures: PersistedDeparture[] = [...ledger.departures.entries()].map(
+      ([participantId, record]) => ({
+        participantId,
+        settled: record.settled,
+        outcome: record.outcome,
+        rejection: record.rejection === null ? null : persistRejection(record.rejection),
+      }),
+    );
+    return {
+      roundId: ledger.roundId,
+      state: ledger.state,
+      roster: this.entriesOf(ledger.roster),
+      arrivals,
+      departures,
+      tokens: [...ledger.tokens.entries()].map(([token, participantId]) => ({
+        token,
+        participantId,
+      })),
+      breakReason: ledger.breakReason,
+    };
+  }
+
+  /** 由持久化轮账本重建内存账本，并重放全部终态结果。 */
+  private restoreLedger(round: PersistedRound): RoundLedger {
+    const ledger: RoundLedger = {
+      roundId: round.roundId,
+      state: round.state,
+      roster: new Map(round.roster.map((e) => [e.participantId, e.sessionId])),
+      arrivals: new Map(),
+      departures: new Map(),
+      completion: null,
+      tokens: new Map(round.tokens.map((t) => [t.token, t.participantId])),
+      breakReason: round.breakReason,
+    };
+
+    for (const persisted of round.arrivals) {
+      const record = deferredArrive(persisted.sessionId);
+      record.settled = persisted.settled;
+      record.outcome = persisted.outcome;
+      if (persisted.rejection !== null) {
+        const error = restoreRejection(persisted.rejection);
+        record.rejection = error;
+        record.reject(error);
+      } else if (persisted.outcome !== null) {
+        record.resolve(persisted.outcome);
+      }
+      // 静默接住恢复时没有调用方持有的拒绝承诺，避免未处理拒绝。
+      record.promise.catch(() => {});
+      ledger.arrivals.set(persisted.participantId, record);
+    }
+
+    for (const persisted of round.departures) {
+      const record = deferredDepart();
+      record.settled = persisted.settled;
+      record.outcome = persisted.outcome;
+      if (persisted.rejection !== null) {
+        const error = restoreRejection(persisted.rejection);
+        record.rejection = error;
+        record.reject(error);
+      } else if (persisted.outcome !== null) {
+        record.resolve(persisted.outcome);
+      }
+      record.promise.catch(() => {});
+      ledger.departures.set(persisted.participantId, record);
+    }
+
+    return ledger;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 快照校验：防御损坏 / 不兼容的持久化数据                                */
+/* ------------------------------------------------------------------ */
+
+function validateSnapshot(snapshot: PersistedBarrierState): void {
+  if (snapshot === null || typeof snapshot !== "object" || snapshot.version !== 1) {
+    throw new InvalidRoundStateError("持久化快照缺失或版本不受支持");
+  }
+  if (
+    typeof snapshot.currentId !== "number" ||
+    !Array.isArray(snapshot.roster) ||
+    !Array.isArray(snapshot.pendingJoins) ||
+    !Array.isArray(snapshot.pendingLeaves) ||
+    !Array.isArray(snapshot.invalidSessions) ||
+    !Array.isArray(snapshot.rounds) ||
+    snapshot.rounds.length === 0
+  ) {
+    throw new InvalidRoundStateError("持久化快照结构不完整，无法恢复");
+  }
+  const states: readonly RoundState[] = ["gathering", "open", "completed", "broken"];
+  for (const round of snapshot.rounds) {
+    if (
+      typeof round.roundId !== "number" ||
+      !states.includes(round.state) ||
+      !Array.isArray(round.roster) ||
+      !Array.isArray(round.arrivals) ||
+      !Array.isArray(round.departures) ||
+      !Array.isArray(round.tokens)
+    ) {
+      throw new InvalidRoundStateError(
+        `持久化轮次 ${round.roundId} 账本结构损坏，无法恢复`,
+      );
+    }
   }
 }
