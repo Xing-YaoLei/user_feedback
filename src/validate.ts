@@ -1,5 +1,5 @@
 import { ResourceLimitError } from './errors.ts';
-import { joinInstancePath, joinSchemaPath } from './pointer.ts';
+import { canonicalSchemaPath, joinInstancePath, joinSchemaPath } from './pointer.ts';
 import type {
   CompiledNode,
   CompiledSchema,
@@ -32,8 +32,9 @@ export function validate(
   try {
     runSchema(loaded.root, instance, {
       state,
+      doc: loaded.entry,
       instancePath: '',
-      schemaPath: '#',
+      schemaPath: canonicalSchemaPath(loaded.entry, ''),
       depth: 0,
     });
   } catch (err) {
@@ -63,6 +64,8 @@ interface MutableState {
 
 interface EvalContext {
   state: MutableState;
+  /** 当前 Schema 位置所属文档名；单文档模式下为 ''。 */
+  doc: string;
   instancePath: string;
   schemaPath: string;
   depth: number;
@@ -112,6 +115,7 @@ function runSchema(schema: CompiledSchema, instance: unknown, ctx: EvalContext):
   }
   if (schema === false) {
     state.errors.push({
+      doc: ctx.doc,
       instancePath: ctx.instancePath,
       schemaPath: ctx.schemaPath,
       keyword: 'false-schema',
@@ -124,11 +128,16 @@ function runSchema(schema: CompiledSchema, instance: unknown, ctx: EvalContext):
 
   // $ref 与同级关键字按 2020-12 语义并列求值；它是原地引用，
   // 注解（已求值字段）合并回当前作用域。
+  // 跨文档引用时，目标内部产生的错误归属目标文档，Schema 路径切换为
+  // 目标节点在其文档内的规范路径（'文档名#/...'）。
   if (schema.refTarget !== undefined) {
+    const refDoc = schema.refDoc ?? schema.doc;
+    const refPointer = schema.refPointer ?? '';
     const refSet = runSchema(schema.refTarget, instance, {
       state,
+      doc: refDoc,
       instancePath: ctx.instancePath,
-      schemaPath: joinSchemaPath(ctx.schemaPath, '$ref'),
+      schemaPath: canonicalSchemaPath(refDoc, refPointer),
       depth: ctx.depth,
     });
     mergeInto(evaluated, refSet);
@@ -136,6 +145,7 @@ function runSchema(schema: CompiledSchema, instance: unknown, ctx: EvalContext):
 
   if (schema.type !== undefined && !matchesType(instance, schema.type)) {
     state.errors.push({
+      doc: ctx.doc,
       instancePath: ctx.instancePath,
       schemaPath: joinSchemaPath(ctx.schemaPath, 'type'),
       keyword: 'type',
@@ -207,6 +217,7 @@ function evalProperties(
     evaluated.add(name);
     runSchema(sub, instance[name], {
       state: ctx.state,
+      doc: ctx.doc,
       instancePath: joinInstancePath(ctx.instancePath, name),
       schemaPath: joinSchemaPath(ctx.schemaPath, 'properties', name),
       depth: ctx.depth + 1,
@@ -218,6 +229,7 @@ function evalRequired(schema: CompiledNode, instance: Record<string, unknown>, c
   for (const name of schema.required!) {
     if (!Object.prototype.hasOwnProperty.call(instance, name)) {
       ctx.state.errors.push({
+        doc: ctx.doc,
         instancePath: ctx.instancePath,
         schemaPath: joinSchemaPath(ctx.schemaPath, 'required'),
         keyword: 'required',
@@ -232,6 +244,7 @@ function evalItems(items: CompiledSchema, instance: unknown[], ctx: EvalContext)
   for (let i = 0; i < instance.length; i += 1) {
     runSchema(items, instance[i], {
       state: ctx.state,
+      doc: ctx.doc,
       instancePath: joinInstancePath(ctx.instancePath, i),
       schemaPath: joinSchemaPath(ctx.schemaPath, 'items'),
       depth: ctx.depth + 1,
@@ -270,6 +283,7 @@ function evalAnyOf(
       ctx.state.errors.push(...outcome.errors);
     }
     ctx.state.errors.push({
+      doc: ctx.doc,
       instancePath: ctx.instancePath,
       schemaPath: joinSchemaPath(ctx.schemaPath, 'anyOf'),
       keyword: 'anyOf',
@@ -299,6 +313,7 @@ function evalOneOf(
       ctx.state.errors.push(...outcome.errors);
     }
     ctx.state.errors.push({
+      doc: ctx.doc,
       instancePath: ctx.instancePath,
       schemaPath: joinSchemaPath(ctx.schemaPath, 'oneOf'),
       keyword: 'oneOf',
@@ -329,6 +344,7 @@ function runBranch(
   try {
     evaluated = runSchema(branch, instance, {
       state: ctx.state,
+      doc: ctx.doc,
       instancePath: ctx.instancePath,
       schemaPath: joinSchemaPath(ctx.schemaPath, keyword, index),
       // 原地 applicator：实例位置与深度均不推进。
@@ -352,6 +368,7 @@ function evalUnevaluated(
     }
     if (rule === false) {
       ctx.state.errors.push({
+        doc: ctx.doc,
         instancePath: joinInstancePath(ctx.instancePath, name),
         schemaPath: joinSchemaPath(ctx.schemaPath, 'unevaluatedProperties'),
         keyword: 'unevaluatedProperties',
@@ -364,6 +381,7 @@ function evalUnevaluated(
     }
     runSchema(rule, instance[name], {
       state: ctx.state,
+      doc: ctx.doc,
       instancePath: joinInstancePath(ctx.instancePath, name),
       schemaPath: joinSchemaPath(ctx.schemaPath, 'unevaluatedProperties'),
       depth: ctx.depth + 1,

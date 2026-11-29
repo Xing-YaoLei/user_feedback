@@ -10,7 +10,10 @@
 - 基础 `type`：`null` / `boolean` / `object` / `array` / `string` /
   `number` / `integer`（支持类型名数组）
 - `properties`、`required`、`items`
-- 本地 `$defs` 与 `$ref`（仅当前文档内的 JSON Pointer，如 `#/$defs/node`）
+- 本地 `$defs` 与 `$ref`（当前文档内的 JSON Pointer，如 `#/$defs/node`）
+- **具名多文档集合**：`loadSchema({ documents, entry })`，支持跨文档
+  `$ref`（`文档名#/JSON Pointer`，根引用为 `文档名#`）；同名片段各自
+  保持文档归属
 - `allOf`、`anyOf`、`oneOf`
 - `unevaluatedProperties`（题目要求 `false`，同时支持任意子 Schema）
 
@@ -33,19 +36,43 @@
 ### 引用循环
 
 - **不消耗实例层级的引用循环**（仅由 `$ref` / `allOf` / `anyOf` / `oneOf`
-  这类原地边构成的环）在 `loadSchema` 阶段通过 DFS 静态检测并拒绝，因为其
-  求值无法借助实例层级收敛，必然无限递归。
-- 经 `properties` 属性值或 `items` 数组元素**下降**的递归引用是合法的，
-  求值随实例深度自然收敛。
+  这类原地边构成的环，**可以跨文档**）在 `loadSchema` 阶段通过 DFS 静态
+  检测并拒绝，因为其求值无法借助实例层级收敛，必然无限递归。
+- 经 `properties` 属性值或 `items` 数组元素**下降**的递归引用（含跨文档
+  交叉递归）是合法的，求值随实例深度自然收敛，并继续受 `maxDepth` /
+  `evaluationBudget` 预算约束。
 - 同一 `$ref` 被多个实例位置复用时，每次调用独立求值、互不影响。
+
+### 多文档与跨文档引用
+
+`loadSchema` 有两种调用形态：
+
+1. `loadSchema(raw)`：单文档模式（向后兼容），文档名内部记为 `''`，
+   只接受 `#/...` 本地引用；
+2. `loadSchema({ documents, entry })`：`documents` 是文档名到原始
+   Schema 的映射，`entry` 是入口文档名（必须是 `documents` 的键）。
+
+引用解析规则：
+
+- `#/...` 与 `#`：**按引用所在的当前文档**解析，因此两份文档里同名的
+  `$defs/node` 各自命中本文档的片段，互不串用；
+- `文档名#/...` 与 `文档名#`：按给定文档名 + JSON Pointer 跨文档解析，
+  文档名必须非空且不含 `#`；
+- 不含 `#` 的字符串（如 `https://...` 外部 URI）不属于支持形态，加载期
+  拒绝；指向未提供的文档或悬空指针同样拒绝。
+
+错误归属：加载错误（`SchemaLoadError`）与校验错误（`ValidationError`）
+都携带 `doc` 字段。单文档模式下 `doc === ''`；多文档模式下，跨文档
+`$ref` 目标内部产生的错误归属目标文档，其 `schemaPath` 形如
+`doc-b#/$defs/node/type`，入口文档自身的关键字路径形如 `gateway#/...`。
 
 ### 资源错误与内容错误严格区分
 
 | 情况 | 返回 |
 | --- | --- |
-| 请求内容不合法 | `{ valid:false, errors:[{ instancePath, schemaPath, keyword, message }] }` |
+| 请求内容不合法 | `{ valid:false, errors:[{ doc, instancePath, schemaPath, keyword, message }] }` |
 | 实例嵌套超深 / 求值预算耗尽 | `{ valid:false, kind:'resource', code:'max-depth' \| 'evaluation-budget', errors:[] }` |
-| Schema 本身非法或含原地引用环 | `loadSchema` 返回 `{ ok:false, errors:[{ schemaPath, message }] }` |
+| Schema 本身非法或含原地引用环（含跨文档环） | `loadSchema` 返回 `{ ok:false, errors:[{ doc, schemaPath, message }] }` |
 
 默认限制：`maxDepth = 64`、`evaluationBudget = 100000`，均可在 `validate`
 第三参数中覆盖。
@@ -56,12 +83,14 @@
 src/
   types.ts      公共类型
   errors.ts     ResourceLimitError（资源异常与内容错误分离）
-  pointer.ts    JSON Pointer 编解码与本地 $ref 解析
-  compile.ts    Schema 加载：结构校验、$ref 解析、原地引用循环检测
-  validate.ts   求值核心：分支隔离、已求值字段收集、资源预算
+  pointer.ts    JSON Pointer 编解码、本地/跨文档 $ref 解析与规范路径
+  compile.ts    Schema 加载：多文档结构校验、$ref 解析、跨文档原地循环检测
+  validate.ts   求值核心：分支隔离、已求值字段收集、资源预算、文档归属
   index.ts      模块入口
 test/
-  validator.test.ts  21 个真实断言（含交错分支、递归、崩溃场景）
+  validator.test.ts       24 个基线断言（含交错分支、递归、崩溃场景）
+  multi-document.test.ts  7 个多文档断言（同名片段、跨文档递归、分支注记、
+                          跨文档成环、错误归属）
 ```
 
 ## 使用方式
@@ -89,8 +118,38 @@ if (result.kind === 'resource') {
 } else if (!result.valid) {
   for (const err of result.errors) {
     // err.instancePath 如 '/b'，err.schemaPath 如 '#/anyOf/1/type'
+    // 多文档模式下 err.doc 为出错关键字所属文档名，
+    // err.schemaPath 如 'contracts-b#/$defs/node/type'
   }
 }
+```
+
+多文档模式（网关契约 + 公共文档）：
+
+```ts
+import { loadSchema, validate } from './src/index.ts';
+
+const loaded = loadSchema({
+  documents: {
+    // 两份公共文档可以安全地声明同名 $defs/node。
+    'common-v1': {
+      $defs: { node: { type: 'object', properties: { id: { type: 'integer' } } } },
+    },
+    'common-v2': {
+      $defs: { node: { type: 'object', properties: { uid: { type: 'string' } } } },
+    },
+    // 网关入口契约：'#/...' 按本文档解析，'文档名#/...' 跨文档。
+    gateway: {
+      type: 'object',
+      anyOf: [
+        { $ref: 'common-v1#/$defs/node' },
+        { $ref: 'common-v2#/$defs/node' },
+      ],
+      unevaluatedProperties: false,
+    },
+  },
+  entry: 'gateway',
+});
 ```
 
 ## 运行测试

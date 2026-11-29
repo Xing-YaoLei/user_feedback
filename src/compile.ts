@@ -1,10 +1,11 @@
 import { ResourceLimitError } from './errors.ts';
-import { encodeToken, parseLocalRef } from './pointer.ts';
+import { canonicalSchemaPath, encodeToken, parseRef } from './pointer.ts';
 import type {
   CompiledNode,
   CompiledSchema,
   JsonSchemaTypeName,
   LoadResult,
+  LoadSchemaOptions,
   RawSchema,
   RawSchemaObject,
   SchemaLoadError,
@@ -36,76 +37,101 @@ const RECOGNIZED_KEYWORDS = [
   'unevaluatedProperties',
 ] as const;
 
+/** 待解析的 $ref：引用所在文档、引用节点在该文档内的 pointer 与原始字符串。 */
+interface PendingRef {
+  doc: string;
+  pointer: string;
+  ref: string;
+}
+
 /**
- * 加载并编译一份 Schema。
- * 加载失败（结构非法、远程/悬空引用、纯原地引用循环）时返回 ok:false，
- * 不抛异常；资源类问题（Schema 嵌套过深）以 ResourceLimitError 抛出，
- * 与内容性错误区分。
+ * 加载并编译一份或一组 Schema。
+ *
+ * 两种调用形态：
+ *   1. loadSchema(raw)：单文档模式（保持向后兼容），文档名内部记为 ''，
+ *      仅接受当前文档内的本地 '#/...' 引用；
+ *   2. loadSchema({ documents, entry })：多文档模式，'#/...' 按当前文档解析，
+ *      '文档名#/...' 按给定文档名与 JSON Pointer 跨文档解析。
+ *
+ * 加载失败（结构非法、悬空/不支持的引用、纯原地引用循环，含跨文档环）时
+ * 返回 ok:false，不抛异常；资源类问题（Schema 嵌套过深）以
+ * ResourceLimitError 抛出，与内容性错误区分。
  */
-export function loadSchema(raw: unknown): LoadResult {
-  const errors: SchemaLoadError[] = [];
-  const nodesByPointer = new Map<string, CompiledNode>();
-  /** 布尔 Schema 节点同样登记，供 $ref 解析查找。 */
-  const boolNodes = new Map<string, boolean>();
-  /** 待解析的 $ref：节点 pointer -> 原始 $ref 字符串。 */
-  const pendingRefs = new Map<string, string>();
-
-  const root = compileNode(raw, '');
-
-  if (errors.length > 0) {
-    return { ok: false, errors };
-  }
-
-  // 第二遍：解析所有本地 $ref。
-  for (const [pointer, ref] of pendingRefs) {
-    const targetPointer = parseLocalRef(ref);
-    if (targetPointer === null) {
-      errors.push({
-        schemaPath: pointer,
-        message: `$ref 仅支持当前文档内的本地 JSON Pointer 引用，收到: ${ref}`,
-      });
-      continue;
-    }
-    const target = nodesByPointer.get(targetPointer);
-    if (target === undefined) {
-      // 目标可能是布尔 Schema（布尔 Schema 不产生 CompiledNode，
-      // 单独登记在 boolNodes 中）。
-      const boolTarget = boolNodes.get(targetPointer);
-      if (boolTarget === undefined) {
-        errors.push({
-          schemaPath: pointer,
-          message: `$ref 指向不存在的位置: ${ref}`,
-        });
-        continue;
+export function loadSchema(raw: RawSchema): LoadResult;
+export function loadSchema(options: LoadSchemaOptions): LoadResult;
+export function loadSchema(arg: RawSchema | LoadSchemaOptions): LoadResult {
+  if (isLoadOptions(arg)) {
+    // 多文档模式：用户提供的文档名必须非空且不含 '#'。
+    for (const name of Object.keys(arg.documents)) {
+      if (name.length === 0 || name.includes('#')) {
+        return {
+          ok: false,
+          errors: [
+            {
+              doc: name,
+              schemaPath: '#',
+              message: `文档名必须是非空且不含 '#' 的字符串，收到: ${JSON.stringify(name)}`,
+            },
+          ],
+        };
       }
-      attachRef(pointer, boolTarget, ref);
-      continue;
     }
-    attachRef(pointer, target, ref);
+    return loadDocuments(arg.documents, arg.entry);
+  }
+  // 单文档模式：文档名固定为 ''，与旧版行为完全一致。
+  return loadDocuments({ '': arg as RawSchema }, '');
+}
+
+function isLoadOptions(arg: unknown): arg is LoadSchemaOptions {
+  return (
+    typeof arg === 'object' &&
+    arg !== null &&
+    !Array.isArray(arg) &&
+    typeof arg !== 'boolean' &&
+    typeof (arg as LoadSchemaOptions).entry === 'string' &&
+    typeof (arg as LoadSchemaOptions).documents === 'object' &&
+    (arg as LoadSchemaOptions).documents !== null &&
+    !Array.isArray((arg as LoadSchemaOptions).documents)
+  );
+}
+
+function loadDocuments(
+  documents: Record<string, RawSchema>,
+  entry: string,
+): LoadResult {
+  const errors: SchemaLoadError[] = [];
+
+  const docNames = Object.keys(documents);
+  if (typeof entry !== 'string' || !Object.prototype.hasOwnProperty.call(documents, entry)) {
+    return {
+      ok: false,
+      errors: [
+        {
+          doc: typeof entry === 'string' ? entry : '',
+          schemaPath: '#',
+          message: `入口文档名必须是 documents 中存在的键，收到: ${JSON.stringify(entry)}`,
+        },
+      ],
+    };
   }
 
-  if (errors.length > 0) {
-    return { ok: false, errors };
+  /** 文档名 -> (文档内 pointer -> 编译后的对象节点)。 */
+  const nodesByDoc = new Map<string, Map<string, CompiledNode>>();
+  /** 文档名 -> (文档内 pointer -> 布尔 Schema)，供指向布尔 Schema 的 $ref 查找。 */
+  const boolNodesByDoc = new Map<string, Map<string, boolean>>();
+  const pendingRefs: PendingRef[] = [];
+
+  for (const doc of docNames) {
+    nodesByDoc.set(doc, new Map());
+    boolNodesByDoc.set(doc, new Map());
   }
 
-  // 第三遍：拒绝不消耗实例层级的引用循环（纯“原地”边构成的环）。
-  detectInPlaceCycles();
-
-  if (errors.length > 0) {
-    return { ok: false, errors };
-  }
-
-  return { ok: true, schema: { root } };
-
-  function attachRef(pointer: string, target: CompiledSchema, ref: string): void {
-    const node = nodesByPointer.get(pointer);
-    if (node) {
-      node.refTarget = target;
-      node.refPointer = ref;
-    }
-  }
-
-  function compileNode(node: unknown, pointer: string, depth = 0): CompiledSchema {
+  const compileNode = (
+    node: unknown,
+    doc: string,
+    pointer: string,
+    depth = 0,
+  ): CompiledSchema => {
     if (depth > MAX_SCHEMA_DEPTH) {
       throw new ResourceLimitError(
         'max-depth',
@@ -116,20 +142,21 @@ export function loadSchema(raw: unknown): LoadResult {
     }
 
     if (typeof node === 'boolean') {
-      boolNodes.set(pointer, node);
+      boolNodesByDoc.get(doc)!.set(pointer, node);
       return node;
     }
     if (node === null || typeof node !== 'object' || Array.isArray(node)) {
       errors.push({
-        schemaPath: pointer,
+        doc,
+        schemaPath: `#${pointer}`,
         message: 'Schema 必须是布尔值或关键字对象',
       });
       return {};
     }
 
     const rawObj = node as RawSchemaObject;
-    const compiled: CompiledNode = { pointer };
-    nodesByPointer.set(pointer, compiled);
+    const compiled: CompiledNode = { doc, pointer };
+    nodesByDoc.get(doc)!.set(pointer, compiled);
 
     for (const key of Object.keys(rawObj)) {
       if (!(RECOGNIZED_KEYWORDS as readonly string[]).includes(key)) {
@@ -142,7 +169,8 @@ export function loadSchema(raw: unknown): LoadResult {
           const list = Array.isArray(value) ? value : [value];
           if (list.length === 0 || !list.every((t) => typeof t === 'string' && VALID_TYPES.has(t))) {
             errors.push({
-              schemaPath: pointer,
+              doc,
+              schemaPath: `#${pointer}`,
               message: `type 必须是合法类型名或其非空数组，收到: ${JSON.stringify(value)}`,
             });
           } else {
@@ -152,7 +180,7 @@ export function loadSchema(raw: unknown): LoadResult {
         }
         case 'properties': {
           if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-            errors.push({ schemaPath: pointer, message: 'properties 必须是对象' });
+            errors.push({ doc, schemaPath: `#${pointer}`, message: 'properties 必须是对象' });
             break;
           }
           const map = new Map<string, CompiledSchema>();
@@ -161,6 +189,7 @@ export function loadSchema(raw: unknown): LoadResult {
               propName,
               compileNode(
                 (value as Record<string, RawSchema>)[propName],
+                doc,
                 `${pointer}/properties/${encodeToken(propName)}`,
                 depth + 1,
               ),
@@ -171,27 +200,28 @@ export function loadSchema(raw: unknown): LoadResult {
         }
         case 'required': {
           if (!Array.isArray(value) || !value.every((v) => typeof v === 'string')) {
-            errors.push({ schemaPath: pointer, message: 'required 必须是字符串数组' });
+            errors.push({ doc, schemaPath: `#${pointer}`, message: 'required 必须是字符串数组' });
             break;
           }
           if (new Set(value).size !== value.length) {
-            errors.push({ schemaPath: pointer, message: 'required 中存在重复字段名' });
+            errors.push({ doc, schemaPath: `#${pointer}`, message: 'required 中存在重复字段名' });
           }
           compiled.required = [...value];
           break;
         }
         case 'items': {
-          compiled.items = compileNode(value, `${pointer}/items`, depth + 1);
+          compiled.items = compileNode(value, doc, `${pointer}/items`, depth + 1);
           break;
         }
         case '$defs': {
           if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-            errors.push({ schemaPath: pointer, message: '$defs 必须是对象' });
+            errors.push({ doc, schemaPath: `#${pointer}`, message: '$defs 必须是对象' });
             break;
           }
           for (const defName of Object.keys(value as Record<string, RawSchema>)) {
             compileNode(
               (value as Record<string, RawSchema>)[defName],
+              doc,
               `${pointer}/$defs/${encodeToken(defName)}`,
               depth + 1,
             );
@@ -200,9 +230,9 @@ export function loadSchema(raw: unknown): LoadResult {
         }
         case '$ref': {
           if (typeof value !== 'string') {
-            errors.push({ schemaPath: pointer, message: '$ref 必须是字符串' });
+            errors.push({ doc, schemaPath: `#${pointer}`, message: '$ref 必须是字符串' });
           } else {
-            pendingRefs.set(pointer, value);
+            pendingRefs.push({ doc, pointer, ref: value });
           }
           break;
         }
@@ -210,11 +240,11 @@ export function loadSchema(raw: unknown): LoadResult {
         case 'anyOf':
         case 'oneOf': {
           if (!Array.isArray(value)) {
-            errors.push({ schemaPath: pointer, message: `${key} 必须是 Schema 数组` });
+            errors.push({ doc, schemaPath: `#${pointer}`, message: `${key} 必须是 Schema 数组` });
             break;
           }
           const list: CompiledSchema[] = value.map((sub, i) =>
-            compileNode(sub, `${pointer}/${key}/${i}`, depth + 1),
+            compileNode(sub, doc, `${pointer}/${key}/${i}`, depth + 1),
           );
           if (key === 'allOf') compiled.allOf = list;
           else if (key === 'anyOf') compiled.anyOf = list;
@@ -224,6 +254,7 @@ export function loadSchema(raw: unknown): LoadResult {
         case 'unevaluatedProperties': {
           compiled.unevaluatedProperties = compileNode(
             value,
+            doc,
             `${pointer}/unevaluatedProperties`,
             depth + 1,
           );
@@ -233,14 +264,95 @@ export function loadSchema(raw: unknown): LoadResult {
     }
 
     return compiled;
+  };
+
+  // 第一遍：逐文档编译（同名片段各自登记在所属文档的表中，天然隔离）。
+  for (const doc of docNames) {
+    compileNode(documents[doc], doc, '');
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, errors };
+  }
+
+  // 第二遍：解析所有 $ref（本地与跨文档）。
+  for (const pending of pendingRefs) {
+    const { doc, pointer, ref } = pending;
+    const coords = parseRef(ref, doc);
+    if (coords === null) {
+      errors.push({
+        doc,
+        schemaPath: `#${pointer}`,
+        message:
+          `$ref 仅支持当前文档内的 JSON Pointer（'#/...'）或具名文档引用` +
+          `（'文档名#/...'），收到: ${ref}`,
+      });
+      continue;
+    }
+    const targetDocNodes = nodesByDoc.get(coords.doc);
+    if (targetDocNodes === undefined) {
+      errors.push({
+        doc,
+        schemaPath: `#${pointer}`,
+        message: `$ref 指向未提供的文档: ${coords.doc}（引用: ${ref}）`,
+      });
+      continue;
+    }
+    const targetNode = targetDocNodes.get(coords.pointer);
+    if (targetNode === undefined) {
+      // 目标可能是布尔 Schema（布尔 Schema 不产生 CompiledNode，
+      // 单独登记在 boolNodesByDoc 中）。
+      const boolTarget = boolNodesByDoc.get(coords.doc)!.get(coords.pointer);
+      if (boolTarget === undefined) {
+        errors.push({
+          doc,
+          schemaPath: `#${pointer}`,
+          message: `$ref 指向文档 ${coords.doc} 中不存在的位置: ${ref}`,
+        });
+        continue;
+      }
+      attachRef(doc, pointer, boolTarget, coords.doc, coords.pointer);
+      continue;
+    }
+    attachRef(doc, pointer, targetNode, coords.doc, coords.pointer);
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, errors };
+  }
+
+  // 第三遍：拒绝不消耗实例层级的引用循环（纯“原地”边构成的环，含跨文档环）。
+  const entryRoot: CompiledSchema =
+    nodesByDoc.get(entry)!.get('') ?? boolNodesByDoc.get(entry)!.get('')!;
+  detectInPlaceCycles(entryRoot);
+
+  if (errors.length > 0) {
+    return { ok: false, errors };
+  }
+
+  return { ok: true, schema: { root: entryRoot, entry } };
+
+  function attachRef(
+    doc: string,
+    pointer: string,
+    target: CompiledSchema,
+    targetDoc: string,
+    targetPointer: string,
+  ): void {
+    const node = nodesByDoc.get(doc)!.get(pointer);
+    if (node) {
+      node.refTarget = target;
+      node.refDoc = targetDoc;
+      node.refPointer = targetPointer;
+    }
   }
 
   /**
    * 纯原地边（in-place edge）：$ref、allOf/anyOf/oneOf 的成员。
-   * 这类边不向下进入新的实例位置；若它们构成环，求值无法借助实例层级
-   * 收敛而必然无限递归，必须在加载阶段拒绝。
+   * 这类边不向下进入新的实例位置；若它们构成环（即使跨越文档），求值无法
+   * 借助实例层级收敛而必然无限递归，必须在加载阶段拒绝。
    * 下降边（properties 的值、items、unevaluatedProperties 的值）配合
-   * 有限实例深度天然收敛，即使引用递归结构也合法。
+   * 有限实例深度天然收敛，即使跨文档递归结构也合法。
    */
   function inPlaceNeighbors(node: CompiledNode): CompiledSchema[] {
     const out: CompiledSchema[] = [];
@@ -251,7 +363,7 @@ export function loadSchema(raw: unknown): LoadResult {
     return out;
   }
 
-  /** 全部邻接边（原地边 + 下降边），用于计算根可达子图。 */
+  /** 全部邻接边（原地边 + 下降边），用于计算入口文档根的可达子图。 */
   function allNeighbors(node: CompiledNode): CompiledSchema[] {
     const out = inPlaceNeighbors(node);
     if (node.properties) out.push(...node.properties.values());
@@ -260,48 +372,62 @@ export function loadSchema(raw: unknown): LoadResult {
     return out;
   }
 
-  function detectInPlaceCycles(): void {
-    // 第一步：从根出发沿所有边标记可达节点。不可达的 $defs（从未被引用）
-    // 不参与任何求值，即使内部含环也不应导致整份 Schema 被拒绝。
+  function nodeKey(doc: string, pointer: string): string {
+    return `${doc}#${pointer}`;
+  }
+
+  function detectInPlaceCycles(entryRoot: CompiledSchema): void {
+    // 第一步：从入口文档根出发沿所有边标记可达节点（跨文档边同样遍历）。
+    // 不可达的 $defs（从未被引用，含其他文档中的孤立定义）不参与任何求值，
+    // 即使内部含环也不应导致加载被拒绝。
     const reachable = new Set<string>();
     const walkReachable = (schema: CompiledSchema): void => {
       if (typeof schema === 'boolean') return;
-      if (reachable.has(schema.pointer)) return;
-      reachable.add(schema.pointer);
+      const key = nodeKey(schema.doc, schema.pointer);
+      if (reachable.has(key)) return;
+      reachable.add(key);
       for (const neighbor of allNeighbors(schema)) {
         walkReachable(neighbor);
       }
     };
-    walkReachable(root);
+    walkReachable(entryRoot);
 
     // 第二步：仅在可达子图上沿原地边做 DFS 三色标记。
     // 0=未访问 1=在当前 DFS 栈中 2=已完成
     const state = new Map<string, 0 | 1 | 2>();
-    for (const pointer of reachable) state.set(pointer, 0);
+    for (const key of reachable) state.set(key, 0);
 
-    const visit = (schema: CompiledSchema, via: string): void => {
+    const visit = (schema: CompiledSchema): void => {
       if (typeof schema === 'boolean') return;
-      const mark = state.get(schema.pointer) ?? 0;
+      const key = nodeKey(schema.doc, schema.pointer);
+      const mark = state.get(key) ?? 0;
       if (mark === 1) {
         errors.push({
-          schemaPath: via,
+          doc: schema.doc,
+          schemaPath: `#${schema.pointer}`,
           message:
-            '检测到不消耗实例层级的引用循环（$ref/allOf/anyOf/oneOf 构成的纯原地环），加载时拒绝',
+            '检测到不消耗实例层级的引用循环（$ref/allOf/anyOf/oneOf 构成的纯原地环，可跨文档），加载时拒绝',
         });
         return;
       }
       if (mark === 2) return;
-      state.set(schema.pointer, 1);
+      state.set(key, 1);
       for (const neighbor of inPlaceNeighbors(schema)) {
-        visit(neighbor, schema.pointer);
+        visit(neighbor);
       }
-      state.set(schema.pointer, 2);
+      state.set(key, 2);
     };
 
-    for (const pointer of reachable) {
-      if ((state.get(pointer) ?? 0) === 0) {
-        visit(nodesByPointer.get(pointer)!, pointer);
+    for (const key of reachable) {
+      if ((state.get(key) ?? 0) === 0) {
+        const [doc, ...rest] = key.split('#');
+        const pointer = rest.join('#');
+        const start = nodesByDoc.get(doc)!.get(pointer)!;
+        visit(start);
       }
     }
   }
 }
+
+/** 供测试与诊断复用的规范路径工具再导出。 */
+export { canonicalSchemaPath };
