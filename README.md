@@ -76,6 +76,16 @@ node examples/demo.ts
    - 时钟推进监听器在每个时间步同步处理过期与截止；`pump()` 带重入守卫；
      失效请求在被撤销的同时移出队列，任何后续推进都不会给它补发锁。
 
+9. **整组锁移交（会话交接）**
+   - `transferLocks(fromTx, toTx, items)`：准备停机的会话把一批资源一次性交给接班会话，
+     避免逐把释放再申请让等待者和写入方看到不同所有者。
+   - 调用方提交两个**不同会话**中的活跃事务，以及每个待移交资源的现持有 fencing 凭证。
+   - 按协调器时钟核对租约与事务期限；以下任一情况**整组拒绝**（不换发任何凭证、不释放任何锁），
+     并在 `blockers` 中报告阻塞资源/事务：任一方有未决锁申请、任一资源有第三方排队者、
+     任一凭证失效或源事务未独占持有。
+   - 成功时接收方一次取得全部独占锁及各自递增的新 fencing token，原凭证同一步失效；
+     授权回调（grant 事件监听）内读到的已是整组移交后的持有关系，无中间态。
+
 ## 公共 API 速览
 
 ```ts
@@ -97,12 +107,22 @@ coordinator.validateFencingToken(txId, 'ledger', locks[1]!.fencingToken!); // tr
 coordinator.release(txId, ['ledger']);
 coordinator.commit(txId);   // 或 rollback / cancel
 clock.advance(50);          // 手动推进逻辑时间，触发截止与过期
+
+// 整组移交：把 txId 的一批资源原子地交给另一会话中的事务
+const result = coordinator.transferLocks(fromTxId, toTxId, [
+  { resource: 'ledger', fencingToken: 3 }, // 源事务现持有的凭证
+]);
+if (result.ok) {
+  // result.granted：接收方的新独占锁与各自递增的新 fencing token
+} else {
+  // result.blockers：阻塞的资源/事务（未决申请、排队者、失效凭证、未持有）
+}
 ```
 
 错误均为 `CoordinatorError`，`code` 取值：`INVALID_REQUEST`、`TRANSACTION_ENDED`、
 `SESSION_EXPIRED`、`CANCELLED`、`DEADLINE_EXCEEDED`、`DEADLOCK`。
 
-## 验证覆盖（20 个测试）
+## 验证覆盖（24 个测试）
 
 - 共享/独占兼容性、独占队首阻挡共享插队、独立资源不被阻塞
 - 整批 all-or-nothing、跨资源批次与后续排队者的活性、多批申请
@@ -111,3 +131,5 @@ clock.advance(50);          // 手动推进逻辑时间，触发截止与过期
 - 续租边界、迟到续租拒绝、截止时间、取消通知、结束 ID 永久失效、等待批次未决时的操作约束
 - 题目要求的端到端步进场景（相互升级 → 第三笔跨资源申请 → 会话过期 → 旧凭证校验）
 - 续租 / 等待升级 / 超时回调 / 取消通知交错一致性
+- 整组锁移交：成功移交的原子性与回调可见性、第三方排队时整组拒绝且不换发凭证、
+  撤销等待后重试一次完成、未决申请 / 失效凭证 / 会话过期 / 参数校验等各类拒绝路径

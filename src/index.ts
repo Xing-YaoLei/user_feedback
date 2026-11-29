@@ -16,4 +16,7 @@ export type {
   QueueEntrySnapshot,
   StartTransactionOptions,
   TransactionEndEvent,
+  TransferBlocker,
+  TransferItem,
+  TransferResult,
 } from './types.ts';

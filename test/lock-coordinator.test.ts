@@ -557,3 +557,248 @@ describe('题目要求的综合步进场景', () => {
     assert.deepEqual(coordinator.getHeldLocks(txC), []);
   });
 });
+
+describe('整组锁移交（会话交接）', () => {
+  test('成功移交：接收方一次取得全部独占锁与新凭证，原凭证同时失效，回调内已是移交后关系', async () => {
+    const { coordinator, session } = harness();
+    const sFrom = session();
+    const sTo = session();
+    const txFrom = coordinator.startTransaction(sFrom);
+    const txTo = coordinator.startTransaction(sTo);
+
+    const g1 = await coordinator.acquire(txFrom, [X('r1')]);
+    const g2 = await coordinator.acquire(txFrom, [X('r2')]);
+    const cred1 = g1[0]!.fencingToken!;
+    const cred2 = g2[0]!.fencingToken!;
+
+    // 授权回调（grant 事件监听）内读到的必须是整组移交后的持有关系
+    const seenInCallback: Array<{ to: string[]; from: string[] }> = [];
+    coordinator.onEvent((e) => {
+      if (e.type === 'grant' && e.transactionId === txTo) {
+        seenInCallback.push({
+          to: coordinator.getHeldLocks(txTo).map((l) => l.resource),
+          from: coordinator.getHeldLocks(txFrom).map((l) => l.resource),
+        });
+      }
+    });
+
+    const result = coordinator.transferLocks(txFrom, txTo, [
+      { resource: 'r1', fencingToken: cred1 },
+      { resource: 'r2', fencingToken: cred2 },
+    ]);
+
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.blockers, []);
+    // 一次取得全部独占锁，各自递增的新凭证
+    assert.deepEqual(
+      [...result.granted].sort((a, b) => a.resource.localeCompare(b.resource)),
+      [
+        { resource: 'r1', mode: 'exclusive', fencingToken: 2 },
+        { resource: 'r2', mode: 'exclusive', fencingToken: 2 },
+      ],
+    );
+    assert.deepEqual(
+      coordinator.getHeldLocks(txTo).map((l) => [l.resource, l.fencingToken]),
+      [
+        ['r1', 2],
+        ['r2', 2],
+      ],
+    );
+    assert.deepEqual(coordinator.getHeldLocks(txFrom), []);
+
+    // 原凭证同时失效，新凭证对接收方生效
+    assert.equal(coordinator.validateFencingToken(txFrom, 'r1', cred1), false);
+    assert.equal(coordinator.validateFencingToken(txFrom, 'r2', cred2), false);
+    assert.equal(coordinator.validateFencingToken(txTo, 'r1', cred1), false); // 旧 token 不属于任何人
+    assert.equal(coordinator.validateFencingToken(txTo, 'r1', 2), true);
+    assert.equal(coordinator.validateFencingToken(txTo, 'r2', 2), true);
+
+    // 回调触发时持有关系已经整体切换，没有中间态
+    assert.deepEqual(seenInCallback, [{ to: ['r1', 'r2'], from: [] }]);
+
+    coordinator.commit(txFrom);
+    coordinator.commit(txTo);
+  });
+
+  test('第三方排队时整组拒绝且不换发任何凭证，撤销等待后重试一次完成', async () => {
+    const { coordinator, session } = harness();
+    const txFrom = coordinator.startTransaction(session());
+    const txTo = coordinator.startTransaction(session());
+    const txThird = coordinator.startTransaction(session());
+
+    const g1 = await coordinator.acquire(txFrom, [X('r1')]);
+    const g2 = await coordinator.acquire(txFrom, [X('r2')]);
+    const cred1 = g1[0]!.fencingToken!;
+    const cred2 = g2[0]!.fencingToken!;
+    const items = [
+      { resource: 'r1', fencingToken: cred1 },
+      { resource: 'r2', fencingToken: cred2 },
+    ];
+
+    // 第三个事务排在 r1 之后
+    const thirdWait = coordinator.acquire(txThird, [X('r1')]);
+    assert.deepEqual(coordinator.getQueue('r1').map((q) => q.transactionId), [txThird]);
+
+    // 第一次移交：整组被拒，报告阻塞资源与排队事务
+    const rejected = coordinator.transferLocks(txFrom, txTo, items);
+    assert.equal(rejected.ok, false);
+    assert.deepEqual(rejected.granted, []);
+    assert.deepEqual(rejected.blockers, [
+      { kind: 'queued-waiter', resource: 'r1', transactionId: txThird },
+    ]);
+
+    // 没有换发任何凭证：持有关系、token 计数、授权轨迹全部保持原样
+    assert.deepEqual(coordinator.getHeldLocks(txFrom), [
+      { resource: 'r1', mode: 'exclusive', fencingToken: cred1 },
+      { resource: 'r2', mode: 'exclusive', fencingToken: cred2 },
+    ]);
+    assert.deepEqual(coordinator.getHeldLocks(txTo), []);
+    assert.equal(coordinator.validateFencingToken(txFrom, 'r1', cred1), true);
+    assert.equal(coordinator.validateFencingToken(txFrom, 'r2', cred2), true);
+    assert.equal(
+      coordinator.getGrantTrail().filter((g) => g.transactionId === txTo).length,
+      0,
+    );
+
+    // 撤销第三方的等待后重试：整组一次完成
+    coordinator.cancel(txThird);
+    await assert.rejects(thirdWait, (e: unknown) => isError(e, 'CANCELLED'));
+    assert.deepEqual(coordinator.getQueue('r1'), []);
+
+    const retried = coordinator.transferLocks(txFrom, txTo, items);
+    assert.equal(retried.ok, true);
+    assert.deepEqual(
+      [...retried.granted].sort((a, b) => a.resource.localeCompare(b.resource)),
+      [
+        { resource: 'r1', mode: 'exclusive', fencingToken: 2 },
+        { resource: 'r2', mode: 'exclusive', fencingToken: 2 },
+      ],
+    );
+    assert.deepEqual(coordinator.getHeldLocks(txFrom), []);
+    assert.equal(coordinator.validateFencingToken(txFrom, 'r1', cred1), false);
+    assert.equal(coordinator.validateFencingToken(txTo, 'r1', 2), true);
+    assert.equal(coordinator.validateFencingToken(txTo, 'r2', 2), true);
+  });
+
+  test('任一方有未决锁申请、凭证失效或事务不活跃时整组拒绝并报告', async () => {
+    const { clock, coordinator, session } = harness(100);
+    // 源会话租约更长，时钟推进后只有接收方会话过期
+    const sFrom = coordinator.createSession({ leaseLength: 300 });
+    const sTo = session();
+    const txFrom = coordinator.startTransaction(sFrom);
+    const txTo = coordinator.startTransaction(sTo);
+    const txOther = coordinator.startTransaction(session());
+
+    const g1 = await coordinator.acquire(txFrom, [X('r1')]);
+    const g2 = await coordinator.acquire(txFrom, [X('r2')]);
+    const cred1 = g1[0]!.fencingToken!;
+    const cred2 = g2[0]!.fencingToken!;
+
+    // 凭证失效（r2 的 token 被篡改）：整组拒绝并报告失效凭证
+    const badCred = coordinator.transferLocks(txFrom, txTo, [
+      { resource: 'r1', fencingToken: cred1 },
+      { resource: 'r2', fencingToken: cred2 + 10 },
+    ]);
+    assert.equal(badCred.ok, false);
+    assert.deepEqual(badCred.blockers, [
+      { kind: 'invalid-credential', resource: 'r2', transactionId: txFrom },
+    ]);
+    assert.equal(coordinator.validateFencingToken(txFrom, 'r2', cred2), true); // 未换发
+
+    // 移交方有未决锁申请：整组拒绝
+    await coordinator.acquire(txOther, [X('r3')]);
+    const fromPending = coordinator.acquire(txFrom, [X('r3')]);
+    const pendingBlock = coordinator.transferLocks(txFrom, txTo, [
+      { resource: 'r1', fencingToken: cred1 },
+      { resource: 'r2', fencingToken: cred2 },
+    ]);
+    assert.equal(pendingBlock.ok, false);
+    assert.deepEqual(pendingBlock.blockers, [
+      { kind: 'pending-request', transactionId: txFrom },
+    ]);
+    coordinator.commit(txOther);
+    await fromPending; // r3 释放后移交方的等待批次完成
+    coordinator.release(txFrom, ['r3']);
+
+    // 接收方有未决锁申请：同样整组拒绝
+    const txOther2 = coordinator.startTransaction(session());
+    await coordinator.acquire(txOther2, [X('r4')]);
+    const toPending = coordinator.acquire(txTo, [X('r4')]);
+    const toBlock = coordinator.transferLocks(txFrom, txTo, [
+      { resource: 'r1', fencingToken: cred1 },
+      { resource: 'r2', fencingToken: cred2 },
+    ]);
+    assert.equal(toBlock.ok, false);
+    assert.deepEqual(toBlock.blockers, [{ kind: 'pending-request', transactionId: txTo }]);
+    coordinator.commit(txOther2);
+    await toPending;
+    coordinator.release(txTo, ['r4']);
+
+    // 源事务不是独占持有（r2 已释放）：报告 not-held
+    coordinator.release(txFrom, ['r2']);
+    const notHeld = coordinator.transferLocks(txFrom, txTo, [
+      { resource: 'r1', fencingToken: cred1 },
+      { resource: 'r2', fencingToken: cred2 },
+    ]);
+    assert.equal(notHeld.ok, false);
+    assert.deepEqual(notHeld.blockers, [
+      { kind: 'not-held', resource: 'r2', transactionId: txFrom },
+    ]);
+    const g2b = await coordinator.acquire(txFrom, [X('r2')]);
+    const cred2b = g2b[0]!.fencingToken!;
+    assert.equal(cred2b, 2); // 重新独占授权，token 递增
+
+    // 接收方会话过期（按协调器时钟核对租约）：移交被拒绝
+    clock.advance(100);
+    assert.equal(coordinator.isSessionValid(sTo), false);
+    assert.throws(
+      () =>
+        coordinator.transferLocks(txFrom, txTo, [
+          { resource: 'r1', fencingToken: cred1 },
+          { resource: 'r2', fencingToken: cred2b },
+        ]),
+      (e) => isError(e, 'TRANSACTION_ENDED'),
+    );
+    // 失败后原持有关系与凭证保持不变
+    assert.equal(coordinator.validateFencingToken(txFrom, 'r1', cred1), true);
+    assert.equal(coordinator.validateFencingToken(txFrom, 'r2', cred2b), true);
+  });
+
+  test('移交请求本身的参数校验：空组、重复资源、同事务、同会话', async () => {
+    const { coordinator, session } = harness();
+    const s = session();
+    const txFrom = coordinator.startTransaction(s);
+    const txTo = coordinator.startTransaction(session());
+    const txSameSession = coordinator.startTransaction(s);
+    const g = await coordinator.acquire(txFrom, [X('r1')]);
+    const cred = g[0]!.fencingToken!;
+
+    assert.throws(
+      () => coordinator.transferLocks(txFrom, txTo, []),
+      (e) => isError(e, 'INVALID_REQUEST'),
+    );
+    assert.throws(
+      () =>
+        coordinator.transferLocks(txFrom, txTo, [
+          { resource: 'r1', fencingToken: cred },
+          { resource: 'r1', fencingToken: cred },
+        ]),
+      (e) => isError(e, 'INVALID_REQUEST'),
+    );
+    assert.throws(
+      () => coordinator.transferLocks(txFrom, txFrom, [{ resource: 'r1', fencingToken: cred }]),
+      (e) => isError(e, 'INVALID_REQUEST'),
+    );
+    assert.throws(
+      () =>
+        coordinator.transferLocks(txFrom, txSameSession, [
+          { resource: 'r1', fencingToken: cred },
+        ]),
+      (e) => isError(e, 'INVALID_REQUEST'),
+    );
+    // 全部校验失败后原持有关系不变
+    assert.deepEqual(coordinator.getHeldLocks(txFrom), [
+      { resource: 'r1', mode: 'exclusive', fencingToken: cred },
+    ]);
+  });
+});

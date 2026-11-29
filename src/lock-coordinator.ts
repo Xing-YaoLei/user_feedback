@@ -12,6 +12,9 @@ import type {
   LockRequest,
   QueueEntrySnapshot,
   StartTransactionOptions,
+  TransferBlocker,
+  TransferItem,
+  TransferResult,
 } from './types.ts';
 
 /* ---------------------------------- 内部状态 ---------------------------------- */
@@ -427,6 +430,116 @@ export class LockCoordinator {
     const held = tx.held.get(resource);
     if (!held || held.mode !== 'exclusive' || held.fencingToken === undefined) return false;
     return held.fencingToken === token;
+  }
+
+  /* ------------------------------ 整组锁移交 ------------------------------ */
+
+  /**
+   * Hand a whole group of resources from one transaction to another in a
+   * single atomic step — e.g. a session preparing to shut down passes its
+   * batch to the session taking over, without a release/re-acquire window in
+   * which waiters and writers would observe a different owner.
+   *
+   * The caller names the source and target transactions (each in a different
+   * session) and, for every resource, the fencing credential the source
+   * currently holds. Checked against the coordinator clock at call time:
+   *  - both transactions must be active under unexpired session leases and
+   *    must not have passed their deadlines;
+   *  - neither transaction may have a pending lock batch;
+   *  - no other transaction may be queued on any transferred resource;
+   *  - every presented credential must match the source's current exclusive
+   *    holding on that resource.
+   * Any violation rejects the whole group: nothing is re-issued, nothing is
+   * released, and `blockers` names the blocking resources/transactions.
+   *
+   * On success the target receives every lock exclusively, each with its own
+   * freshly incremented fencing token; the source's credentials are
+   * invalidated in the same step, so observers (including authorization
+   * callbacks fired by the resulting grant event) only ever see the
+   * post-transfer holding relation.
+   */
+  transferLocks(
+    fromTransactionId: string,
+    toTransactionId: string,
+    items: TransferItem[],
+  ): TransferResult {
+    this.processTimeouts();
+    if (fromTransactionId === toTransactionId) {
+      throw new CoordinatorError(
+        'INVALID_REQUEST',
+        'source and target transactions must be different',
+      );
+    }
+    if (!Array.isArray(items) || items.length === 0) {
+      throw new CoordinatorError('INVALID_REQUEST', 'at least one transfer item is required');
+    }
+    const seen = new Set<string>();
+    for (const item of items) {
+      if (!item || typeof item.resource !== 'string' || item.resource.length === 0) {
+        throw new CoordinatorError('INVALID_REQUEST', 'each transfer item needs a resource');
+      }
+      if (!Number.isInteger(item.fencingToken) || item.fencingToken <= 0) {
+        throw new CoordinatorError(
+          'INVALID_REQUEST',
+          `invalid fencing token for ${item.resource}`,
+        );
+      }
+      if (seen.has(item.resource)) {
+        throw new CoordinatorError(
+          'INVALID_REQUEST',
+          `duplicate resource in transfer group: ${item.resource}`,
+        );
+      }
+      seen.add(item.resource);
+    }
+
+    const from = this.requireActiveTransaction(fromTransactionId);
+    const to = this.requireActiveTransaction(toTransactionId);
+    if (from.sessionId === to.sessionId) {
+      throw new CoordinatorError(
+        'INVALID_REQUEST',
+        'source and target transactions must belong to different sessions',
+      );
+    }
+
+    const blockers: TransferBlocker[] = [];
+    if (from.pending) {
+      blockers.push({ kind: 'pending-request', transactionId: fromTransactionId });
+    }
+    if (to.pending) {
+      blockers.push({ kind: 'pending-request', transactionId: toTransactionId });
+    }
+    for (const item of items) {
+      const state = this.getResource(item.resource);
+      for (const entry of state.queue) {
+        const waiter = entry.group.transactionId;
+        if (waiter !== fromTransactionId && waiter !== toTransactionId) {
+          blockers.push({ kind: 'queued-waiter', resource: item.resource, transactionId: waiter });
+        }
+      }
+      const held = from.held.get(item.resource);
+      if (!held || held.mode !== 'exclusive' || held.fencingToken === undefined) {
+        blockers.push({ kind: 'not-held', resource: item.resource, transactionId: fromTransactionId });
+      } else if (held.fencingToken !== item.fencingToken) {
+        blockers.push({
+          kind: 'invalid-credential',
+          resource: item.resource,
+          transactionId: fromTransactionId,
+        });
+      }
+    }
+    if (blockers.length > 0) return { ok: false, blockers, granted: [] };
+
+    // Atomic swap: the source loses every lock and the target gains the whole
+    // group with fresh tokens before any event is emitted, so authorization
+    // callbacks already observe the post-transfer holding relation.
+    for (const item of items) this.removeHolding(from, item.resource);
+    const granted = this.grantLocks(
+      to,
+      items.map((item) => ({ resource: item.resource, mode: 'exclusive' as const })),
+    );
+    this.pump();
+    return { ok: true, blockers: [], granted };
   }
 
   /* ------------------------------- 内部实现 ------------------------------- */

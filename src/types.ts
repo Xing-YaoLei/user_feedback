@@ -92,4 +92,37 @@ export interface TransactionEndEvent {
   at: number;
 }
 
+/** One resource handed over in a group transfer, with the credential the
+ *  source transaction currently holds for it. */
+export interface TransferItem {
+  resource: string;
+  /** Fencing token the source transaction currently holds on this resource. */
+  fencingToken: number;
+}
+
+/** A single reason the whole group transfer was rejected. */
+export interface TransferBlocker {
+  kind:
+    | 'pending-request' // a transaction still has a waiting lock batch
+    | 'queued-waiter' // another transaction is queued on the resource
+    | 'invalid-credential' // the presented fencing token is not the current one
+    | 'not-held'; // the source transaction does not hold the resource exclusively
+  /** Set when the blocker is tied to one of the two transactions. */
+  transactionId?: string;
+  /** Set when the blocker is tied to a specific resource. */
+  resource?: string;
+}
+
+/** Outcome of a group handover attempt. */
+export interface TransferResult {
+  ok: boolean;
+  /** Why the whole group was rejected; empty on success. */
+  blockers: TransferBlocker[];
+  /**
+   * The receiver's new exclusive locks, one per transferred resource, each
+   * with its own freshly incremented fencing token. Empty when rejected.
+   */
+  granted: AcquiredLock[];
+}
+
 export type CoordinatorEvent = GrantEvent | TransactionEndEvent;
