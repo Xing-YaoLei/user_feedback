@@ -18,6 +18,7 @@ import { ProtobufRewriteError } from './errors.ts';
 import type {
   DecodedKnownField,
   DecodedMessage,
+  DecodedOneofGroup,
   DecodedUnknownField,
   NormalizedField,
   NormalizedSchema,
@@ -65,12 +66,16 @@ export interface ParsedField {
   readonly payloadEnd: number;
   /** Value of a wire-type-0 field; null otherwise. */
   readonly varintValue: bigint | null;
+  /** Name of the `oneof` group this field belongs to, or null. */
+  readonly oneof: string | null;
 }
 
 export interface ParsedMessage {
   readonly fields: readonly ParsedField[];
   readonly known: ReadonlyMap<number, DecodedKnownField>;
   readonly unknown: readonly DecodedUnknownField[];
+  /** Winning member of every `oneof` group that appeared, in first-seen order. */
+  readonly oneofGroups: ReadonlyMap<string, DecodedOneofGroup>;
 }
 
 interface KnownAccumulator {
@@ -341,6 +346,7 @@ export function parseMessage(
       payloadStart,
       payloadEnd,
       varintValue,
+      oneof: schema.get(fieldNumber)?.oneof ?? null,
     };
     fields.push(parsed);
 
@@ -365,8 +371,24 @@ export function parseMessage(
   }
 
   const known = new Map<number, DecodedKnownField>();
+  const oneofWinners = new Map<string, number>();
+
+  // The group winner is the member whose *last* occurrence is latest on the
+  // wire. Scanning `fields` in wire order means the last assignment wins.
+  for (const field of fields) {
+    if (field.oneof !== null) {
+      oneofWinners.set(field.oneof, field.fieldNumber);
+    }
+  }
+
   for (const [fieldNumber, accumulator] of accumulators) {
     const descriptor = accumulator.descriptor;
+
+    // Non-winning members of a oneof group are cleared, as protobuf does.
+    if (descriptor.oneof !== null && oneofWinners.get(descriptor.oneof) !== fieldNumber) {
+      continue;
+    }
+
     let value: DecodedKnownField['value'];
 
     if (descriptor.repeated) {
@@ -383,10 +405,16 @@ export function parseMessage(
       repeated: descriptor.repeated,
       value,
       occurrences: accumulator.occurrences,
+      oneof: descriptor.oneof,
     }));
   }
 
-  return { fields, known, unknown };
+  const oneofGroups = new Map<string, DecodedOneofGroup>();
+  for (const [name, fieldNumber] of oneofWinners) {
+    oneofGroups.set(name, Object.freeze({ name, fieldNumber }));
+  }
+
+  return { fields, known, unknown, oneofGroups };
 }
 
 function accumulateKnown(

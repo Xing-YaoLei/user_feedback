@@ -89,6 +89,28 @@ const store: MessageStore = { write: (bytes) => writeFileAtomic(target, bytes) }
 const result = rewriteAndStore({ input, schema, replacements: { 2: 'stored' }, store });
 console.log('stored     ', hex(readFileSync(target)), `(${result.byteLength} bytes)`);
 
+// `oneof` groups: an "id" group makes fields 1 and 2 mutually exclusive.
+// Field 1 appears first, field 2 later (so field 2 currently wins). Setting
+// field 1 removes the later field 2 and writes the new value at field 1's
+// earliest position, which a plain single-field replacement would not do.
+const groupSchema: FieldSchemaInput = {
+  fields: {
+    1: { type: 'uint64', oneof: 'id' },
+    2: { type: 'string', oneof: 'id' },
+    3: 'uint64',
+  },
+};
+const groupedInput = Buffer.concat([
+  Buffer.concat([tag(1, 0), varint(1n)]),
+  lengthDelimited(99, Buffer.from([0xde, 0xad])), // unknown: preserved
+  lengthDelimited(2, Buffer.from('string id', 'utf8')),
+]);
+console.log('oneof in   ', hex(groupedInput));
+console.log('oneof wins ', decodeMessage(groupedInput, groupSchema).oneofGroups.get('id'));
+const groupedOutput = rewriteMessage(groupedInput, groupSchema, { 1: 7n });
+console.log('oneof out  ', hex(groupedOutput));
+console.log('oneof wins ', decodeMessage(groupedOutput, groupSchema).oneofGroups.get('id'));
+
 // A malformed input reports a byte position instead of returning partial bytes.
 try {
   rewriteMessage(Buffer.from([0x08, 0x80]), schema, {});

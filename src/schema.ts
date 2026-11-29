@@ -7,6 +7,11 @@
 
 import { ProtobufRewriteError } from './errors.ts';
 import {
+  applyOneofGroups,
+  parseOneofInput,
+  type RawOneofGroup,
+} from './oneof.ts';
+import {
   FIELD_TYPES,
   MAX_FIELD_NUMBER,
   type FieldDescriptorInput,
@@ -18,6 +23,8 @@ import {
 } from './types.ts';
 
 const FIELD_TYPE_SET: ReadonlySet<string> = new Set(FIELD_TYPES);
+
+const ONEOF_KEYS = ['oneof', 'oneofs', 'oneofGroups'] as const;
 
 export function isKnownFieldType(value: unknown): value is FieldType {
   return typeof value === 'string' && FIELD_TYPE_SET.has(value);
@@ -76,6 +83,35 @@ function normalizeRepeated(value: FieldDescriptorInput, where: string): boolean 
   return repeated;
 }
 
+function normalizeOneofName(
+  value: FieldDescriptorInput,
+  where: string,
+): string | null {
+  let name: string | null = null;
+  let seen: string | null = null;
+
+  for (const key of ['oneof', 'oneofName', 'oneofGroup'] as const) {
+    const candidate = value[key];
+    if (candidate === undefined) continue;
+    if (typeof candidate !== 'string' || candidate.length === 0) {
+      throw new ProtobufRewriteError(
+        'INVALID_SCHEMA',
+        `${where}: "${key}" must be a non-empty string group name`,
+      );
+    }
+    if (seen !== null && seen !== candidate) {
+      throw new ProtobufRewriteError(
+        'INVALID_SCHEMA',
+        `${where}: conflicting oneof group names ${JSON.stringify(seen)} and ${JSON.stringify(candidate)}`,
+      );
+    }
+    seen = candidate;
+    name = candidate;
+  }
+
+  return name;
+}
+
 function normalizeSpec(
   spec: FieldSpecInput,
   fieldNumber: number,
@@ -83,12 +119,14 @@ function normalizeSpec(
 ): NormalizedField {
   let type: unknown;
   let repeated = false;
+  let oneof: string | null = null;
 
   if (typeof spec === 'string') {
     type = spec;
   } else if (spec !== null && typeof spec === 'object' && !Array.isArray(spec)) {
     type = (spec as FieldDescriptorInput).type;
     repeated = normalizeRepeated(spec as FieldDescriptorInput, where);
+    oneof = normalizeOneofName(spec as FieldDescriptorInput, where);
   } else {
     throw new ProtobufRewriteError(
       'INVALID_SCHEMA',
@@ -116,7 +154,15 @@ function normalizeSpec(
     );
   }
 
-  return Object.freeze({ fieldNumber, type, repeated });
+  if (repeated && oneof !== null) {
+    throw new ProtobufRewriteError(
+      'INVALID_SCHEMA',
+      `${where}: repeated field ${fieldNumber} cannot belong to oneof group ${JSON.stringify(oneof)}`,
+      { fieldNumber },
+    );
+  }
+
+  return Object.freeze({ fieldNumber, type, repeated, oneof });
 }
 
 function addField(
@@ -128,12 +174,16 @@ function addField(
   const normalized = normalizeSpec(spec, fieldNumber, where);
   const existing = target.get(fieldNumber);
   if (existing !== undefined) {
-    if (existing.type === normalized.type && existing.repeated === normalized.repeated) {
+    if (
+      existing.type === normalized.type &&
+      existing.repeated === normalized.repeated &&
+      existing.oneof === normalized.oneof
+    ) {
       return; // Duplicate but identical declarations are harmless.
     }
     throw new ProtobufRewriteError(
       'INVALID_SCHEMA',
-      `${where}: conflicting declarations for field ${fieldNumber} (${existing.type}${existing.repeated ? ', repeated' : ''} vs ${normalized.type}${normalized.repeated ? ', repeated' : ''})`,
+      `${where}: conflicting declarations for field ${fieldNumber} (${existing.type}${existing.repeated ? ', repeated' : ''}${existing.oneof ? `, oneof ${existing.oneof}` : ''} vs ${normalized.type}${normalized.repeated ? ', repeated' : ''}${normalized.oneof ? `, oneof ${normalized.oneof}` : ''})`,
       { fieldNumber },
     );
   }
@@ -149,8 +199,11 @@ function normalizeRecord(
   target: Map<number, NormalizedField>,
   where: string,
   allowWrapper: boolean,
+  groups: RawOneofGroup[],
 ): void {
-  const keys = Object.keys(record);
+  const keys = Object.keys(record).filter(
+    (key) => !(ONEOF_KEYS as readonly string[]).includes(key),
+  );
 
   if (allowWrapper && keys.length === 1 && keys[0] === 'fields') {
     normalizeInto(
@@ -158,6 +211,12 @@ function normalizeRecord(
       target,
       `${where}.fields`,
       false,
+      groups,
+    );
+    collectOneofKeys(
+      record as unknown as Record<string, unknown>,
+      groups,
+      where,
     );
     return;
   }
@@ -177,6 +236,20 @@ function normalizeRecord(
     }
     const fieldNumber = assertFieldNumber(Number(key), `${where}[${key}]`);
     addField(target, fieldNumber, record[key] as FieldSpecInput, `${where}[${key}]`);
+  }
+
+  collectOneofKeys(record as unknown as Record<string, unknown>, groups, where);
+}
+
+/** Collect any `oneof`/`oneofs`/`oneofGroups` keys of a schema record. */
+function collectOneofKeys(
+  record: Readonly<Record<string, unknown>>,
+  groups: RawOneofGroup[],
+  where: string,
+): void {
+  for (const key of ONEOF_KEYS) {
+    if (!(key in record)) continue;
+    groups.push(...parseOneofInput(record[key], `${where}.${key}`));
   }
 }
 
@@ -200,6 +273,9 @@ function normalizeArray(
     if (descriptor['repeated'] !== undefined) spec['repeated'] = descriptor['repeated'];
     if (descriptor['label'] !== undefined) spec['label'] = descriptor['label'];
     if (descriptor['rule'] !== undefined) spec['rule'] = descriptor['rule'];
+    if (descriptor['oneof'] !== undefined) spec['oneof'] = descriptor['oneof'];
+    if (descriptor['oneofName'] !== undefined) spec['oneofName'] = descriptor['oneofName'];
+    if (descriptor['oneofGroup'] !== undefined) spec['oneofGroup'] = descriptor['oneofGroup'];
 
     addField(
       target,
@@ -215,6 +291,7 @@ function normalizeInto(
   target: Map<number, NormalizedField>,
   where: string,
   allowWrapper: boolean,
+  groups: RawOneofGroup[],
 ): void {
   if (input instanceof Map) {
     for (const [key, spec] of input.entries()) {
@@ -235,6 +312,7 @@ function normalizeInto(
       target,
       where,
       allowWrapper,
+      groups,
     );
     return;
   }
@@ -248,7 +326,11 @@ function normalizeInto(
 /** Normalize any accepted schema shape into a frozen Map of field descriptors. */
 export function normalizeSchema(input: FieldSchemaInput): NormalizedSchema {
   const target = new Map<number, NormalizedField>();
-  normalizeInto(input, target, 'schema', true);
+  const groups: RawOneofGroup[] = [];
+  normalizeInto(input, target, 'schema', true, groups);
+  if (groups.length > 0) {
+    applyOneofGroups(target, groups, 'schema.oneof');
+  }
   return target;
 }
 

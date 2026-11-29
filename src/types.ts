@@ -26,17 +26,68 @@ export interface FieldDescriptorInput {
   repeated?: boolean;
   label?: 'optional' | 'singular' | 'repeated';
   rule?: 'optional' | 'singular' | 'repeated';
+  /**
+   * Name of the `oneof` group this field belongs to. A known singular field may
+   * belong to at most one group. Equivalent to listing the field in the schema's
+   * `oneof` description.
+   */
+  oneof?: string;
+  /** Alias for `oneof`. */
+  oneofName?: string;
+  /** Alias for `oneof`. */
+  oneofGroup?: string;
 }
 
 export interface ArrayFieldDescriptorInput extends FieldDescriptorInput {
   fieldNumber: number;
 }
 
+/**
+ * One `oneof` group description.
+ *
+ * Accepted member-list keys: `fields`, `members`, `fieldNumbers`.
+ * Accepted group-name keys: `name`, `group`.
+ */
+export interface OneofGroupDescriptorInput {
+  readonly name?: string;
+  readonly group?: string;
+  readonly fields?: readonly number[];
+  readonly members?: readonly number[];
+  readonly fieldNumbers?: readonly number[];
+}
+
+export type OneofGroupEntry = readonly number[] | OneofGroupDescriptorInput;
+
+/**
+ * Optional description of mutually exclusive (`oneof`) field groups.
+ *
+ * Accepted shapes:
+ *   { id: [1, 2] }                          // name -> members
+ *   new Map([['id', [1, 2]]])               // name -> members
+ *   [[1, 2], [3, 4]]                        // unnamed groups
+ *   [{ name: 'id', fields: [1, 2] }]        // named groups
+ *   { name: 'id', fields: [1, 2] }          // a single group descriptor
+ *
+ * A field may appear in at most one group, must be a known field, and must be
+ * singular (not `repeated`).
+ */
+export type OneofInput =
+  | readonly OneofGroupEntry[]
+  | OneofGroupDescriptorInput
+  | ReadonlyMap<string, readonly number[]>
+  | Readonly<Record<string, readonly number[]>>;
+
 export interface ObjectSchemaWrapper {
   fields:
     | ReadonlyMap<number, FieldSpecInput>
     | Readonly<Record<string, FieldSpecInput>>
     | readonly ArrayFieldDescriptorInput[];
+  /** Optional `oneof` group description. */
+  oneof?: OneofInput;
+  /** Alias for `oneof`. */
+  oneofs?: OneofInput;
+  /** Alias for `oneof`. */
+  oneofGroups?: OneofInput;
 }
 
 /**
@@ -46,7 +97,7 @@ export interface ObjectSchemaWrapper {
  *   new Map([[1, 'uint64'], [2, { type: 'string' }]])
  *   { 1: 'uint64', 2: { type: 'string' }, 5: { type: 'uint64', repeated: true } }
  *   [{ fieldNumber: 1, type: 'uint64' }, ...]
- *   { fields: <any of the above> }
+ *   { fields: <any of the above>, oneof: { id: [1, 2] } }
  */
 export type FieldSchemaInput =
   | ReadonlyMap<number, FieldSpecInput>
@@ -58,6 +109,8 @@ export interface NormalizedField {
   readonly fieldNumber: number;
   readonly type: FieldType;
   readonly repeated: boolean;
+  /** Name of the `oneof` group this field belongs to, or null. */
+  readonly oneof: string | null;
 }
 
 export type NormalizedSchema = ReadonlyMap<number, NormalizedField>;
@@ -87,6 +140,12 @@ export interface RewriteOptions {
    * Defaults to 64 MiB. Non-negative safe integer.
    */
   maxMessageBytes?: number;
+  /** Optional `oneof` group description, merged with the schema's own. */
+  oneof?: OneofInput;
+  /** Alias for `oneof`. */
+  oneofs?: OneofInput;
+  /** Alias for `oneof`. */
+  oneofGroups?: OneofInput;
 }
 
 export type OptionsInput = RewriteOptions | number;
@@ -105,6 +164,18 @@ export interface DecodedKnownField {
   readonly value: bigint | string | Uint8Array | readonly bigint[];
   /** How many times the field appeared on the wire. */
   readonly occurrences: number;
+  /** Name of the `oneof` group this field belongs to, or null. */
+  readonly oneof: string | null;
+}
+
+/** The member of a `oneof` group that won while decoding. */
+export interface DecodedOneofGroup {
+  readonly name: string;
+  /**
+   * Field number of the member whose occurrence came last on the wire. Earlier
+   * members of the group are cleared and absent from `DecodedMessage.fields`.
+   */
+  readonly fieldNumber: number;
 }
 
 export interface DecodedUnknownField {
@@ -132,10 +203,16 @@ export interface FieldSpan {
 }
 
 export interface DecodedMessage {
-  /** Known fields only, merged according to protobuf semantics. */
+  /**
+   * Known fields only, merged according to protobuf semantics. For a `oneof`
+   * group only the winning member (the one appearing last on the wire) is
+   * present.
+   */
   readonly fields: ReadonlyMap<number, DecodedKnownField>;
   /** Unknown fields in wire order, each with its untouched raw bytes. */
   readonly unknownFields: readonly DecodedUnknownField[];
+  /** Winning member of every `oneof` group that appeared in the message. */
+  readonly oneofGroups: ReadonlyMap<string, DecodedOneofGroup>;
 }
 
 export const MAX_FIELD_NUMBER = 536870911; // 2^29 - 1

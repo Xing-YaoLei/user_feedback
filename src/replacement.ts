@@ -25,6 +25,8 @@ const UINT32_MAX = 0xffffffffn;
 export interface NormalizedReplacements {
   /** Replacements keyed by field number; every entry refers to a known field. */
   readonly entries: ReadonlyMap<number, EncodedReplacement>;
+  /** `oneof` group name -> the field number being set in that group. */
+  readonly oneofTargets: ReadonlyMap<string, number>;
 }
 
 function describeValue(value: unknown): string {
@@ -300,6 +302,7 @@ export function normalizeReplacements(
   schema: NormalizedSchema,
 ): NormalizedReplacements {
   const entries = new Map<number, EncodedReplacement>();
+  const oneofTargets = new Map<string, number>();
 
   for (const [rawKey, rawValue] of collectEntries(input)) {
     let fieldNumber: number;
@@ -332,11 +335,25 @@ export function normalizeReplacements(
       );
     }
 
+    if (field.oneof !== null) {
+      const previous = oneofTargets.get(field.oneof);
+      if (previous !== undefined) {
+        // Setting two members of one group in one request is contradictory;
+        // reject the whole rewrite before any output is produced.
+        throw new ProtobufRewriteError(
+          'INVALID_REPLACEMENT',
+          `Replacement sets fields ${previous} and ${fieldNumber}, which both belong to oneof group ${JSON.stringify(field.oneof)}; set at most one member per group`,
+          { fieldNumber },
+        );
+      }
+      oneofTargets.set(field.oneof, fieldNumber);
+    }
+
     const buffer = encodeReplacement(field, rawValue as FieldReplacementInput, `replacement[${fieldNumber}]`);
     entries.set(fieldNumber, Object.freeze({ fieldNumber, field, buffer }));
   }
 
-  return Object.freeze({ entries });
+  return Object.freeze({ entries, oneofTargets });
 }
 
 export { encodeTag };

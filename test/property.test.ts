@@ -20,7 +20,7 @@ import {
   rewriteMessage,
   type FieldSchemaInput,
 } from '../src/index.ts';
-import { scan, varint, tag } from './helpers.ts';
+import { delimited, scan, tag, utf8Field, varint } from './helpers.ts';
 
 const SCHEMA: FieldSchemaInput = {
   1: 'uint64',
@@ -187,5 +187,128 @@ test('inspectMessage agrees with scan and covers every byte exactly once', () =>
       cursor = span.end;
     });
     assert.equal(cursor, input.length, 'spans cover the whole message');
+  }
+});
+
+/**
+ * Randomized `oneof` scenarios: members of group `g` (fields 11, 14) are
+ * scattered through the message, interleaved with unknown fields and an
+ * unrelated known field. After replacing one member:
+ *
+ *   - exactly one member of the group remains, at the earliest member position;
+ *   - it decodes to the replacement value;
+ *   - every unknown field keeps its exact bytes and relative order;
+ *   - the unrelated field keeps its exact bytes.
+ */
+test('oneof rewrite keeps one member at the earliest position and preserves the rest', () => {
+  const schema: FieldSchemaInput = {
+    fields: {
+      11: { type: 'uint64', oneof: 'g' },
+      14: { type: 'string', oneof: 'g' },
+      12: 'uint64',
+      15: 'bytes',
+    },
+  };
+  const rng = mulberry32(0x0e0f);
+
+  for (let iteration = 0; iteration < 400; iteration += 1) {
+    const pieces: Buffer[] = [];
+    const unknownBytes: string[] = [];
+    let hasMember = false;
+    const count = 1 + Math.floor(rng() * 10);
+
+    for (let index = 0; index < count; index += 1) {
+      const choice = Math.floor(rng() * 6);
+      switch (choice) {
+        case 0:
+          pieces.push(Buffer.concat([tag(11, 0), randomVarint(rng, 32)]));
+          hasMember = true;
+          break;
+        case 1: {
+          const text = ['a', 'bb', 'ccc', 'dddd'][Math.floor(rng() * 4)]!;
+          pieces.push(utf8Field(14, text));
+          hasMember = true;
+          break;
+        }
+        case 2:
+          pieces.push(Buffer.concat([tag(12, 0), randomVarint(rng, 32)]));
+          break;
+        case 3: {
+          const payload = randomPayload(rng, Math.floor(rng() * 4));
+          pieces.push(delimited(15, payload));
+          break;
+        }
+        default: {
+          const unknownNumber = 80 + Math.floor(rng() * 30);
+          const payload = randomPayload(rng, Math.floor(rng() * 4));
+          const bytes =
+            rng() < 0.5
+              ? Buffer.concat([tag(unknownNumber, 2), varint(payload.length), payload])
+              : Buffer.concat([tag(unknownNumber, 0), randomVarint(rng, 24)]);
+          pieces.push(bytes);
+          unknownBytes.push(bytes.toString('hex'));
+          break;
+        }
+      }
+    }
+
+    const input = Buffer.concat(pieces);
+    const before = scan(input);
+    const isGroupMember = (fieldNumber: number): boolean =>
+      fieldNumber === 11 || fieldNumber === 14;
+
+    for (const [target, value] of [
+      [11, 777n],
+      [14, 'replaced'],
+    ] as const) {
+      const output = rewriteMessage(input, schema, { [target]: value });
+      const after = scan(output);
+
+      const members = after.filter((field) => isGroupMember(field.fieldNumber));
+      assert.equal(
+        members.length,
+        1,
+        `iteration ${iteration} target ${target}: expected exactly one member (had member: ${hasMember})`,
+      );
+      assert.equal(members[0]!.fieldNumber, target);
+      assert.equal(
+        decodeMessage(output, schema).fields.get(target)!.value,
+        value,
+        `iteration ${iteration}: replacement did not decode`,
+      );
+      assert.equal(decodeMessage(output, schema).oneofGroups.get('g')!.fieldNumber, target);
+
+      // Every field outside the group keeps its exact bytes, in order. This
+      // covers the interleaved unknown fields and field 12/15.
+      const untouchedBefore = before.filter((field) => !isGroupMember(field.fieldNumber));
+      const untouchedAfter = after.filter((field) => !isGroupMember(field.fieldNumber));
+      assert.deepEqual(
+        untouchedAfter.map((field) => field.raw.toString('hex')),
+        untouchedBefore.map((field) => field.raw.toString('hex')),
+        `iteration ${iteration}: untouched fields drifted`,
+      );
+
+      const unknownAfter = after
+        .filter((field) => field.fieldNumber >= 80)
+        .map((field) => field.raw.toString('hex'));
+      assert.deepEqual(unknownAfter, unknownBytes, `iteration ${iteration}: unknowns drifted`);
+
+      // The new member sits at the earliest member position: everything before
+      // it in the output was also before the earliest member in the input.
+      const firstMemberStart = before.find((field) => isGroupMember(field.fieldNumber))?.start;
+      if (firstMemberStart !== undefined) {
+        const emittedStart = after.findIndex((field) => isGroupMember(field.fieldNumber));
+        const preceding = after.slice(0, emittedStart);
+        const precedingBytes = preceding.reduce((sum, field) => sum + field.raw.length, 0);
+        assert.equal(
+          precedingBytes,
+          firstMemberStart,
+          `iteration ${iteration}: member not emitted at the earliest member position`,
+        );
+      }
+    }
+
+    // Identity when nothing is replaced, even with groups present.
+    assert.equal(rewriteMessage(input, schema, {}).toString('hex'), input.toString('hex'));
   }
 });

@@ -59,6 +59,7 @@ error.
   position of its **first** wire occurrence; its later occurrences are dropped.
 - **Missing fields are appended.** A replacement for a field that does not
   appear in the input is appended in ascending field-number order.
+- **`oneof` groups are mutually exclusive.** See below.
 - **Singular fields take the last value.** `decodeMessage` reports the last
   occurrence of a singular known field, per protobuf semantics.
 - **Repeated numeric fields merge in wire order.** Packed and unpacked
@@ -75,6 +76,49 @@ error.
   assembly.
 - **No partial results.** Every failure throws `ProtobufRewriteError`. There is
   no code path that returns a partially written buffer.
+
+### `oneof` groups
+
+An optional group description marks mutually exclusive singular fields. A
+known field may belong to **at most one** group. The description can travel with
+the schema or with the options:
+
+```ts
+// Per-field sugar, any schema shape:
+{ 1: { type: 'uint64', oneof: 'id' }, 2: { type: 'string', oneof: 'id' } }
+
+// Wrapper / options level:
+rewriteMessage(input, { fields: { 1: 'uint64', 2: 'string' }, oneof: { id: [1, 2] } }, ...)
+rewriteMessage(input, { 1: 'uint64', 2: 'string' }, reps, { oneof: { id: [1, 2] } })
+rewriteMessage(input, schema, reps, { oneofs: new Map([['id', [1, 2]]]) })
+```
+
+Group descriptors also accept `[{ name: 'id', fields: [1, 2] }]`,
+`{ name: 'id', members: [1, 2] }`, and unnamed `[[1, 2]]` arrays.
+
+Semantics:
+
+- **Decode: last member wins.** When several members of a group appear on the
+  wire, `decodeMessage` keeps only the member whose occurrence comes last; the
+  earlier members are cleared. `decoded.oneofGroups` reports each group's
+  winning member.
+- **Rewrite: replace at the earliest member.** Setting a new value for a group
+  member writes the new field at the **earliest** wire position of *any* member
+  of the group and removes **every other** member occurrence — including old
+  members that appear *after* the new field's own first occurrence. This is the
+  behaviour a plain single-field replacement cannot give you.
+- **Absent group: append normally.** If none of the group's members is present,
+  the new member is appended following the ordinary ascending field-number
+  order (shared with other missing replacements).
+- **One value per group per request.** Supplying values for two members of the
+  same group throws `INVALID_REPLACEMENT` for the whole rewrite; nothing is
+  written.
+- **Unselected fields are untouched.** Unknown fields and other known fields
+  interleaved between the old members keep their exact bytes and relative
+  order; `inspectMessage` still lists every original occurrence.
+- Group validation (`INVALID_SCHEMA`): an empty group, an undeclared member, a
+  `repeated` member, or a field in two groups.
+
 
 ### Errors
 
@@ -107,7 +151,9 @@ new Map([[1, 'uint64'], [2, { type: 'string' }]])
 ```
 
 Repeated numeric fields use any of `repeated: true`, `label: 'repeated'`, or
-`rule: 'repeated'`.
+`rule: 'repeated'`. `oneof` groups may be declared per field (`oneof: 'name'`
+in the descriptor), in the `{ fields, oneof }` wrapper, or in options
+(`{ oneof: { name: [1, 2] } }`). See [oneof groups](#oneof-groups).
 
 ## Replacement values
 
@@ -129,6 +175,8 @@ rewriteMessage(input, schema, {
 import {
   decodeMessage,      // known values + unknown field bytes, no rewriting
   inspectMessage,     // every field span with its raw bytes
+  normalizeSchema,    // normalize a schema (incl. oneof groups)
+  buildOneofIndex,    // group name -> members, field -> group
   rewriteAndStore,    // rewrite, then hand the complete buffer to a MessageStore
   writeFileAtomic,    // fsync + rename publish, never exposes a partial target
   cleanupStaleTemps,  // sweep temp files left by a crashed writer
@@ -159,6 +207,7 @@ src/
   varint.ts       64-bit varint + zig-zag + fixed-width primitives
   utf8.ts         strict UTF-8 validation and encoding
   schema.ts       schema normalization
+  oneof.ts        oneof group parsing, validation and lookup
   replacement.ts  replacement validation and canonical encoding
   types.ts        public types
   errors.ts       ProtobufRewriteError
@@ -166,6 +215,7 @@ src/
   gateway.ts      rewrite-then-store orchestration
 test/
   rewrite.test.ts   core rewrite semantics
+  oneof.test.ts     oneof group decode/rewrite semantics
   unknown.test.ts   unknown-field preservation per wire type
   edge.test.ts      buffer views, limits, extrema, malformed lengths
   property.test.ts  randomized identity/preservation properties

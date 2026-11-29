@@ -154,6 +154,29 @@ test('gateway success path writes exactly the rewritten bytes', () => {
   assert.equal(fields.find((f) => f.fieldNumber === 4)!.payload.toString('utf8'), 'after');
 });
 
+test('gateway honours a oneof description carried through options', () => {
+  const target = join(workDir, 'grouped.bin');
+  const store: MessageStore = {
+    write(bytes) {
+      writeFileAtomic(target, bytes);
+    },
+  };
+
+  // Field 1 first, field 2 later: plain field-1 replacement would leave field 2
+  // winning. The option-level oneof group must remove it.
+  const result = rewriteAndStore({
+    input: Buffer.concat([varintField(1, 1n), delimited(99, Buffer.from([0x01])), utf8Field(2, 'old')]),
+    schema: { 1: 'uint64', 2: 'string' },
+    replacements: { 1: 7n },
+    store,
+    options: { oneof: { id: [1, 2] } },
+  });
+
+  assert.deepEqual(result.options, { maxMessageBytes: 64 * 1024 * 1024 });
+  assert.deepEqual(scan(result.bytes).map((field) => field.fieldNumber), [1, 99]);
+  assert.deepEqual(readFileSync(target), result.bytes);
+});
+
 test('gateway never calls the store when the rewrite rejects', () => {
   const calls: Uint8Array[] = [];
   const store: MessageStore = {

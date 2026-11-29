@@ -54,11 +54,14 @@ export function rewriteAndStore(
   assertStore(request.store);
 
   const budget = resolveOptions(request.options);
+  // Pass the caller's options unchanged: `resolveOptions` returns only the
+  // effective budget, but `rewriteMessage` also needs any `oneof` description
+  // that travelled through options.
   const bytes = rewriteMessage(
     request.input,
     request.schema,
     request.replacements,
-    budget,
+    request.options,
   );
 
   request.store.write(bytes);

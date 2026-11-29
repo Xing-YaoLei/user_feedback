@@ -10,11 +10,20 @@
  *   - fields that are replaced but absent from the input are appended in
  *     ascending field-number order;
  *   - repeated numeric replacements are always emitted packed;
+ *   - a known singular field may belong to at most one optional `oneof` group;
+ *     writing a member replaces the group at the earliest member position and
+ *     removes every other member, and reading reports the member whose
+ *     occurrence comes last on the wire;
  *   - it either returns a complete buffer or throws a ProtobufRewriteError
  *     carrying a byte position. It never returns a partially written result.
  */
 
 import { ProtobufRewriteError } from './errors.ts';
+import {
+  applyOneofGroups,
+  parseOneofInput,
+  type RawOneofGroup,
+} from './oneof.ts';
 import {
   normalizeReplacements,
   type NormalizedReplacements,
@@ -26,6 +35,7 @@ import {
   type FieldSchemaInput,
   type FieldSpan,
   type NormalizedSchema,
+  type OneofInput,
   type OptionsInput,
   type ReplacementTableInput,
 } from './types.ts';
@@ -35,6 +45,7 @@ export { ProtobufRewriteError } from './errors.ts';
 export type {
   DecodedKnownField,
   DecodedMessage,
+  DecodedOneofGroup,
   DecodedUnknownField,
   FieldDescriptorInput,
   FieldReplacementInput,
@@ -43,6 +54,9 @@ export type {
   FieldSpecInput,
   FieldType,
   NormalizedField,
+  OneofGroupDescriptorInput,
+  OneofGroupEntry,
+  OneofInput,
   OptionsInput,
   ReplacementTableInput,
   RewriteOptions,
@@ -53,6 +67,7 @@ export {
   MAX_FIELD_NUMBER,
 } from './types.ts';
 export { normalizeSchema } from './schema.ts';
+export { buildOneofIndex, type OneofIndex } from './oneof.ts';
 export {
   cleanupStaleTemps,
   tempPathFor,
@@ -71,7 +86,26 @@ export interface EffectiveOptions {
   readonly maxMessageBytes: number;
 }
 
-function normalizeOptions(input: OptionsInput | undefined): EffectiveOptions {
+/** Internal options: effective values plus the raw oneof descriptions. */
+interface NormalizedOptions extends EffectiveOptions {
+  readonly oneofGroups: readonly RawOneofGroup[];
+}
+
+function collectOptionOneofs(input: OptionsInput | undefined): RawOneofGroup[] {
+  if (input === undefined || typeof input === 'number') {
+    return [];
+  }
+  const groups: RawOneofGroup[] = [];
+  for (const key of ['oneof', 'oneofs', 'oneofGroups'] as const) {
+    const candidate = (input as Record<string, unknown>)[key] as OneofInput | undefined;
+    if (candidate !== undefined) {
+      groups.push(...parseOneofInput(candidate, `options.${key}`));
+    }
+  }
+  return groups;
+}
+
+function normalizeOptions(input: OptionsInput | undefined): NormalizedOptions {
   let rawMax: unknown = DEFAULT_MAX_MESSAGE_BYTES;
 
   if (typeof input === 'number') {
@@ -100,12 +134,34 @@ function normalizeOptions(input: OptionsInput | undefined): EffectiveOptions {
     );
   }
 
-  return Object.freeze({ maxMessageBytes: rawMax });
+  return Object.freeze({
+    maxMessageBytes: rawMax,
+    oneofGroups: Object.freeze(collectOptionOneofs(input)),
+  });
 }
 
 /** Resolve the caller's options into their effective values. */
 export function resolveOptions(input?: OptionsInput): EffectiveOptions {
-  return normalizeOptions(input);
+  const normalized = normalizeOptions(input);
+  return Object.freeze({ maxMessageBytes: normalized.maxMessageBytes });
+}
+
+/**
+ * Normalize the schema, then fold in any `oneof` descriptions supplied through
+ * options. Group validation (one group per field, known singular members) runs
+ * here so both sources are checked together.
+ */
+function resolveSchema(
+  schema: FieldSchemaInput,
+  options: NormalizedOptions,
+): NormalizedSchema {
+  const base = normalizeSchema(schema);
+  if (options.oneofGroups.length === 0) {
+    return base;
+  }
+  const target = new Map(base);
+  applyOneofGroups(target, options.oneofGroups, 'options.oneof');
+  return target;
 }
 
 function asBytes(input: unknown, what: string): Uint8Array {
@@ -204,7 +260,7 @@ export function rewriteMessage(
     );
   }
 
-  const normalizedSchema = normalizeSchema(schema);
+  const normalizedSchema = resolveSchema(schema, normalizedOptions);
   const normalizedReplacements = normalizeReplacements(
     replacements,
     normalizedSchema,
@@ -214,7 +270,45 @@ export function rewriteMessage(
   // parse failure or a bad value never yields partial output.
   const parsed = parseMessage(bytes, normalizedSchema);
 
-  return assemble(bytes, parsed.fields, normalizedReplacements, limit);
+  return assemble(
+    bytes,
+    parsed.fields,
+    normalizedReplacements,
+    limit,
+  );
+}
+
+/**
+ * Which group member is being replaced, plus the earliest wire position of any
+ * member of that group in the input.
+ */
+interface OneofPlan {
+  readonly targetField: number;
+  /** Position of the first group-member occurrence, or null if none appeared. */
+  readonly anchorStart: number | null;
+}
+
+function planOneofs(
+  fields: readonly ParsedField[],
+  replacements: NormalizedReplacements,
+): Map<string, OneofPlan> {
+  const plan = new Map<string, OneofPlan>();
+
+  for (const [group, targetField] of replacements.oneofTargets) {
+    plan.set(group, { targetField, anchorStart: null });
+  }
+  if (plan.size === 0) {
+    return plan;
+  }
+
+  for (const field of fields) {
+    if (field.oneof === null) continue;
+    const entry = plan.get(field.oneof);
+    if (entry === undefined || entry.anchorStart !== null) continue;
+    plan.set(field.oneof, { targetField: entry.targetField, anchorStart: field.start });
+  }
+
+  return plan;
 }
 
 function assemble(
@@ -225,8 +319,24 @@ function assemble(
 ): Buffer {
   const builder: OutputBuilder = { pieces: [], total: 0, limit };
   const emitted = new Set<number>();
+  const oneofPlan = planOneofs(fields, replacements);
 
   for (const field of fields) {
+    const plan = field.oneof === null ? undefined : oneofPlan.get(field.oneof);
+
+    if (plan !== undefined) {
+      // Every member occurrence of a group with a pending replacement is
+      // dropped; the new value is emitted at the earliest member position.
+      if (field.start === plan.anchorStart && !emitted.has(plan.targetField)) {
+        emitted.add(plan.targetField);
+        const replacement = replacements.entries.get(plan.targetField);
+        if (replacement !== undefined && replacement.buffer !== null) {
+          appendOwned(builder, replacement.buffer, field.start);
+        }
+      }
+      continue;
+    }
+
     const replacement = replacements.entries.get(field.fieldNumber);
 
     if (replacement === undefined) {
@@ -270,7 +380,8 @@ export function inspectMessage(
   options?: OptionsInput,
 ): FieldSpan[] {
   const bytes = asBytes(input, 'input message');
-  const limit = normalizeOptions(options).maxMessageBytes;
+  const normalizedOptions = normalizeOptions(options);
+  const limit = normalizedOptions.maxMessageBytes;
 
   if (bytes.length > limit) {
     throw new ProtobufRewriteError(
@@ -280,7 +391,7 @@ export function inspectMessage(
     );
   }
 
-  const normalized = normalizeSchema(schema);
+  const normalized = resolveSchema(schema, normalizedOptions);
   const parsed = parseMessage(bytes, normalized);
 
   return parsed.fields.map((field) =>
@@ -300,7 +411,9 @@ export function inspectMessage(
  *
  * Singular fields expose their last occurrence; repeated numeric fields expose
  * every value merged in wire order across packed and unpacked occurrences.
- * Unknown fields are returned in wire order with their exact original bytes.
+ * Within a `oneof` group only the member appearing last on the wire survives;
+ * non-winning members are cleared. Unknown fields are returned in wire order
+ * with their exact original bytes.
  */
 export function decodeMessage(
   input: Uint8Array,
@@ -308,7 +421,8 @@ export function decodeMessage(
   options?: OptionsInput,
 ): DecodedMessage {
   const bytes = asBytes(input, 'input message');
-  const limit = normalizeOptions(options).maxMessageBytes;
+  const normalizedOptions = normalizeOptions(options);
+  const limit = normalizedOptions.maxMessageBytes;
 
   if (bytes.length > limit) {
     throw new ProtobufRewriteError(
@@ -318,11 +432,12 @@ export function decodeMessage(
     );
   }
 
-  const normalized: NormalizedSchema = normalizeSchema(schema);
+  const normalized: NormalizedSchema = resolveSchema(schema, normalizedOptions);
   const parsed = parseMessage(bytes, normalized);
 
   return Object.freeze({
     fields: parsed.known,
     unknownFields: Object.freeze([...parsed.unknown]),
+    oneofGroups: parsed.oneofGroups,
   });
 }
