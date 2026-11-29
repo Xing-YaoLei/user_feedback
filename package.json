@@ -1,0 +1,18 @@
+{
+  "name": "request-mirror",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "One-shot request byte stream mirroring for Node.js, with a non-blocking mirror path.",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "engines": {
+    "node": ">=22.6.0"
+  },
+  "scripts": {
+    "test": "node --test --test-reporter=spec test/",
+    "typecheck": "tsc --noEmit --strict --target ES2022 --module NodeNext --moduleResolution NodeNext --allowImportingTsExtensions --skipLibCheck src/index.ts test/harness.ts test/mirror.test.ts"
+  }
+}
