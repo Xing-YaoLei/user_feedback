@@ -1,10 +1,13 @@
 /**
  * Compilation: variant expansion, in-template ambiguity detection,
- * same-priority language intersection (conflict witnesses) and exact
- * joint-shadow analysis against higher-priority rule sets.
+ * same-priority conflict detection (method + version + path must all
+ * intersect) and exact joint-shadow analysis over the *entire* match range
+ * (methods x versions x paths).
  */
 import { encodePath } from './encoding.ts';
+import { matchSegments } from './matcher.ts';
 import { parseTemplate } from './parser.ts';
+import { GET, methodCovers, representativeVersion, scopeFromInput, versionCovers, versionIntersection } from './scope.ts';
 import {
   ANY,
   canonicalWitness,
@@ -21,13 +24,21 @@ import type {
   CompileResult,
   CompileSuccess,
   ConflictReport,
+  MethodScope,
   RouteParams,
   RouteRuleInput,
   RuleVariant,
   SegmentLanguage,
   ShadowReport,
   TemplateElement,
+  VersionScope,
 } from './types.ts';
+
+export interface ScopedShadowResult {
+  shadowed: boolean;
+  coveringRules: string[];
+  witness: { method: string; version: number; path: string; hitRule: string | null };
+}
 
 /* ------------------------------------------------------------------ */
 /* Variant expansion                                                   */
@@ -186,10 +197,30 @@ function variantLangAt(v: RuleVariant, i: number): SegmentLanguage | null {
 }
 
 /* ------------------------------------------------------------------ */
-/* Conflicts: same-priority rules with intersecting languages          */
+/* Conflicts: same-priority rules with a jointly reachable request     */
 /* ------------------------------------------------------------------ */
 
+/**
+ * A concrete method that both scopes accept, or null when they are disjoint.
+ * Two unconstrained rules intersect on every method; GET is the canonical
+ * witness.
+ */
+function methodIntersection(a: MethodScope, b: MethodScope): string | null {
+  if (a.any && b.any) return GET;
+  if (a.any) return b.methods[0] ?? null;
+  if (b.any) return a.methods[0] ?? null;
+  const common = a.methods.filter((m) => b.methods.includes(m));
+  return common.length > 0 ? [...common].sort()[0] : null;
+}
+
 function detectConflict(a: CompiledRule, b: CompiledRule): ConflictReport | null {
+  // Methods and versions must intersect, otherwise both rules can never be
+  // active for one request and there is no conflict even on the same path.
+  const method = methodIntersection(a.methods, b.methods);
+  if (method === null) return null;
+  const version = versionIntersection(a.version, b.version);
+  if (version === null) return null;
+
   for (const va of a.variants) {
     for (const vb of b.variants) {
       const witness = variantIntersectionWitness(va, vb);
@@ -199,6 +230,8 @@ function detectConflict(a: CompiledRule, b: CompiledRule): ConflictReport | null
         ruleA: a.id,
         ruleB: b.id,
         path: encodePath(witness),
+        method,
+        version,
         bindingsA: buildBindings(va, witness, a.parsed.paramNames),
         bindingsB: buildBindings(vb, witness, b.parsed.paramNames),
       };
@@ -208,105 +241,281 @@ function detectConflict(a: CompiledRule, b: CompiledRule): ConflictReport | null
 }
 
 /* ------------------------------------------------------------------ */
-/* Shadow analysis: exact joint coverage by higher-priority rules      */
+/* Shadow analysis: exact joint coverage of the whole match range      */
 /* ------------------------------------------------------------------ */
 
 interface Cylinder {
   ruleId: string;
+  priority: number;
   variant: RuleVariant;
 }
 
+/** Does the variant accept a concrete path of exactly `length` segments? */
+function variantAcceptsLength(v: RuleVariant, length: number): boolean {
+  return v.tailName !== null ? v.tailStart <= length : v.language.length === length;
+}
+
 /**
- * Is every path of `target` matched by at least one `higher` cylinder?
- * Returns witness info either way.
+ * Concrete lengths that exhaust a target rule's path language, keyed by the
+ * cylinders that might participate.
  *
- * The check is exact over the whole parameter language: at each position the
- * target segment language is partitioned by every higher-priority cylinder
- * language using exact set difference. A surviving residual means an
- * uncovered path exists; otherwise recursion continues on each partition
- * boundary (tails absorb the remaining positions).
+ * Fixed-length variants contribute their length. When every cylinder is a
+ * tail, any target tail length is covered iff the shortest one is, so the
+ * tail's shortest length suffices. Otherwise lengths run from the tail's
+ * shortest length through `maxFixedCylinderLength` (beyond that only tails
+ * can cover, which the sample at maxFixed+1 already exposes).
  */
-export function analyzeShadow(
+function targetCandidateLengths(
   target: CompiledRule,
-  higher: readonly CompiledRule[],
-): { shadowed: boolean; coveringRules: string[]; witnessPath: string; hitRule: string | null } {
-  const cylinders: Cylinder[] = higher.flatMap((r) =>
-    r.variants.map((variant) => ({ ruleId: r.id, variant })),
-  );
-
-  // Concrete lengths the target can require.
-  const targetLengths = new Set<number>();
-  let targetHasTail = false;
-  let maxTarget = 0;
+  cylinders: readonly Cylinder[],
+): number[] {
+  let maxFixed = -1;
+  let anyTail = false;
+  for (const c of cylinders) {
+    if (c.variant.tailName === null) {
+      maxFixed = Math.max(maxFixed, c.variant.language.length);
+    } else {
+      anyTail = true;
+    }
+  }
+  const lengths = new Set<number>();
   for (const v of target.variants) {
-    targetLengths.add(v.language.length);
-    maxTarget = Math.max(maxTarget, v.language.length);
-    if (v.tailName !== null) targetHasTail = true;
+    if (v.tailName !== null) {
+      lengths.add(v.tailStart);
+      if (!anyTail || maxFixed >= 0) {
+        const upper = Math.max(maxFixed + 1, v.tailStart + 1);
+        for (let L = v.tailStart; L <= upper; L++) lengths.add(L);
+      }
+    } else {
+      lengths.add(v.language.length);
+    }
   }
-  const candidateLengths = new Set<number>(targetLengths);
-  if (targetHasTail) {
-    candidateLengths.add(maxTarget + 1);
-    candidateLengths.add(maxTarget + 2);
-  }
+  return [...lengths].sort((x, y) => x - y);
+}
 
-  for (const L of [...candidateLengths].sort((x, y) => x - y)) {
-    const targetEntries = target.variants.filter(
-      (v) => v.language.length <= L && (v.tailName !== null || v.language.length === L),
-    );
-    for (const variant of targetEntries) {
+interface PathCoverage {
+  covered: boolean;
+  uncoveredSegments: string[];
+}
+
+/** Exact path-language coverage of `target` by the given higher cylinders. */
+function coverageOfTarget(target: CompiledRule, cylinders: readonly Cylinder[]): PathCoverage {
+  for (const L of targetCandidateLengths(target, cylinders)) {
+    const entries = target.variants.filter((v) => variantAcceptsLength(v, L));
+    for (const variant of entries) {
       const targetLangs: SegmentLanguage[] = [];
       for (let i = 0; i < L; i++) {
         targetLangs.push(i < variant.language.length ? variant.language[i] : ANY);
       }
       const result = coverAt(targetLangs, 0, cylinders, []);
       if (!result.covered) {
+        return { covered: false, uncoveredSegments: result.uncoveredSegments };
+      }
+    }
+  }
+  return { covered: true, uncoveredSegments: [] };
+}
+
+/**
+ * Higher rules that match at least one path of the target's language.
+ *
+ * A rule with no such path is unrelated to the target and must not appear in
+ * `coveringRules`. Intersection is decided position-wise per concrete length,
+ * so it is exact for tails and optional expansions alike.
+ */
+function intersectingCoverers(
+  target: CompiledRule,
+  cylinders: readonly Cylinder[],
+): string[] {
+  const relevant = new Set<string>();
+  const allLengths = new Set<number>();
+  for (const c of cylinders) {
+    if (c.variant.tailName === null) allLengths.add(c.variant.language.length);
+    else allLengths.add(c.variant.tailStart);
+  }
+  for (const L of targetCandidateLengths(target, cylinders)) {
+    allLengths.add(L);
+  }
+  const maxLength = Math.max(0, ...allLengths) + 1;
+
+  for (let L = 0; L <= maxLength; L++) {
+    for (const tv of target.variants) {
+      if (!variantAcceptsLength(tv, L)) continue;
+      const targetLangs: SegmentLanguage[] = [];
+      for (let i = 0; i < L; i++) {
+        targetLangs.push(i < tv.language.length ? tv.language[i] : ANY);
+      }
+      for (const c of cylinders) {
+        if (!variantAcceptsLength(c.variant, L)) continue;
+        let compatible = true;
+        for (let i = 0; i < L; i++) {
+          const lang = i < c.variant.language.length ? c.variant.language[i] : ANY;
+          if (intersectWitness(lang, targetLangs[i]) === null) {
+            compatible = false;
+            break;
+          }
+        }
+        if (compatible) relevant.add(c.ruleId);
+      }
+    }
+  }
+  return [...relevant].sort();
+}
+
+/**
+ * Is every path of `target` matched by at least one `higher` cylinder?
+ * Returns witness info either way. This is the legacy path-only view; see
+ * `analyzeRuleShadow` for the method/version-aware analysis.
+ */
+export function analyzeShadow(
+  target: CompiledRule,
+  higher: readonly CompiledRule[],
+): { shadowed: boolean; coveringRules: string[]; witnessPath: string; hitRule: string | null } {
+  const cylinders: Cylinder[] = higher.flatMap((r) =>
+    r.variants.map((variant) => ({ ruleId: r.id, priority: r.priority, variant })),
+  );
+  const coverage = coverageOfTarget(target, cylinders);
+  if (!coverage.covered) {
+    return {
+      shadowed: false,
+      coveringRules: [],
+      witnessPath: encodePath(coverage.uncoveredSegments),
+      hitRule: null,
+    };
+  }
+  const segments = canonicalTargetSegments(target);
+  return {
+    shadowed: true,
+    coveringRules: intersectingCoverers(target, cylinders),
+    witnessPath: encodePath(segments),
+    hitRule: winnerForSegments(cylinders, segments),
+  };
+}
+
+/**
+ * Method/version-aware shadow analysis.
+ *
+ * The target's match range is the product of its method scope, its half-open
+ * version interval and its path language. It is shadowed only when every
+ * combination is matched by some strictly higher-priority rule.
+ */
+export function analyzeRuleShadow(
+  target: CompiledRule,
+  higher: readonly CompiledRule[],
+): ScopedShadowResult {
+  const sortedHigher = [...higher].sort(
+    (a, b) => b.priority - a.priority || a.id.localeCompare(b.id),
+  );
+  const cells = versionCells(target.version, sortedHigher.map((r) => r.version));
+  // Method symbols: one per concrete method, or a single "any" marker.
+  const methodSymbols: Array<string | null> = target.methods.any
+    ? [null]
+    : [...target.methods.methods];
+  const covering = new Set<string>();
+  let witness: ScopedShadowResult['witness'] | null = null;
+
+  for (const cell of cells) {
+    for (const symbol of methodSymbols) {
+      const eligible = sortedHigher.filter(
+        (r) => versionCovers(r.version, cell.representative) && methodEligible(r.methods, symbol),
+      );
+      const cylinders: Cylinder[] = eligible.flatMap((r) =>
+        r.variants.map((variant) => ({ ruleId: r.id, priority: r.priority, variant })),
+      );
+      const coverage = coverageOfTarget(target, cylinders);
+      if (!coverage.covered) {
         return {
           shadowed: false,
           coveringRules: [],
-          witnessPath: encodePath(result.uncoveredSegments),
-          hitRule: null,
+          witness: {
+            method: symbol ?? GET,
+            version: cell.representative,
+            path: encodePath(coverage.uncoveredSegments),
+            hitRule: null,
+          },
+        };
+      }
+      for (const id of intersectingCoverers(target, cylinders)) covering.add(id);
+      if (witness === null) {
+        const method = symbol ?? GET;
+        const segments = canonicalTargetSegments(target);
+        const hit = matchSegments(sortedHigher, segments, {
+          method,
+          version: cell.representative,
+        });
+        witness = {
+          method,
+          version: cell.representative,
+          path: encodePath(segments),
+          hitRule: hit?.ruleId ?? null,
         };
       }
     }
   }
 
-  // Fully shadowed: pick the shortest target path and report who takes it.
-  const shortestL = [...candidateLengths].sort((x, y) => x - y)[0];
-  const variant = target.variants
-    .filter((v) => v.language.length <= shortestL)
-    .sort((x, y) => x.language.length - y.language.length)[0];
-  const segments: string[] = [];
-  const covering = new Set<string>();
-  let hitRule: string | null = null;
-  let active: Cylinder[] = cylinders;
-  for (let i = 0; i < shortestL; i++) {
-    const lang = i < variant.language.length ? variant.language[i] : ANY;
-    const segment = canonicalWitness(lang);
-    segments.push(segment);
-    // Every cylinder whose prefix still matches contributes to coverage.
-    active = active.filter(
-      (c) =>
-        i < c.variant.language.length && member(c.variant.language[i], segment),
-    );
-    for (const c of active) covering.add(c.ruleId);
-    const absorbing = active.find(
-      (c) => c.variant.tailName !== null && i + 1 === c.variant.language.length,
-    );
-    if (absorbing) {
-      hitRule = absorbing.ruleId;
-      break;
-    }
-  }
-  if (hitRule === null && active.length > 0) hitRule = active[0].ruleId;
-  if (hitRule === null && cylinders.length > 0) hitRule = cylinders[0].ruleId;
-
   return {
-    shadowed: true,
+    shadowed: witness !== null,
     coveringRules: [...covering].sort(),
-    witnessPath: encodePath(segments),
-    hitRule,
+    witness: witness ?? { method: GET, version: 0, path: '/', hitRule: null },
   };
 }
+
+/**
+ * Can a rule with the given method scope contribute coverage for a request
+ * whose explicit method is `symbol` (null = any method)?
+ *
+ * For an "any method" target the method universe is infinite, so only an
+ * unconstrained higher rule can cover it. A HEAD request is resolved against
+ * rules that actually handle HEAD; GET rules only answer it through the
+ * fallback when no HEAD rule matches, and a shadowed target of its own would
+ * still be an explicit match, so GET does not shadow HEAD here.
+ */
+function methodEligible(scope: MethodScope, symbol: string | null): boolean {
+  if (symbol === null) return scope.any;
+  return methodCovers(scope, symbol);
+}
+
+interface VersionCell {
+  representative: number;
+}
+
+/**
+ * Partition the target's version interval at every higher-rule endpoint so
+ * that, inside one cell, the set of active higher rules is constant. A
+ * representative integer per cell is enough to decide coverage.
+ */
+function versionCells(target: VersionScope, others: readonly VersionScope[]): VersionCell[] {
+  const cuts: number[] = [];
+  const addCut = (v: number): void => {
+    if (Number.isFinite(v) && v > target.from && v < target.to) cuts.push(v);
+  };
+  for (const o of others) {
+    addCut(o.from);
+    addCut(o.to);
+  }
+  const sorted = [...new Set(cuts)].sort((a, b) => a - b);
+
+  const boundaries: number[] = [];
+  let start = target.from;
+  for (const cut of sorted) {
+    boundaries.push(start);
+    start = cut;
+  }
+  boundaries.push(start);
+
+  const cells: VersionCell[] = [];
+  for (let i = 0; i < boundaries.length; i++) {
+    const from = boundaries[i];
+    const to = i + 1 < boundaries.length ? boundaries[i + 1] : target.to;
+    const rep = representativeVersion(from, to);
+    if (rep !== null) cells.push({ representative: rep });
+  }
+  return cells;
+}
+
+/* ------------------------------------------------------------------ */
+/* Path coverage core                                                  */
+/* ------------------------------------------------------------------ */
 
 interface CoverResult {
   covered: boolean;
@@ -320,7 +529,12 @@ function coverAt(
   prefix: string[],
 ): CoverResult {
   if (pos === targetLangs.length) {
-    return { covered: true, uncoveredSegments: prefix };
+    if (targetLangs.length > 0) return { covered: true, uncoveredSegments: prefix };
+    // The empty path is matched only by a zero-length variant or a tail that
+    // starts at position 0.
+    const emptyCovers = cylinders.filter((c) => variantAcceptsLength(c.variant, 0));
+    if (emptyCovers.length > 0) return { covered: true, uncoveredSegments: prefix };
+    return { covered: false, uncoveredSegments: [] };
   }
 
   const active = cylinders.filter(
@@ -355,15 +569,9 @@ function coverAt(
     };
   }
 
-  // This position is fully covered by the active cylinders. Continue every
-  // concrete element so continuation coverage is checked per prefix.
   return coverContinuations(targetLangs, pos, active, prefix);
 }
 
-/**
- * Enumerate concrete elements of the current target segment language and
- * recurse on each prefix, so continuation coverage is checked exactly.
- */
 function coverContinuations(
   targetLangs: SegmentLanguage[],
   pos: number,
@@ -372,14 +580,21 @@ function coverContinuations(
 ): CoverResult {
   for (const segment of concreteElements(targetLangs[pos])) {
     const matching = active.filter((c) => member(c.variant.language[pos], segment));
+
+    if (pos + 1 === targetLangs.length) {
+      // Last position: only cylinders that accept this exact path length
+      // (fixed length equal to the target, or an absorbing tail) cover it.
+      if (matching.some((c) => variantAcceptsLength(c.variant, targetLangs.length))) continue;
+      return {
+        covered: false,
+        uncoveredSegments: [...prefix, segment],
+      };
+    }
+
     const absorbing = matching.find(
       (c) => c.variant.tailName !== null && pos + 1 === c.variant.language.length,
     );
     if (absorbing) continue;
-    if (pos + 1 === targetLangs.length) {
-      // Last position: any matching cylinder covers this concrete path.
-      continue;
-    }
     const continued = matching.filter((c) => pos + 1 < c.variant.language.length);
     const rec = coverAt(targetLangs, pos + 1, continued, [...prefix, segment]);
     if (!rec.covered) return rec;
@@ -404,6 +619,41 @@ function concreteElements(lang: SegmentLanguage): string[] {
       return [...enumerate(lang)];
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Witness helpers                                                     */
+/* ------------------------------------------------------------------ */
+
+/** Canonical path through the shortest target expansion. */
+function canonicalTargetSegments(target: CompiledRule): string[] {
+  const variants = [...target.variants].sort(
+    (a, b) => a.language.length - b.language.length,
+  );
+  const v = variants[0];
+  return v.language.map((lang) => canonicalWitness(lang));
+}
+
+/** Highest-priority cylinder matching an already-decoded path. */
+function winnerForSegments(cylinders: readonly Cylinder[], segments: readonly string[]): string | null {
+  const ordered = [...cylinders].sort(
+    (a, b) => b.priority - a.priority || a.ruleId.localeCompare(b.ruleId),
+  );
+  for (const c of ordered) {
+    if (!variantAcceptsLength(c.variant, segments.length)) continue;
+    if (variantMatchesSegments(c.variant, segments)) return c.ruleId;
+  }
+  return null;
+}
+
+function variantMatchesSegments(v: RuleVariant, segments: readonly string[]): boolean {
+  if (!variantAcceptsLength(v, segments.length)) return false;
+  for (let i = 0; i < segments.length; i++) {
+    const lang = i < v.language.length ? v.language[i] : ANY;
+    if (!member(lang, segments[i])) return false;
+  }
+  return true;
+}
+
 /* ------------------------------------------------------------------ */
 /* Compile entry point                                                 */
 /* ------------------------------------------------------------------ */
@@ -419,12 +669,15 @@ export function compileRules(input: readonly RouteRuleInput[]): CompileResult {
       throw new Error(`priority of rule "${r.id}" must be a safe integer`);
     }
     const parsed = parseTemplate(r.template);
+    const scope = scopeFromInput(r);
     return {
       id: r.id,
       template: r.template,
       priority: r.priority,
       parsed,
       variants: buildVariants(parsed.elements),
+      methods: scope.methods,
+      version: scope.version,
     };
   });
 
@@ -437,7 +690,7 @@ export function compileRules(input: readonly RouteRuleInput[]): CompileResult {
     if (ambiguity) fatal.push(ambiguity);
   }
 
-  // 2. Same-priority conflicts.
+  // 2. Same-priority conflicts (method, version and path must all intersect).
   const priorityGroups = new Map<number, CompiledRule[]>();
   for (const rule of byId) {
     const group = priorityGroups.get(rule.priority) ?? [];
@@ -469,13 +722,18 @@ export function compileRules(input: readonly RouteRuleInput[]): CompileResult {
   for (let i = 0; i < sorted.length; i++) {
     const higher = sorted.slice(0, i);
     if (higher.length === 0) continue;
-    const result = analyzeShadow(sorted[i], higher);
-    if (result.shadowed && result.hitRule !== null) {
+    const result = analyzeRuleShadow(sorted[i], higher);
+    if (result.shadowed && result.witness.hitRule !== null) {
       shadows.push({
         type: 'shadow',
         shadowedRule: sorted[i].id,
         coveringRules: result.coveringRules,
-        witness: { path: result.witnessPath, hitRule: result.hitRule },
+        witness: {
+          method: result.witness.method,
+          version: result.witness.version,
+          path: result.witness.path,
+          hitRule: result.witness.hitRule,
+        },
       });
     }
   }

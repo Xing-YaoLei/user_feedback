@@ -1,15 +1,18 @@
 /**
- * Reverse generation: given a rule id and parameters, validate types, ranges
- * and optional/tail usage, emit a canonical encoded path, then re-match it to
- * prove the round trip and to detect interception by a higher-priority rule.
+ * Reverse generation: given a rule id, parameters and the request scope
+ * (method + version), validate types, ranges and optional/tail usage, emit a
+ * canonical encoded path, then re-match it under that same scope to prove the
+ * round trip and to detect interception by a higher-priority rule.
  */
 import { encodePath } from './encoding.ts';
 import { RouteValidationError } from './errors.ts';
-import { member } from './segments.ts';
 import { matchPath } from './matcher.ts';
 import type { CompiledRouter } from './matcher.ts';
+import { GET, HEAD, methodCovers, requestScope, versionCovers } from './scope.ts';
+import { member } from './segments.ts';
 import type {
   CompiledRule,
+  MatchOptions,
   ReverseResult,
   RouteParams,
   RuleVariant,
@@ -20,6 +23,7 @@ export function reverse(
   router: CompiledRouter,
   ruleId: string,
   params: RouteParams = {},
+  options: MatchOptions = {},
 ): ReverseResult {
   const rule = router.rules.find((r) => r.id === ruleId);
   if (rule === undefined) {
@@ -30,12 +34,41 @@ export function reverse(
     );
   }
 
+  const scope = requestScope(options.method, options.version, {
+    method: router.defaultMethod ?? GET,
+    version: router.defaultVersion ?? 0,
+  });
+
+  // The requested rule must be reachable for the requested method/version.
+  // A GET rule is reachable for HEAD through the same-version fallback, but
+  // e.g. a GET-only rule can never answer a POST request.
+  const reachable =
+    methodCovers(rule.methods, scope.method) ||
+    (scope.method === HEAD && methodCovers(rule.methods, GET));
+  if (!reachable) {
+    throw new RouteValidationError(
+      `rule "${rule.id}" cannot answer method ${scope.method}`,
+      'METHOD_NOT_HANDLED',
+      `route ${rule.id}`,
+    );
+  }
+  if (!versionCovers(rule.version, scope.version)) {
+    throw new RouteValidationError(
+      `rule "${rule.id}" does not handle version ${scope.version}`,
+      'VERSION_NOT_HANDLED',
+      `route ${rule.id}`,
+    );
+  }
+
   validateKnownNames(rule, params);
   const variant = selectVariant(rule, params);
   const segments = buildSegments(rule, variant, params);
   const path = encodePath(segments);
 
-  const hit = matchPath(router.rules, path);
+  const hit = matchPath(router.rules, path, {
+    method: scope.method,
+    version: scope.version,
+  });
   if (hit === null) {
     throw new Error(
       `internal error: reverse-generated path "${path}" did not match any rule`,
@@ -43,9 +76,82 @@ export function reverse(
   }
 
   if (hit.ruleId === rule.id) {
-    return { ruleId, path, interceptedBy: null };
+    return {
+      ruleId,
+      path,
+      method: scope.method,
+      version: scope.version,
+      interceptedBy: null,
+      interceptionReason: null,
+    };
   }
-  return { ruleId, path, interceptedBy: hit };
+
+  return {
+    ruleId,
+    path,
+    method: scope.method,
+    version: scope.version,
+    interceptedBy: hit,
+    interceptionReason: interceptionReason(rule, hit, scope),
+  };
+}
+
+/**
+ * Explain why a reverse-generated path did not land on the requested rule.
+ *
+ * The generated path is in the requested rule's language. Interception comes
+ * from exactly one of:
+ *   (a) a strictly higher-priority rule handling the same method/version
+ *       takes the path;
+ *   (b) for a HEAD request, an explicit HEAD rule answers before the
+ *       same-version GET fallback (an explicit HEAD rule wins regardless of
+ *       its priority relative to GET rules);
+ *   (c) the requested rule could not answer the method at all (defensive;
+ *       `reverse` rejects that case earlier).
+ */
+function interceptionReason(
+  requested: CompiledRule,
+  hit: {
+    ruleId: string;
+    priority: number;
+    method: string;
+    matchedMethod: string;
+    fallbackFrom: string | null;
+  },
+  scope: { method: string; version: number },
+): string {
+  const parts: string[] = [];
+
+  if (hit.fallbackFrom !== null) {
+    parts.push(
+      `requested method ${scope.method} found no matching explicit rule at version ` +
+        `${scope.version}; fell back to method ${hit.matchedMethod}`,
+    );
+  }
+
+  if (hit.priority > requested.priority) {
+    parts.push(
+      `a higher-priority rule "${hit.ruleId}" (priority ${hit.priority} > ${requested.priority}) ` +
+        `took the path for method ${scope.method} at version ${scope.version}`,
+    );
+    return parts.join('; ');
+  }
+
+  if (scope.method === HEAD && !methodCovers(requested.methods, HEAD)) {
+    parts.push(
+      `rule "${requested.id}" does not handle HEAD and is reachable only through the ` +
+        `same-version GET fallback; explicit HEAD rule "${hit.ruleId}" answered first`,
+    );
+    return parts.join('; ');
+  }
+
+  const ownMethods = requested.methods.any ? 'every method' : requested.methods.methods.join('/');
+  parts.push(
+    `rule "${requested.id}" handles ${ownMethods} and is not eligible for ` +
+      `${scope.method} at version ${scope.version}; rule "${hit.ruleId}" ` +
+      `(handling ${hit.matchedMethod}) took the path`,
+  );
+  return parts.join('; ');
 }
 
 /* ------------------------------------------------------------------ */

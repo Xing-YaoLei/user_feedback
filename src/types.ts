@@ -39,11 +39,46 @@ export interface ParsedTemplate {
   paramNames: string[];
 }
 
+/**
+ * Methods a rule handles. `any: true` means every HTTP method (the rule
+ * declared no method constraint); otherwise `methods` is a normalized,
+ * uppercase, sorted list.
+ */
+export interface MethodScope {
+  any: boolean;
+  methods: readonly string[];
+}
+
+/**
+ * Half-open integer version interval `[from, to)`.
+ * `from` may be -Infinity and `to` may be +Infinity (unbounded endpoints).
+ */
+export interface VersionScope {
+  from: number;
+  to: number;
+}
+
+/** Half-open integer version interval input; omitted endpoints are unbounded. */
+export interface VersionRangeInput {
+  from?: number;
+  to?: number;
+}
+
 export interface RouteRuleInput {
   id: string;
   template: string;
   /** Higher value = higher priority. */
   priority: number;
+  /**
+   * HTTP method or methods this rule handles (case-insensitive, normalized to
+   * uppercase). Omitted = every method.
+   */
+  method?: string | readonly string[];
+  /**
+   * Integer API versions this rule handles, as a half-open interval
+   * `[from, to)`. Omitted = every version.
+   */
+  version?: VersionRangeInput;
 }
 
 export type ParamValue = string | number;
@@ -69,6 +104,16 @@ export interface CompiledRule {
   priority: number;
   parsed: ParsedTemplate;
   variants: RuleVariant[];
+  /** methods this rule handles; `any: true` when unconstrained */
+  methods: MethodScope;
+  /** half-open version interval `[version.from, version.to)` */
+  version: VersionScope;
+}
+
+/** Scope of a concrete request: one method and one integer version. */
+export interface RequestScope {
+  method: string;
+  version: number;
 }
 
 export interface BindingPair {
@@ -84,6 +129,10 @@ export interface ConflictReport {
   ruleB: string;
   /** canonical path (leading slash, percent encoded) of a witness path */
   path: string;
+  /** the request method that makes both rules active */
+  method: string;
+  /** the integer request version that makes both rules active */
+  version: number;
   bindingsA: RouteParams;
   bindingsB: RouteParams;
 }
@@ -104,8 +153,11 @@ export interface ShadowReport {
   shadowedRule: string;
   /** higher-priority rules whose joint coverage hides it */
   coveringRules: string[];
-  /** a concrete path of the shadowed rule, plus the rule that takes it */
-  witness: { path: string; hitRule: string };
+  /**
+   * a concrete request (method + version + path) inside the shadowed rule's
+   * entire match range, plus the rule that actually takes it
+   */
+  witness: { method: string; version: number; path: string; hitRule: string };
 }
 
 export type CompileIssue = ConflictReport | AmbiguityReport | ShadowReport;
@@ -125,19 +177,42 @@ export interface CompileFailure {
 
 export type CompileResult = CompileSuccess | CompileFailure;
 
+export interface MatchOptions {
+  /** defaults to the router's default method ("GET") */
+  method?: string;
+  /** defaults to the router's default version */
+  version?: number;
+}
+
 export interface MatchResult {
   ruleId: string;
   template: string;
   priority: number;
   params: RouteParams;
+  method: string;
+  /** the rule's own method when it differs from the requested one (HEAD->GET fallback) */
+  matchedMethod: string;
+  version: number;
+  /**
+   * Set when the requested method had no match at all and the same-version
+   * GET rule answered instead (only for HEAD requests).
+   */
+  fallbackFrom: string | null;
 }
 
 export interface ReverseResult {
   ruleId: string;
   path: string;
+  method: string;
+  version: number;
   /**
    * When another rule takes the generated path, its identity is reported here
    * together with the bindings it observes.
    */
   interceptedBy: MatchResult | null;
+  /**
+   * Human-readable reason when the round trip did not land on the requested
+   * rule, e.g. a higher-priority rule or the HEAD->GET fallback took it.
+   */
+  interceptionReason: string | null;
 }
