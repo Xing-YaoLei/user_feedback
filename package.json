@@ -1,0 +1,14 @@
+{
+  "name": "batch-mds-codec",
+  "version": "1.0.0",
+  "private": true,
+  "description": "GF(256) systematic MDS erasure codec for ordered byte-message batches",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "test": "node --test --test-reporter=spec test/"
+  },
+  "license": "MIT"
+}
