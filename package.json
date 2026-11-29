@@ -1,0 +1,14 @@
+{
+  "name": "cfsm-protocol-compat-checker",
+  "version": "1.0.0",
+  "description": "Communicating finite-state-machine protocol compatibility verifier: deadlock / trailing-message detection with resumable bounded BFS",
+  "type": "module",
+  "engines": {
+    "node": ">=22.6.0"
+  },
+  "scripts": {
+    "test": "node --test test/protocol.test.ts",
+    "demo": "node examples/demo.ts"
+  },
+  "license": "MIT"
+}
