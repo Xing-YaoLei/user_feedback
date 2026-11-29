@@ -1,0 +1,9 @@
+{
+  "replicas": ["A0", "A1", "B0", "B1", "C0", "C1"],
+  "faultDomains": { "A0": "A", "A1": "A", "B0": "B", "B1": "B", "C0": "C", "C1": "C" },
+  "readWeights":  { "A0": 1, "A1": 1, "B0": 1, "B1": 1, "C0": 1, "C1": 1 },
+  "writeWeights": { "A0": 1, "A1": 1, "B0": 1, "B1": 1, "C0": 1, "C1": 1 },
+  "readPolicy":  { "minWeight": 5, "minDomains": 2 },
+  "writePolicy": { "minWeight": 5, "minDomains": 2 },
+  "faultBudget": { "maxDomains": 1, "maxOtherReplicas": 1 }
+}
