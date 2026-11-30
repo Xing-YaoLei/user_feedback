@@ -50,6 +50,7 @@ import { Duplex } from 'node:stream';
 import { CancelledError, GrpcStatusError } from './errors.ts';
 import { GrpcWebResponseDecoder } from './decoder.ts';
 import type { GrpcWebMode, MessageItem, TrailerItem } from './decoder.ts';
+import type { GrpcEncoding } from './compression.ts';
 
 /** How much input is handed to the decoder between backpressure checks. */
 const INPUT_SLICE_BYTES = 16 * 1024;
@@ -57,6 +58,8 @@ const INPUT_SLICE_BYTES = 16 * 1024;
 export interface DecoderStreamOptions {
   /** Body encoding. Default `binary`. */
   readonly mode?: GrpcWebMode;
+  /** Response `grpc-encoding`: `identity` (default) or `gzip`. */
+  readonly encoding?: GrpcEncoding;
   /** Maximum payload of one data frame. Default 4 MiB. */
   readonly maxMessageSize?: number;
   /** Maximum bytes buffered that have not yet formed a complete frame. Default 8 MiB. */
@@ -127,6 +130,7 @@ export class GrpcWebDecoderStream extends Duplex {
 
     this.#decoder = new GrpcWebResponseDecoder({
       mode: options.mode,
+      encoding: options.encoding,
       maxMessageSize: options.maxMessageSize,
       maxUnparsedBytes: options.maxUnparsedBytes,
       maxTrailerSize: options.maxTrailerSize,

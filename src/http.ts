@@ -13,8 +13,10 @@
  */
 
 import type { TrailerItem } from './decoder.ts';
-import { HttpStatusError } from './errors.ts';
+import { HttpStatusError, UnsupportedCompressionError } from './errors.ts';
 import { parseContentType } from './content-type.ts';
+import { parseGrpcEncoding } from './compression.ts';
+import type { GrpcEncoding } from './compression.ts';
 import { createDecoderStream, GrpcWebDecoderStream } from './stream.ts';
 import type { DecoderStreamOptions } from './stream.ts';
 
@@ -22,9 +24,15 @@ export interface HttpResponseHead {
   readonly status: number;
   /** The response's Content-Type header, if present. */
   readonly contentType?: string | undefined;
+  /**
+   * The response's `grpc-encoding` header, when present.  `identity` (or an
+   * absent header) means frames are uncompressed; `gzip` enables inflation of
+   * data frames carrying the compressed bit.  Any other value is rejected.
+   */
+  readonly grpcEncoding?: string | undefined;
 }
 
-export type ResponseHeadOptions = Omit<DecoderStreamOptions, 'mode'>;
+export type ResponseHeadOptions = Omit<DecoderStreamOptions, 'mode' | 'encoding'>;
 
 /**
  * Validate an HTTP response head and create a decoder stream for its body.
@@ -32,6 +40,8 @@ export type ResponseHeadOptions = Omit<DecoderStreamOptions, 'mode'>;
  * @throws {HttpStatusError} when `status` is not 200.
  * @throws {UnsupportedContentTypeError} when a Content-Type is present but is
  *   neither `application/grpc-web` nor `application/grpc-web-text`.
+ * @throws {UnsupportedCompressionError} when `grpc-encoding` names an encoding
+ *   the decoder cannot inflate.
  */
 export function createDecoderForResponse(
   head: HttpResponseHead,
@@ -40,12 +50,15 @@ export function createDecoderForResponse(
   if (head.status !== 200) {
     throw new HttpStatusError(head.status);
   }
+  // Negotiate the response encoding up front, so an unsupported grpc-encoding
+  // is rejected before any body bytes are read.
+  const encoding: GrpcEncoding = parseGrpcEncoding(head.grpcEncoding);
   if (head.contentType === undefined) {
     // Without a Content-Type, assume the binary wire format.
-    return createDecoderStream({ ...options, mode: 'binary' });
+    return createDecoderStream({ ...options, mode: 'binary', encoding });
   }
   const { mode } = parseContentType(head.contentType);
-  return createDecoderStream({ ...options, mode });
+  return createDecoderStream({ ...options, mode, encoding });
 }
 
 /** A decoded body item, flattened for callers that want a simple list. */

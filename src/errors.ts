@@ -12,6 +12,7 @@ import type { Trailer } from './trailer.ts';
 
 export type GrpcWebErrorCode =
   | 'UNSUPPORTED_COMPRESSION'
+  | 'DECOMPRESSION_FAILED'
   | 'MALFORMED_FRAME'
   | 'FRAME_AFTER_TRAILER'
   | 'TRUNCATED_INPUT'
@@ -41,6 +42,18 @@ export class GrpcWebError extends Error {
 
 /** Structural / wire-format problem in the response body. */
 export class ProtocolError extends GrpcWebError {}
+
+/**
+ * A compressed frame was expected to inflate but the bytes were not valid for
+ * the negotiated encoding (a corrupt or truncated gzip member).  This is a
+ * wire-format problem, distinct from {@link UnsupportedCompressionError}, which
+ * means the encoding itself was never negotiated.
+ */
+export class DecompressionError extends ProtocolError {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, 'DECOMPRESSION_FAILED', options);
+  }
+}
 
 /** A frame carried a compression flag; compressed payloads are unsupported. */
 export class UnsupportedCompressionError extends GrpcWebError {

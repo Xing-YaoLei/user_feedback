@@ -40,14 +40,24 @@
 import { Base64StreamDecoder } from './base64.ts';
 import { FrameReader, HEADER_SIZE } from './frame.ts';
 import { GrpcStatusError, LimitError, ProtocolError } from './errors.ts';
+import { createDecompressor, parseGrpcEncoding } from './compression.ts';
+import type { Decompressor, GrpcEncoding } from './compression.ts';
 import { parseTrailer, validateTrailer } from './trailer.ts';
 import type { Trailer, ValidatedTrailer } from './trailer.ts';
+
+export type { GrpcEncoding } from './compression.ts';
 
 export type GrpcWebMode = 'binary' | 'text';
 
 export interface DecoderOptions {
   /** Body encoding: `binary` wire format or `text` (base64). Default `binary`. */
   readonly mode?: GrpcWebMode;
+  /**
+   * The response's `grpc-encoding` header.  `identity` (the default) expects
+   * every frame uncompressed; `gzip` inflates data frames that carry the
+   * compressed flag.
+   */
+  readonly encoding?: GrpcEncoding;
   /** Maximum payload of a single data frame. Default 4 MiB. */
   readonly maxMessageSize?: number;
   /** Maximum bytes buffered that have not been consumed as complete frames. Default 8 MiB. */
@@ -91,9 +101,12 @@ function requirePositiveInteger(name: string, value: number | undefined, fallbac
 
 export class GrpcWebResponseDecoder {
   readonly mode: GrpcWebMode;
+  readonly encoding: GrpcEncoding;
   readonly #frames: FrameReader;
   readonly #base64: Base64StreamDecoder | null;
   readonly #maxUnparsedBytes: number;
+  readonly #maxMessageSize: number;
+  readonly #decompressor: Decompressor | null;
 
   #trailer: ValidatedTrailer | null = null;
   #ended = false;
@@ -107,18 +120,21 @@ export class GrpcWebResponseDecoder {
       throw new TypeError(`mode must be "binary" or "text", got ${String(mode)}`);
     }
     this.mode = mode;
+    this.encoding = parseGrpcEncoding(options.encoding);
 
+    this.#maxMessageSize = requirePositiveInteger(
+      'maxMessageSize',
+      options.maxMessageSize,
+      DEFAULT_MAX_MESSAGE_SIZE,
+    );
     this.#frames = new FrameReader({
-      maxMessageSize: requirePositiveInteger(
-        'maxMessageSize',
-        options.maxMessageSize,
-        DEFAULT_MAX_MESSAGE_SIZE,
-      ),
+      maxMessageSize: this.#maxMessageSize,
       maxTrailerSize: requirePositiveInteger(
         'maxTrailerSize',
         options.maxTrailerSize,
         DEFAULT_MAX_TRAILER_SIZE,
       ),
+      compressionEnabled: this.encoding !== 'identity',
     });
     this.#maxUnparsedBytes = requirePositiveInteger(
       'maxUnparsedBytes',
@@ -126,6 +142,7 @@ export class GrpcWebResponseDecoder {
       DEFAULT_MAX_UNPARSED_BYTES,
     );
     this.#base64 = mode === 'text' ? new Base64StreamDecoder() : null;
+    this.#decompressor = createDecompressor(this.encoding);
   }
 
   /** Total body bytes accepted by `write()`. */
@@ -224,8 +241,49 @@ export class GrpcWebResponseDecoder {
         continue;
       }
 
+      // A compressed data frame is inflated here.  The compressed bytes were
+      // already bounded by the frame and unparsed-buffer limits; inflation is
+      // itself capped at maxMessageSize so an oversized decompressed payload
+      // fails here — at the first frame whose output crosses the limit — rather
+      // than after being fully materialized.  Earlier frames have already been
+      // returned, so the caller keeps every message that completed before this
+      // one.
+      const payload = frame.compressed
+        ? this.#inflate(frame.payload)
+        : frame.payload;
+
       this.#messagesEmitted++;
-      return { type: 'message', data: frame.payload };
+      return { type: 'message', data: payload };
+    }
+  }
+
+  /**
+   * Inflate one complete compressed frame, capping the output at the message
+   * limit.  A cap breach becomes `LimitError` (`MESSAGE_TOO_LARGE`); any other
+   * inflater failure (corrupt/truncated gzip) is a `DecompressionError`.
+   */
+  #inflate(compressed: Buffer): Buffer {
+    if (this.#decompressor === null) {
+      // Defensive: FrameReader refuses compressed frames without a negotiated
+      // encoding, so this should be unreachable.
+      throw new ProtocolError(
+        'received a compressed data frame but no grpc-encoding was negotiated',
+        'MALFORMED_FRAME',
+      );
+    }
+    try {
+      return this.#decompressor.decompress(compressed, this.#maxMessageSize);
+    } catch (error) {
+      // The inflater signals an output-cap breach with zlib's RangeError
+      // (ERR_BUFFER_TOO_LARGE); normalize it to the decoder's limit error.
+      if (error instanceof RangeError && (error as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') {
+        throw new LimitError(
+          `decompressed message exceeds the ${this.#maxMessageSize}-byte message limit`,
+          'MESSAGE_TOO_LARGE',
+          { cause: error },
+        );
+      }
+      throw error;
     }
   }
 

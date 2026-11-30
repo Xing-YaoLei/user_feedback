@@ -47,7 +47,17 @@ export type {
 } from './http.ts';
 
 export {
+  createDecompressor,
+  GzipDecompressor,
+  GZIP_ENCODING,
+  IDENTITY_ENCODING,
+  parseGrpcEncoding,
+} from './compression.ts';
+export type { Decompressor, GrpcEncoding } from './compression.ts';
+
+export {
   CancelledError,
+  DecompressionError,
   GRPC_STATUS_MAX,
   GrpcStatusError,
   GrpcWebError,

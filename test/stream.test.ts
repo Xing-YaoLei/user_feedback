@@ -10,9 +10,16 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 import { createDecoderStream, GrpcWebDecoderStream } from '../src/stream.ts';
-import { CancelledError, GrpcStatusError, ProtocolError } from '../src/errors.ts';
+import { CancelledError, GrpcStatusError, LimitError, ProtocolError } from '../src/errors.ts';
 import { encodeFrame, FLAG_DATA, FLAG_TRAILER } from '../src/frame.ts';
-import { frameBytes, messages, toText, trailer } from './support/fixtures.ts';
+import {
+  compressedMessage,
+  frameBytes,
+  gzip,
+  messages,
+  toText,
+  trailer,
+} from './support/fixtures.ts';
 
 function okBody(): Buffer {
   return frameBytes(...messages('one', 'two'), trailer({ 'grpc-status': '0' }));
@@ -300,4 +307,111 @@ test('bytesReceived and messagesEmitted track progress', async () => {
   await stream.completion;
   assert.equal(stream.bytesReceived, body.length);
   assert.equal(stream.trailerSeen, true);
+});
+
+test('a gzip duplex emits plain and inflated messages then the trailer, in order', async () => {
+  const body = frameBytes(
+    ...messages('one'),
+    compressedMessage(gzip('two')),
+    ...messages('three'),
+    trailer({ 'grpc-status': '0' }),
+  );
+  const stream = createDecoderStream({ encoding: 'gzip' });
+  const seen: string[] = [];
+  stream.on('data', (item) =>
+    seen.push(item.type === 'trailer' ? 'trailer' : item.data.toString()),
+  );
+  const ended = once(stream, 'end');
+  // Feed in awkwardly small chunks so every frame (and gzip member) is split.
+  for (let i = 0; i < body.length; i += 3) stream.write(body.subarray(i, Math.min(i + 3, body.length)));
+  stream.end();
+  await ended;
+  const result = await stream.completion;
+  assert.deepEqual(seen, ['one', 'two', 'three', 'trailer']);
+  assert.equal(result.messages, 3);
+});
+
+test('a gzip duplex in text mode delivers the same order', async () => {
+  const binary = frameBytes(
+    compressedMessage(gzip('zipped')),
+    ...messages('plain'),
+    trailer({ 'grpc-status': '0' }),
+  );
+  const text = Buffer.from(toText(binary, [1, 5, 11]), 'ascii');
+  const stream = createDecoderStream({ mode: 'text', encoding: 'gzip' });
+  const seen: string[] = [];
+  stream.on('data', (item) =>
+    seen.push(item.type === 'trailer' ? 'trailer' : item.data.toString()),
+  );
+  const ended = once(stream, 'end');
+  stream.end(text);
+  await ended;
+  await stream.completion;
+  assert.deepEqual(seen, ['zipped', 'plain', 'trailer']);
+});
+
+test('an oversized inflated message errors the stream after prior messages were pushed', async () => {
+  const body = frameBytes(
+    ...messages('before'),
+    compressedMessage(gzip(Buffer.alloc(4096, 0x33))),
+    trailer({ 'grpc-status': '0' }),
+  );
+  const stream = createDecoderStream({ encoding: 'gzip', maxMessageSize: 256 });
+  const seen: string[] = [];
+  stream.on('data', (item) => {
+    if (item.type === 'message') seen.push(item.data.toString());
+  });
+  stream.on('error', () => {});
+  const errored = once(stream, 'error');
+  stream.end(body);
+  const [error] = await errored;
+  assert.equal((error as any).code, 'MESSAGE_TOO_LARGE');
+  assert.ok(error instanceof LimitError);
+  await assert.rejects(stream.completion, (e: any) => e.code === 'MESSAGE_TOO_LARGE');
+  assert.deepEqual(seen, ['before'], 'only the message completed before the limit breach is kept');
+});
+
+test('cancel() while compressed data is pending stops without new items or a trailer', async () => {
+  // A plain message first (pushed, then backpressure), then a compressed frame
+  // that is fully buffered but never inflated because the reader stays paused.
+  const body = frameBytes(
+    ...messages('first'),
+    compressedMessage(gzip(Buffer.alloc(2048, 0x44))),
+    ...messages('third'),
+    trailer({ 'grpc-status': '0' }),
+  );
+  const stream = createDecoderStream({ encoding: 'gzip', readableHighWaterMark: 1 });
+  stream.on('error', () => {});
+  let trailerPushed = false;
+  stream.on('data', (item) => {
+    if (item.type === 'trailer') trailerPushed = true;
+  });
+  stream.pause();
+  stream.write(body);
+  await new Promise((r) => setTimeout(r, 20));
+  const emittedAtCancel = stream.messagesEmitted;
+  assert.ok(emittedAtCancel >= 1, 'the first plain message should already be emitted');
+
+  stream.cancel();
+  await assert.rejects(stream.completion, (e: any) => e instanceof CancelledError);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(stream.messagesEmitted, emittedAtCancel, 'no message (incl. inflated) after cancel');
+  assert.equal(trailerPushed, false, 'no trailer after cancel');
+  assert.equal(stream.trailerSeen, false);
+});
+
+test('cancel() before a compressed frame completes keeps the cancellation result', async () => {
+  // Write only a prefix: no complete compressed frame exists yet, then cancel.
+  const body = frameBytes(compressedMessage(gzip('not-all-here')), trailer({ 'grpc-status': '0' }));
+  const stream = createDecoderStream({ encoding: 'gzip' });
+  stream.on('error', () => {});
+  stream.write(body.subarray(0, 7));
+  await new Promise((r) => setImmediate(r));
+  stream.cancel();
+  await assert.rejects(stream.completion, (e: any) => e.code === 'CANCELLED');
+  // Feeding the rest after cancellation must not produce anything new.
+  const before = stream.messagesEmitted;
+  stream.write(body.subarray(7));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(stream.messagesEmitted, before);
 });

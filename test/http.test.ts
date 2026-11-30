@@ -11,9 +11,17 @@ import { parseContentType, resolveMode } from '../src/content-type.ts';
 import {
   HttpStatusError,
   UnsupportedContentTypeError,
+  UnsupportedCompressionError,
   GrpcStatusError,
 } from '../src/errors.ts';
-import { frameBytes, messages, toText, trailer } from './support/fixtures.ts';
+import {
+  compressedMessage,
+  frameBytes,
+  gzip,
+  messages,
+  toText,
+  trailer,
+} from './support/fixtures.ts';
 
 function okBody(): Buffer {
   return frameBytes(...messages('one', 'two'), trailer({ 'grpc-status': '0' }));
@@ -115,4 +123,76 @@ test('decodeHttpResponseBody rejects an HTTP error before reading the body', asy
     (e: any) => e instanceof HttpStatusError,
   );
   assert.equal(read, false, 'the body must not be consumed for a non-200 response');
+});
+
+function mixedGzipBody(): Buffer {
+  return frameBytes(
+    ...messages('plain'),
+    compressedMessage(gzip('zipped')),
+    ...messages('tail-msg'),
+    trailer({ 'grpc-status': '0' }),
+  );
+}
+
+test('createDecoderForResponse negotiates gzip from grpc-encoding', () => {
+  const gzipStream = createDecoderForResponse({
+    status: 200,
+    contentType: 'application/grpc-web',
+    grpcEncoding: 'gzip',
+  });
+  assert.equal(gzipStream.mode, 'binary');
+  assert.equal(gzipStream.bytesReceived, 0);
+  gzipStream.destroy();
+
+  const identity = createDecoderForResponse({ status: 200, grpcEncoding: 'identity' });
+  identity.destroy();
+});
+
+test('an unsupported grpc-encoding is rejected before the body is read', () => {
+  assert.throws(
+    () =>
+      createDecoderForResponse({
+        status: 200,
+        contentType: 'application/grpc-web',
+        grpcEncoding: 'br',
+      }),
+    (e: any) => e instanceof UnsupportedCompressionError,
+  );
+});
+
+test('decodeHttpResponseBody inflates a gzip binary response with plain and compressed frames', async () => {
+  const body = mixedGzipBody();
+  const result = await decodeHttpResponseBody(chunks(body, 3), {
+    status: 200,
+    contentType: 'application/grpc-web+proto',
+    grpcEncoding: 'gzip',
+  });
+  assert.deepEqual(result.messages.map((m) => m.toString()), ['plain', 'zipped', 'tail-msg']);
+  assert.equal(result.trailer.status, 0);
+  assert.deepEqual(result.items.map((i) => i.type), [
+    'message',
+    'message',
+    'message',
+    'trailer',
+  ]);
+});
+
+test('decodeHttpResponseBody inflates a gzip grpc-web-text response', async () => {
+  const body = mixedGzipBody();
+  const text = Buffer.from(toText(body, [2, 7, 19]), 'ascii');
+  const result = await decodeHttpResponseBody(chunks(text, 5), {
+    status: 200,
+    contentType: 'application/grpc-web-text',
+    grpcEncoding: 'gzip',
+  });
+  assert.deepEqual(result.messages.map((m) => m.toString()), ['plain', 'zipped', 'tail-msg']);
+});
+
+test('a gzip head over an identity body still decodes plain frames', async () => {
+  const body = frameBytes(...messages('only-plain'), trailer({ 'grpc-status': '0' }));
+  const result = await decodeHttpResponseBody(chunks(body, 4), {
+    status: 200,
+    grpcEncoding: 'gzip',
+  });
+  assert.deepEqual(result.messages.map((m) => m.toString()), ['only-plain']);
 });

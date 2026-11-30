@@ -3,7 +3,9 @@
 An incremental **gRPC-Web response body decoder for Node.js**, written in
 TypeScript with no runtime dependencies.  It decodes HTTP 200 response bodies
 in both `application/grpc-web` (binary) and `application/grpc-web-text`
-(base64) form, and it is strict about what counts as a successful call.
+(base64) form, inflates `gzip`-compressed data frames when the response
+advertises `grpc-encoding: gzip`, and is strict about what counts as a
+successful call.
 
 ```bash
 npm test        # runs the full suite with Node's built-in test runner
@@ -43,14 +45,55 @@ off before the trailer ever arrives.  This decoder therefore:
 |--------|----------------------------|---------------------|
 | `0x00` | uncompressed data frame    | decoded as message  |
 | `0x80` | uncompressed trailer frame | decoded as trailer  |
-| `0x01` | compressed data frame      | `UnsupportedCompressionError` |
-| `0x81` | compressed trailer frame   | `UnsupportedCompressionError` |
+| `0x01` | compressed data frame      | inflated when `grpc-encoding: gzip` was negotiated; otherwise `UnsupportedCompressionError` |
+| `0x81` | compressed trailer frame   | `UnsupportedCompressionError` (trailers are never compressed) |
 | other  | undefined                  | `ProtocolError` (`MALFORMED_FRAME`) |
 
 The trailer payload is a CRLF-separated block of lower-case `name: value`
 fields with no start line and no terminating blank line.  `grpc-status` must
 appear **exactly once** and hold a defined code (0–16); `grpc-message` is
 percent-decoded as UTF-8.
+
+## Compression (`grpc-encoding`)
+
+A response names its encoding in the **`grpc-encoding`** response header.
+
+* `identity` (the default, also used when the header is absent): every frame is
+  uncompressed, so a frame with the compressed bit is an
+  `UnsupportedCompressionError`.
+* `gzip`: data frames carrying the compressed bit (`0x01`) hold a gzip member
+  and are inflated back to the message payload.  Plain (`0x00`) frames remain
+  valid, so a single stream freely mixes compressed and uncompressed messages;
+  they are delivered in arrival order.  Any other encoding (`br`, `deflate`, …)
+  is rejected up front with `UnsupportedCompressionError` before the body is
+  read.
+
+Compression is bounded on both sides so a "gzip bomb" cannot exhaust memory:
+
+* the **compressed** frame still passes the ordinary frame header and
+  `maxUnparsedBytes` checks — its on-the-wire length is capped like any frame
+  and trickling input accumulates against the buffer limit;
+* the **inflated** payload is produced with an output cap of `maxMessageSize`,
+  so inflation aborts as soon as the decoded message would exceed the limit,
+  before the oversized buffer is allocated.  That raises `LimitError`
+  (`MESSAGE_TOO_LARGE`) on the first frame that crosses the limit; the caller
+  keeps every message that completed earlier.  A corrupt or truncated gzip
+  member instead raises `DecompressionError` (`DECOMPRESSION_FAILED`).
+
+The pull decoder takes an `encoding` option; the HTTP wrapper reads it from the
+response head:
+
+```ts
+// Pull / convenience API
+decodeResponse(body, { encoding: 'gzip' });
+
+// HTTP wrapper — pass the response header
+await decodeHttpResponseBody(source, {
+  status: 200,
+  contentType: 'application/grpc-web',
+  grpcEncoding: response.headers['grpc-encoding'], // 'gzip' | 'identity' | undefined
+});
+```
 
 ## Quick start
 
@@ -116,8 +159,10 @@ const trailer = decoder.finish(); // throws unless the whole exchange is valid
 | Complete body, `grpc-status: 5`                    | messages, then trailer (`status: 5`) | rejects `GrpcStatusError`  |
 | No trailer frame                                   | messages, then `error`              | rejects `ProtocolError`    |
 | Truncated header / payload / base64                | messages, then `error`              | rejects `ProtocolError`    |
-| Any bytes after the trailer (even a partial frame) | messages, then `error`              | rejects `ProtocolError` (`FRAME_AFTER_TRAILER`) |
-| Compressed flag                                    | messages, then `error`              | rejects `UnsupportedCompressionError` |
+| Any bytes after the trailer (even a partial frame) | messages, then `error`  | rejects `ProtocolError` (`FRAME_AFTER_TRAILER`) |
+| Compressed flag without a negotiated `grpc-encoding`, or compressed trailer | messages, then `error` | rejects `UnsupportedCompressionError` |
+| Corrupt / truncated gzip payload (gzip response)   | prior messages, then `error` | rejects `DecompressionError` |
+| Inflated payload over `maxMessageSize`            | prior messages, then `error` | rejects `LimitError` (`MESSAGE_TOO_LARGE`) |
 | `maxMessageSize` exceeded                          | messages, then `error`              | rejects `LimitError`       |
 | `maxUnparsedBytes` exceeded                        | messages, then `error`              | rejects `LimitError`       |
 | `cancel()` / aborted `AbortSignal` / `destroy()`   | stops; **no trailer**               | rejects `CancelledError`   |
@@ -147,10 +192,13 @@ reported as truncated input.
 
 * **`maxMessageSize`** (default 4 MiB) caps one data frame payload and is
   enforced as soon as its 5-byte header arrives — an oversized frame is refused
-  before its payload is buffered.
+  before its payload is buffered.  For a `gzip` frame it additionally caps the
+  *inflated* output, so an oversized decompressed message fails while being
+  inflated rather than after.
 * **`maxUnparsedBytes`** (default 8 MiB) caps bytes still buffered after every
   complete frame has been consumed (a header promising more than arrives, a
-  stalled trailer, junk between frames).
+  stalled trailer, junk between frames).  Compressed frames count their
+  on-the-wire bytes here exactly like uncompressed ones.
 
 They interact only as expected: a frame that is legal by size but arrives in
 many small chunks necessarily accumulates as unparsed bytes, so
@@ -176,10 +224,11 @@ events should await `end` (or use `for await`) before reading them.
 | `src/index.ts`      | public entry point                                        |
 | `src/decoder.ts`    | incremental decoder (`write`/`next`/`finish`)             |
 | `src/frame.ts`      | frame header parsing, flag and size validation             |
+| `src/compression.ts`| `grpc-encoding` negotiation and bounded gzip inflation     |
 | `src/base64.ts`     | streaming base64 with independent-segment support          |
 | `src/trailer.ts`    | strict trailer field parsing and `grpc-status` validation  |
 | `src/content-type.ts` | media-type → mode negotiation                            |
-| `src/http.ts`       | HTTP status/content-type checks, end-to-end helper         |
+| `src/http.ts`       | HTTP status/content-type/encoding checks, end-to-end helper |
 | `src/stream.ts`     | `Duplex` adapter with backpressure, cancel and `completion` |
 | `src/errors.ts`     | error hierarchy and stable `code`s                         |
 | `examples/basic.ts` | runnable end-to-end demo (`npm run example`)               |
@@ -192,8 +241,10 @@ events should await `end` (or use `for await`) before reading them.
   0–16.  Duplicates are rejected with `DUPLICATE_GRPC_STATUS`.
 * `grpc-message` is percent-decoded as UTF-8; invalid escapes are preserved
   literally rather than corrupting the string.
-* A compressed frame is refused at the moment its **header** is read — the
-  payload is never buffered.
+* A compressed frame without a negotiated `grpc-encoding` (and any compressed
+  trailer frame) is refused at the moment its **header** is read — the payload
+  is never buffered.  Under `grpc-encoding: gzip`, compressed data frames are
+  instead inflated, with the decompressed size capped at `maxMessageSize`.
 * Bytes after the trailer (even a partial frame header) are a
   `FRAME_AFTER_TRAILER` failure, not an ignored tail.
 
@@ -203,7 +254,8 @@ events should await `end` (or use `for await`) before reading them.
 
 | Suite                     | Covers                                                    |
 |---------------------------|-----------------------------------------------------------|
-| `frames.test.ts`          | frame header flags, compression rejection, size limits, every two-way split, random chunkings |
+| `frames.test.ts`          | frame header flags, size limits, every two-way split, random chunkings |
+| `compression.test.ts`     | gzip mixed streams, binary + text transport, wire/output limits, gzip bombs, corrupt payloads, chunk boundaries |
 | `base64.test.ts`          | multi-segment base64, padding, quartet splits, invalid input, cuts inside trailer lines |
 | `trailer.test.ts`         | field syntax, duplicate/missing/invalid `grpc-status`, message decoding, frame-after-trailer |
 | `terminal.test.ts`        | success only after full validation; non-zero vs malformed |

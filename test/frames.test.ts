@@ -146,7 +146,7 @@ test('FrameReader reports buffered bytes and header state', () => {
   assert.equal(reader.bufferedBytes, 0);
   assert.equal(reader.peekHeader(), null);
   reader.append(encodeFrame(FLAG_DATA, Buffer.from('abc')));
-  assert.deepEqual(reader.peekHeader(), { flag: FLAG_DATA, length: 3 });
+  assert.deepEqual(reader.peekHeader(), { flag: FLAG_DATA, length: 3, compressed: false });
   assert.equal(reader.bufferedBytes, 8);
   const ev = reader.next();
   assert.equal(ev?.kind, 'message');

@@ -105,4 +105,24 @@ try {
   console.log('malformed body  :', error instanceof GrpcStatusError ? 'status error' : (error as { code: string }).code);
 }
 
+// ------------------------------------------------------------------ gzip ----
+// A response that advertised `grpc-encoding: gzip` may mix plain and compressed
+// data frames in the same stream; compressed frames carry flag 0x01 and hold a
+// gzip member.  Both binary and grpc-web-text transport are supported.
+const { gzipSync } = await import('node:zlib');
+const gzipBody = Buffer.concat([
+  encodeFrame(FLAG_DATA, Buffer.from('plain message')),
+  encodeFrame(0x01, gzipSync(Buffer.from('compressed message'))),
+  trailerFrame([['grpc-status', '0']]),
+]);
+const gzipDecoded = decodeResponse(gzipBody, { encoding: 'gzip' });
+console.log('gzip messages   :', gzipDecoded.messages.map((m) => m.toString()));
+
+const gzipHttp = await decodeHttpResponseBody(Readable.from([gzipBody]), {
+  status: 200,
+  contentType: 'application/grpc-web',
+  grpcEncoding: 'gzip',
+});
+console.log('gzip http       :', gzipHttp.messages.map((m) => m.toString()));
+
 void createDecoderForResponse;

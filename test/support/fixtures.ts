@@ -5,12 +5,18 @@
 
 import { GrpcWebResponseDecoder, decodeChunks } from '../../src/decoder.ts';
 import type { DecodedItem, DecodeOptions, TrailerItem } from '../../src/decoder.ts';
-import { encodeFrame, FLAG_DATA, FLAG_TRAILER } from '../../src/frame.ts';
+import { encodeFrame, FLAG_COMPRESSED, FLAG_DATA, FLAG_TRAILER } from '../../src/frame.ts';
+import zlib from 'node:zlib';
 
 export interface SyntheticFrame {
-  /** `message` -> flag 0x00, `trailer` -> flag 0x80. */
+  /**
+   * `message` -> flag 0x00 (or 0x01 when `gzip` is set),
+   * `trailer` -> flag 0x80.
+   */
   readonly kind: 'message' | 'trailer';
   readonly payload: Buffer;
+  /** When true and the frame is a message, it is emitted with the compressed bit. */
+  readonly gzip?: boolean;
 }
 
 export function messages(...payloads: Array<string | Uint8Array>): SyntheticFrame[] {
@@ -18,6 +24,16 @@ export function messages(...payloads: Array<string | Uint8Array>): SyntheticFram
     kind: 'message' as const,
     payload: typeof payload === 'string' ? Buffer.from(payload, 'utf8') : Buffer.from(payload),
   }));
+}
+
+/** gzip-compress a payload (helper for building compressed frames). */
+export function gzip(payload: string | Uint8Array): Buffer {
+  return zlib.gzipSync(typeof payload === 'string' ? Buffer.from(payload, 'utf8') : payload);
+}
+
+/** A synthetic message frame whose (already gzip) payload carries the compressed bit. */
+export function compressedMessage(gzipPayload: Buffer): SyntheticFrame {
+  return { kind: 'message', payload: gzipPayload, gzip: true };
 }
 
 /** Build a trailer frame from `name: value` pairs. */
@@ -42,7 +58,10 @@ export function rawTrailer(text: string): SyntheticFrame {
 /** Serialize synthetic frames into the binary gRPC-Web frame stream. */
 export function frameBytes(...frames: SyntheticFrame[]): Buffer {
   return Buffer.concat(
-    frames.map((f) => encodeFrame(f.kind === 'trailer' ? FLAG_TRAILER : FLAG_DATA, f.payload)),
+    frames.map((f) => {
+      if (f.kind === 'trailer') return encodeFrame(FLAG_TRAILER, f.payload);
+      return encodeFrame(f.gzip ? FLAG_COMPRESSED : FLAG_DATA, f.payload);
+    }),
   );
 }
 
