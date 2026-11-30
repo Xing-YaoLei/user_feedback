@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node examples/demo.ts",
+    "start:two-phase": "node examples/two-phase-demo.ts",
     "test": "node --test tests/"
   }
 }

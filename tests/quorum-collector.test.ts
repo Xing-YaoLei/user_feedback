@@ -1,9 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import {
   collectQuorum,
+  type ReplicaBody,
   type ReplicaResult,
   type ReplicaSpec,
+  type ReplicaSummary,
+  type TwoPhaseReplicaAdapter,
 } from '../src/quorum-collector.ts';
 
 const enc = (text: string): Uint8Array => new TextEncoder().encode(text);
@@ -496,5 +500,527 @@ test('invalid options are rejected up front', () => {
         ]),
       }),
     /duplicate/,
+  );
+});
+
+// ---------------------------------------------------------------------------
+// 两阶段适配器（先摘要、后按需要取回正文）
+// ---------------------------------------------------------------------------
+
+const sha256 = (bytes: Uint8Array): Uint8Array =>
+  new Uint8Array(createHash('sha256').update(bytes).digest());
+
+interface TwoPhaseGate {
+  readonly summary: Deferred<ReplicaSummary>;
+  readonly body: Deferred<ReplicaBody>;
+}
+
+function twoPhaseGates(replicas: readonly ReplicaSpec[]): Map<string, TwoPhaseGate> {
+  return new Map(
+    replicas.map((replica) => [
+      replica.id,
+      { summary: deferred<ReplicaSummary>(), body: deferred<ReplicaBody>() },
+    ]),
+  );
+}
+
+/** 记录每个阶段调用与信号的门控两阶段适配器。 */
+function gatedTwoPhaseAdapter(
+  gates: Map<string, TwoPhaseGate>,
+  observed?: {
+    readonly summaryCalls?: string[];
+    readonly bodyCalls?: string[];
+    readonly signals?: Map<string, AbortSignal[]>;
+  },
+): TwoPhaseReplicaAdapter {
+  return {
+    fetchSummary: (replica, signal) => {
+      observed?.summaryCalls?.push(replica.id);
+      if (observed?.signals) {
+        const list = observed.signals.get(replica.id) ?? [];
+        list.push(signal);
+        observed.signals.set(replica.id, list);
+      }
+      return gates.get(replica.id)!.summary.promise;
+    },
+    fetchBody: (replica, _summary, signal) => {
+      observed?.bodyCalls?.push(replica.id);
+      if (observed?.signals) {
+        const list = observed.signals.get(replica.id) ?? [];
+        list.push(signal);
+        observed.signals.set(replica.id, list);
+      }
+      return gates.get(replica.id)!.body.promise;
+    },
+    computeDigest: sha256,
+  };
+}
+
+function summaryOf(version: number, text: string): ReplicaSummary {
+  return { version, digest: sha256(enc(text)) };
+}
+
+test('two-phase: summary threshold alone does not settle; verification + identical bytes do', async () => {
+  // 题述场景：候选组摘要先达到阈值，但一份取回的正文与承诺不符；
+  // 汇集器不能提前成功，要继续等待仍有机会满足副本数与故障域条件的结果。
+  const replicas = makeReplicas([
+    ['r1', 'z1'],
+    ['r2', 'z2'],
+    ['r3', 'z3'],
+  ]);
+  const gates = twoPhaseGates(replicas);
+  const handle = collectQuorum({
+    replicas,
+    majorityThreshold: 2,
+    minFaultDomains: 2,
+    concurrencyLimit: 3,
+    deadlineMs: 5000,
+    twoPhaseAdapter: gatedTwoPhaseAdapter(gates),
+  });
+
+  for (const id of ['r1', 'r2', 'r3']) {
+    gates.get(id)!.summary.resolve(summaryOf(7, 'promised'));
+  }
+  await flush();
+  assert.equal(handle.status().settled, false, 'summary threshold must not settle');
+  assert.equal(handle.status().summariesReceived, 3);
+  const candidates = handle.summaryGroups();
+  assert.equal(candidates.length, 1);
+  assert.deepEqual(candidates[0].replicaIds, ['r1', 'r2', 'r3']);
+  assert.equal(handle.groups().length, 0, 'nothing counted before body verification');
+
+  // r1 正文核验通过；r2 取回的正文与摘要承诺不符（digest 不一致）。
+  gates.get('r1')!.body.resolve({ version: 7, bytes: enc('promised') });
+  gates.get('r2')!.body.resolve({ version: 7, bytes: enc('different-bytes') });
+  await flush();
+  assert.equal(handle.status().settled, false, 'one verified + one mismatch cannot win yet');
+  assert.equal(handle.status().mismatches, 1);
+  assert.equal(handle.status().failed, 1);
+  assert.deepEqual(handle.groups()[0]?.replicaIds, ['r1']);
+
+  // r3 的正文核验通过，同版本且逐字节相同，与 r1 成组并覆盖两个故障域。
+  gates.get('r3')!.body.resolve({ version: 7, bytes: enc('promised') });
+  const outcome = await handle.outcome;
+  assert.equal(outcome.kind, 'success');
+  if (outcome.kind !== 'success') return;
+  assert.equal(outcome.version, 7);
+  assert.deepEqual([...outcome.bytes], [...enc('promised')]);
+  assert.deepEqual(new Set(outcome.replicaIds), new Set(['r1', 'r3']));
+  assert.deepEqual(new Set(outcome.faultDomains), new Set(['z1', 'z3']));
+  await handle.whenIdle();
+  assert.equal(handle.status().cleanupDone, true);
+});
+
+test('two-phase: a version mismatch on fetch also fails the replica and collection continues', async () => {
+  const replicas = makeReplicas([
+    ['r1', 'z1'],
+    ['r2', 'z2'],
+    ['r3', 'z3'],
+  ]);
+  const gates = twoPhaseGates(replicas);
+  const handle = collectQuorum({
+    replicas,
+    majorityThreshold: 2,
+    minFaultDomains: 1,
+    concurrencyLimit: 3,
+    deadlineMs: 5000,
+    twoPhaseAdapter: gatedTwoPhaseAdapter(gates),
+  });
+
+  for (const id of ['r1', 'r2', 'r3']) {
+    gates.get(id)!.summary.resolve(summaryOf(4, 'v4-payload'));
+  }
+  await flush();
+  // r2 取回了更高版本的正文：版本核验不过，记为失败副本。
+  gates.get('r2')!.body.resolve({ version: 5, bytes: enc('v4-payload') });
+  gates.get('r1')!.body.resolve({ version: 4, bytes: enc('v4-payload') });
+  await flush();
+  assert.equal(handle.status().settled, false);
+  assert.equal(handle.status().mismatches, 1);
+
+  gates.get('r3')!.body.resolve({ version: 4, bytes: enc('v4-payload') });
+  const outcome = await handle.outcome;
+  assert.equal(outcome.kind, 'success');
+  if (outcome.kind === 'success') assert.equal(outcome.version, 4);
+  await handle.whenIdle();
+});
+
+test('two-phase: bodies are only fetched for groups that can still reach the quorum', async () => {
+  // r1/r2 摘要互异；r3 与 r1 同摘要后，r2 的候选组（仅 1 票、无未知副本）已确定无望，
+  // 不会再为无望候选发起新的取回；已在途的取回会被主动中止以腾出共享传输名额。
+  const replicas = makeReplicas([
+    ['r1', 'z1'],
+    ['r2', 'z2'],
+    ['r3', 'z3'],
+  ]);
+  const gates = twoPhaseGates(replicas);
+  const bodyCalls: string[] = [];
+  const abortedBodies = new Set<string>();
+  const base = gatedTwoPhaseAdapter(gates, { bodyCalls });
+  const adapter: TwoPhaseReplicaAdapter = {
+    ...base,
+    // r2 的取回在被中止时实际退出（拒绝），名额才会释放。
+    fetchBody: (replica, summary, signal) => {
+      const promise = base.fetchBody(replica, summary, signal);
+      if (replica.id === 'r2') {
+        if (signal.aborted) return Promise.reject(new Error('aborted'));
+        signal.addEventListener(
+          'abort',
+          () => {
+            abortedBodies.add(replica.id);
+            gates.get(replica.id)!.body.reject(new Error('aborted'));
+          },
+          { once: true },
+        );
+      }
+      return promise;
+    },
+  };
+  const handle = collectQuorum({
+    replicas,
+    majorityThreshold: 2,
+    minFaultDomains: 1,
+    concurrencyLimit: 3,
+    deadlineMs: 5000,
+    twoPhaseAdapter: adapter,
+  });
+
+  gates.get('r1')!.summary.resolve(summaryOf(1, 'alpha'));
+  gates.get('r2')!.summary.resolve(summaryOf(1, 'beta'));
+  await flush();
+  // 两个候选组都仍有未知副本 r3，各自都还有机会，因此先取回 r1/r2 的正文。
+  assert.deepEqual([...bodyCalls].sort(), ['r1', 'r2']);
+
+  gates.get('r3')!.summary.resolve(summaryOf(1, 'alpha'));
+  await flush();
+  assert.deepEqual(
+    handle.summaryGroups().map((group) => group.replicaIds).sort(),
+    [['r1', 'r3'], ['r2']],
+  );
+  // r2 候选组已无望（1 票 + 0 未知 < 阈值 2）：在途取回被中止且不重复发起，r3 被取回。
+  const r2BodyFetches = bodyCalls.filter((id) => id === 'r2').length;
+  assert.ok(bodyCalls.includes('r3'));
+  assert.equal(r2BodyFetches, 1, 'r2 body was only fetched while its group was still viable');
+  assert.ok(abortedBodies.has('r2'), 'the hopeless in-flight body fetch is aborted');
+  await flush();
+  assert.equal(handle.status().failed, 1, 'r2 fails once its aborted fetch exits');
+
+  gates.get('r1')!.body.resolve({ version: 1, bytes: enc('alpha') });
+  gates.get('r3')!.body.resolve({ version: 1, bytes: enc('alpha') });
+  const outcome = await handle.outcome;
+  assert.equal(outcome.kind, 'success');
+  if (outcome.kind === 'success') {
+    assert.deepEqual(new Set(outcome.replicaIds), new Set(['r1', 'r3']));
+  }
+  await handle.whenIdle();
+});
+
+test('two-phase: both phases share one concurrency limit and slots free on actual exit', async () => {
+  const replicas = makeReplicas([
+    ['r1', 'z1'],
+    ['r2', 'z2'],
+    ['r3', 'z3'],
+    ['r4', 'z4'],
+  ]);
+  const gates = twoPhaseGates(replicas);
+  const summaryCalls: string[] = [];
+  const bodyCalls: string[] = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const adapter = gatedTwoPhaseAdapter(gates, { summaryCalls, bodyCalls });
+  const wrapped: TwoPhaseReplicaAdapter = {
+    fetchSummary: (replica, signal) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      return adapter.fetchSummary(replica, signal).finally(() => {
+        inFlight -= 1;
+      });
+    },
+    fetchBody: (replica, summary, signal) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      return adapter.fetchBody(replica, summary, signal).finally(() => {
+        inFlight -= 1;
+      });
+    },
+    computeDigest: adapter.computeDigest,
+  };
+
+  const handle = collectQuorum({
+    replicas,
+    majorityThreshold: 2,
+    minFaultDomains: 1,
+    concurrencyLimit: 2,
+    deadlineMs: 5000,
+    twoPhaseAdapter: wrapped,
+  });
+
+  await flush();
+  assert.deepEqual(summaryCalls, ['r1', 'r2'], 'summary attempts start in replica order');
+  assert.equal(maxInFlight, 2);
+  assert.equal(handle.status().inFlight, 2, 'no slot freed before an attempt actually exits');
+
+  // r1 摘要退出，释放一个名额：r1 的取回与 r3 的摘要竞争，取回优先（候选组仍有机会），
+  // 因此先发起 r1 正文取回，r3 摘要继续排队。两个阶段共用同一名额池。
+  gates.get('r1')!.summary.resolve(summaryOf(1, 'same'));
+  await flush();
+  assert.deepEqual(bodyCalls, ['r1']);
+  assert.deepEqual(summaryCalls, ['r1', 'r2'], 'r3 summary waits for a free shared slot');
+  assert.equal(handle.status().inFlight, 2);
+
+  // r1 取回仍在途，r2 摘要退出又释放一个名额：r2 自身的取回优先于 r3 摘要（同组仍有机会）。
+  gates.get('r2')!.summary.resolve(summaryOf(1, 'same'));
+  await flush();
+  assert.deepEqual(bodyCalls, ['r1', 'r2']);
+  assert.deepEqual(summaryCalls, ['r1', 'r2'], 'r3 summary still waits behind body fetches');
+  assert.equal(handle.status().inFlight, 2, 'slot freed only when the summary attempt exited');
+
+  // r1 取回实际退出后名额才释放：r3 摘要启动；r2 取回仍占用另一个名额。
+  gates.get('r1')!.body.resolve({ version: 1, bytes: enc('same') });
+  await flush();
+  assert.deepEqual(summaryCalls, ['r1', 'r2', 'r3']);
+  assert.equal(maxInFlight, 2, 'phases share one concurrency pool');
+
+  // r2 取回退出后只剩 r3 摘要一个在途尝试（取回队列暂无就绪成员）。
+  gates.get('r2')!.body.resolve({ version: 1, bytes: enc('same') });
+  await flush();
+  assert.deepEqual(summaryCalls, ['r1', 'r2', 'r3']);
+  assert.deepEqual(bodyCalls, ['r1', 'r2'], 'no body fetch before r3 has produced a summary');
+  assert.equal(handle.status().inFlight, 1);
+
+  // r3 摘要到达时，r1/r2 两个已核验副本已满足阈值，立即成功：r3 不再需要取回正文，r4 也不再启动。
+  gates.get('r3')!.summary.resolve(summaryOf(1, 'same'));
+  const outcome = await handle.outcome;
+  assert.equal(outcome.kind, 'success');
+  assert.deepEqual(bodyCalls, ['r1', 'r2'], 'no extra body fetch once the verified quorum is reached');
+  assert.deepEqual(summaryCalls, ['r1', 'r2', 'r3']);
+  assert.equal(maxInFlight, 2);
+  await handle.whenIdle();
+});
+
+test('two-phase: aborting a fetch only releases its slot once that attempt actually exits', async () => {
+  // 取消后在途的摘要/取回尝试收到 abort，但名额必须等尝试真正退出才释放。
+  const replicas = makeReplicas([
+    ['r1', 'z1'],
+    ['r2', 'z2'],
+  ]);
+  const gates = twoPhaseGates(replicas);
+  const signals = new Map<string, AbortSignal[]>();
+  const handle = collectQuorum({
+    replicas,
+    majorityThreshold: 2,
+    minFaultDomains: 1,
+    concurrencyLimit: 2,
+    deadlineMs: 5000,
+    twoPhaseAdapter: gatedTwoPhaseAdapter(gates, { signals }),
+  });
+
+  gates.get('r1')!.summary.resolve(summaryOf(1, 'payload'));
+  await flush();
+  // r1 取回在途，r2 摘要在途，两个名额均被占用。
+  assert.equal(handle.status().inFlight, 2);
+  const r1BodySignal = signals.get('r1')![1];
+  assert.equal(r1BodySignal.aborted, false);
+
+  handle.cancel();
+  assert.equal(handle.status().outcomeKind, 'cancelled');
+  assert.equal(r1BodySignal.aborted, true);
+  assert.equal(signals.get('r2')![0].aborted, true);
+  assert.equal(handle.status().inFlight, 2, 'abort alone does not free slots');
+
+  // 两个尝试随后才实际退出。
+  gates.get('r2')!.summary.resolve(summaryOf(1, 'payload'));
+  gates.get('r1')!.body.resolve({ version: 1, bytes: enc('payload') });
+  await handle.whenIdle();
+  assert.equal(handle.status().inFlight, 0);
+  assert.equal(handle.status().cleanupDone, true);
+  assert.equal(handle.status().accepted, 0, 'late bodies after cancel are not counted');
+});
+
+test('two-phase: malformed summaries and crashed body fetches fail the replica', async () => {
+  const replicas = makeReplicas([
+    ['r1', 'z1'],
+    ['r2', 'z2'],
+    ['r3', 'z3'],
+  ]);
+  const gates = twoPhaseGates(replicas);
+  const handle = collectQuorum({
+    replicas,
+    majorityThreshold: 2,
+    minFaultDomains: 1,
+    concurrencyLimit: 3,
+    deadlineMs: 5000,
+    twoPhaseAdapter: gatedTwoPhaseAdapter(gates),
+  });
+
+  gates.get('r1')!.summary.resolve({ version: 1 } as unknown as ReplicaSummary); // 畸形摘要
+  gates.get('r2')!.summary.resolve(summaryOf(1, 'ok'));
+  gates.get('r3')!.summary.resolve(summaryOf(1, 'ok'));
+  await flush();
+  assert.equal(handle.status().failed, 1);
+
+  gates.get('r2')!.body.reject(new Error('body fetch crashed'));
+  gates.get('r3')!.body.resolve({ version: 1, bytes: enc('ok') });
+  await flush();
+  assert.equal(handle.status().failed, 2);
+  // 两个副本失败后只剩一个已核验副本，阈值 2 确定无法达到，立即 no-quorum 而非空等期限。
+  const outcome = await handle.outcome;
+  assert.equal(outcome.kind, 'no-quorum');
+  await handle.whenIdle();
+});
+
+test('two-phase: deadline covers both phases and aborts whichever attempt is in flight', async () => {
+  const replicas = makeReplicas([
+    ['r1', 'z1'],
+    ['r2', 'z2'],
+  ]);
+  const gates = twoPhaseGates(replicas);
+  const signals = new Map<string, AbortSignal[]>();
+  const handle = collectQuorum({
+    replicas,
+    majorityThreshold: 2,
+    minFaultDomains: 1,
+    concurrencyLimit: 2,
+    deadlineMs: 30,
+    twoPhaseAdapter: gatedTwoPhaseAdapter(gates, { signals }),
+  });
+
+  // r1 摘要退出后进入正文取回，r2 的摘要仍在途：期限到达时两个阶段各有一个在途尝试。
+  gates.get('r1')!.summary.resolve(summaryOf(1, 'x'));
+  await flush();
+  assert.equal(signals.get('r1')!.length, 2, 'r1 moved from summary into a body fetch');
+  assert.equal(handle.status().inFlight, 2, 'r1 body + r2 summary share the two slots');
+
+  const outcome = await handle.outcome;
+  assert.equal(outcome.kind, 'deadline');
+  // 期限到达时仍在途的两个尝试（r1 取回、r2 摘要）都被中止；已退出的 r1 摘要不再在途。
+  const r1BodySignal = signals.get('r1')![1];
+  const r2SummarySignal = signals.get('r2')![0];
+  assert.equal(r1BodySignal.aborted, true, 'the in-flight body fetch is aborted by the deadline');
+  assert.equal(r2SummarySignal.aborted, true, 'the in-flight summary fetch is aborted by the deadline');
+  assert.equal(handle.status().cleanupDone, false, 'attempts have not exited yet');
+
+  gates.get('r2')!.summary.resolve(summaryOf(1, 'x'));
+  gates.get('r1')!.body.resolve({ version: 1, bytes: enc('x') });
+  await handle.whenIdle();
+  assert.equal(handle.status().cleanupDone, true);
+});
+
+test('two-phase: summary groups with enough count but too few fault domains keep waiting', async () => {
+  const replicas = makeReplicas([
+    ['r1', 'z1'],
+    ['r2', 'z1'],
+    ['r3', 'z2'],
+  ]);
+  const gates = twoPhaseGates(replicas);
+  const handle = collectQuorum({
+    replicas,
+    majorityThreshold: 2,
+    minFaultDomains: 2,
+    concurrencyLimit: 3,
+    deadlineMs: 5000,
+    twoPhaseAdapter: gatedTwoPhaseAdapter(gates),
+  });
+
+  gates.get('r1')!.summary.resolve(summaryOf(3, 'same'));
+  gates.get('r2')!.summary.resolve(summaryOf(3, 'same'));
+  await flush();
+  assert.equal(handle.status().settled, false, 'candidate count met but fault domains missing');
+  const candidate = handle.summaryGroups();
+  assert.equal(candidate.length, 1);
+  assert.deepEqual(candidate[0].faultDomains, ['z1']);
+
+  gates.get('r1')!.body.resolve({ version: 3, bytes: enc('same') });
+  gates.get('r2')!.body.resolve({ version: 3, bytes: enc('same') });
+  await flush();
+  assert.equal(handle.status().settled, false, 'verified count still lacks the second fault domain');
+
+  gates.get('r3')!.summary.resolve(summaryOf(3, 'same'));
+  await flush();
+  gates.get('r3')!.body.resolve({ version: 3, bytes: enc('same') });
+  const outcome = await handle.outcome;
+  assert.equal(outcome.kind, 'success');
+  if (outcome.kind === 'success') {
+    assert.deepEqual(new Set(outcome.faultDomains), new Set(['z1', 'z2']));
+  }
+  await handle.whenIdle();
+});
+
+test('two-phase: a summary quorum with a broken promise keeps waiting for a domain-valid result', async () => {
+  // 完整复现题述：某候选组摘要先达到阈值（含足够故障域），但一份取回正文与承诺不符；
+  // 汇集器不能据此成功，要继续等待仍有机会同时满足副本数与故障域条件的结果。
+  const replicas = makeReplicas([
+    ['r1', 'z1'],
+    ['r2', 'z2'],
+    ['r3', 'z2'],
+    ['r4', 'z3'],
+  ]);
+  const gates = twoPhaseGates(replicas);
+  const handle = collectQuorum({
+    replicas,
+    majorityThreshold: 3,
+    minFaultDomains: 2,
+    concurrencyLimit: 4,
+    deadlineMs: 5000,
+    twoPhaseAdapter: gatedTwoPhaseAdapter(gates),
+  });
+
+  // r1/r2/r3 给出同一摘要：3 票已达阈值且覆盖 z1/z2——但这只是摘要层面的“假仲裁”。
+  for (const id of ['r1', 'r2', 'r3']) {
+    gates.get(id)!.summary.resolve(summaryOf(9, 'promised'));
+  }
+  await flush();
+  assert.equal(handle.status().settled, false, 'a summary-level quorum must never settle');
+  assert.equal(handle.summaryGroups()[0]!.replicaIds.length, 3);
+
+  // r1、r2 正文核验通过；r3 取回的正文与承诺不符 -> r3 失败，正文组只剩 2 票。
+  gates.get('r1')!.body.resolve({ version: 9, bytes: enc('promised') });
+  gates.get('r2')!.body.resolve({ version: 9, bytes: enc('promised') });
+  gates.get('r3')!.body.resolve({ version: 9, bytes: enc('tampered') });
+  await flush();
+  assert.equal(handle.status().mismatches, 1);
+  assert.equal(handle.status().settled, false, '2 verified replicas are still below the threshold');
+  assert.equal(handle.groups()[0]!.replicaIds.length, 2);
+
+  // r4（新故障域 z3）仍有机会补齐第 3 票；其摘要与正文都核验通过后才真正成功。
+  gates.get('r4')!.summary.resolve(summaryOf(9, 'promised'));
+  await flush();
+  assert.equal(handle.status().settled, false, 'summary alone still does not count');
+  gates.get('r4')!.body.resolve({ version: 9, bytes: enc('promised') });
+  const outcome = await handle.outcome;
+  assert.equal(outcome.kind, 'success');
+  if (outcome.kind !== 'success') return;
+  assert.equal(outcome.version, 9);
+  assert.deepEqual(new Set(outcome.replicaIds), new Set(['r1', 'r2', 'r4']));
+  assert.deepEqual(new Set(outcome.faultDomains), new Set(['z1', 'z2', 'z3']));
+  await handle.whenIdle();
+});
+
+test('two-phase: adapter options are validated', () => {
+  const replicas = makeReplicas([['r1', 'z1']]);
+  const base = {
+    replicas,
+    majorityThreshold: 1,
+    minFaultDomains: 1,
+    concurrencyLimit: 1,
+    deadlineMs: 1000,
+  };
+  assert.throws(() => collectQuorum(base), /either adapter/);
+  assert.throws(
+    () =>
+      collectQuorum({
+        ...base,
+        adapter: async () => ({ version: 1, bytes: enc('x') }),
+        twoPhaseAdapter: gatedTwoPhaseAdapter(twoPhaseGates(replicas)),
+      }),
+    /mutually exclusive/,
+  );
+  assert.throws(
+    () =>
+      collectQuorum({
+        ...base,
+        twoPhaseAdapter: { fetchSummary: async () => summaryOf(1, 'x') } as never,
+      }),
+    /fetchSummary, fetchBody/,
   );
 });
