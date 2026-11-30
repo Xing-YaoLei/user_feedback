@@ -33,6 +33,7 @@ async def run_async(args: argparse.Namespace) -> int:
             min_interval=args.min_interval,
             fail_rules=fail_rules,
             on_request=None,
+            use_persisted_queries=args.persisted_queries,
         ) as client:
             engine = HarvestEngine(
                 client=client,
@@ -125,6 +126,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument(
         "--fail-rules",
         help="JSON array of failure rules sent via X-Fail-Rules header",
+    )
+    p_run.add_argument(
+        "--persisted-queries",
+        action="store_true",
+        help="register each query once, then send only its fingerprint",
     )
     p_run.add_argument("--quiet", action="store_true")
     p_run.set_defaults(func=lambda a: asyncio.run(run_async(a)))

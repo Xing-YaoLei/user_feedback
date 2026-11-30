@@ -18,13 +18,14 @@ src/graphql_harvest/
 │   └── __main__.py           # python -m graphql_harvest.server
 ├── collector/                # 采集端
 │   ├── queries.py            # 每请求只查一个 connection 的查询文档
-│   ├── client.py             # 异步客户端（信号量限流、传输级重试）
+│   ├── client.py             # 异步客户端（信号量限流、传输级重试、指纹登记）
 │   ├── store.py              # SQLite：节点表/关系表/检查点/失败边/死信
 │   └── engine.py             # 遍历引擎（分类错误、局部重试、恢复）
+├── persisted.py              # 自动持久化查询：SHA-256 指纹与登记表
 ├── cli.py                    # harvest run / harvest trace
 └── __main__.py
-examples/                     # 四个可直接运行的场景脚本
-tests/                        # 25 个 pytest 用例
+examples/                     # 五个可直接运行的场景脚本
+tests/                        # 26 个基线用例 + 19 个指纹用例
 ```
 
 ## 快速开始
@@ -50,6 +51,7 @@ python3 -m venv .venv
 .venv/bin/python examples/02_concurrent_layers.py    # 三层同时翻页
 .venv/bin/python examples/03_partial_errors.py       # HTTP 200 部分错误
 .venv/bin/python examples/04_restart_and_dead_letter.py  # 死信与重启恢复
+.venv/bin/python examples/05_persisted_queries.py        # 指纹登记 + 重启后重登记
 ```
 
 ## 数据集
@@ -139,10 +141,54 @@ checkpoint of last parent connection: scope=exp:exp-1 done=6 has_next=0 cursor=.
 .venv/bin/python -m pytest
 ```
 
-25 个用例覆盖：游标作用域、分页/空连接/页大小上限、部分错误两种粒度、
+26 个基线用例覆盖：游标作用域、分页/空连接/页大小上限、部分错误两种粒度、
 完整性（6/11/20 节点、46 关系）、共享节点只存一次、关系零重复、
 死信隔离、取消后重启恢复、三层并发翻页、并发上限、跨 scope 游标容错、
-trace 血缘查询。
+trace 血缘查询。另有 `tests/test_persisted_queries.py` 的 19 个用例覆盖下述
+指纹流程。
+
+## 指纹登记（可选自动持久化查询）
+
+采集端会对**同一份查询原文**反复执行、每次只换变量。启用后不再重复发送整份
+文档：
+
+```bash
+.venv/bin/harvest run --persisted-queries --db demo.db
+```
+
+或在代码中：
+
+```python
+client = GQLClient(endpoint=url, use_persisted_queries=True)
+resp = await client.execute(query, variables)              # 客户端全局开启
+resp = await client.execute(query, variables, use_persisted=True)  # 单次开启
+```
+
+### 协议
+
+- 指纹 = 查询原文（逐字节）的 **SHA-256 十六进制小写**；
+- 请求体可带 `extensions.persistedQuery = {"version": 1, "sha256Hash": "<hex>"}`；
+- **只有指纹**：服务端按指纹查找并执行已登记文档；未登记返回 HTTP 200 +
+  `PersistedQueryNotFound`（`extensions.code = PERSISTED_QUERY_NOT_FOUND`）；
+- **指纹 + 完整 query**：服务端重新计算指纹，只有与文档匹配才登记；不匹配
+  返回 `PERSISTED_QUERY_HASH_MISMATCH` 且**不写入**任何登记；
+- 登记**只保存文档本身**（指纹 → 查询原文），变量/operationName/结果都不入库；
+  查找命中后各调用用自己的变量执行，各自拿到自己的 `data` 与 `errors`；
+- 不带 `extensions` 的请求（含携带完整查询的旧请求）行为完全不变。
+
+### 客户端行为
+
+1. 每个调用先只发**指纹 + 自己的变量**；命中即用；
+2. 未命中则在**(端点, 指纹)** 上登记一次文档，再查找执行；
+3. 同一端点上并发的一批调用都对同一指纹“未命中”时，只发起**一次**登记，
+   其余调用等待该登记后各自查找（`asyncio.shield` 保护共享登记任务，取消
+   其中一个调用——包括取消登记发起者——不会取消登记，等待者仍可用其结果）；
+4. 服务端重启清空登记后，同一组并发请求会再次命中 `not found`、重新登记
+   **一次**并成功查询。
+
+实现见 `src/graphql_harvest/persisted.py`（双方共享的指纹/登记表）与
+`collector/client.py`、`server/app.py`。示例：
+`.venv/bin/python examples/05_persisted_queries.py`。
 
 ## 故障规则示例
 
