@@ -1,11 +1,17 @@
 import { bloomPositions, identityKey } from './hash.ts';
+import { validateConfig } from './config.ts';
 import type {
   BloomConfig,
+  DeltaEntry,
   GenerationInfo,
   MutationResult,
+  PeerSummaryState,
+  PublishedRevision,
   RebuildOptions,
   RebuildPhase,
   RebuildProgress,
+  SummaryDelta,
+  SummarySnapshot,
 } from './types.ts';
 
 /**
@@ -18,6 +24,15 @@ interface Generation {
   vector: Uint32Array;
   /** 每个已接受主题实际贡献过的槽位（去重后的位置）。 */
   contributed: Map<string, number[]>;
+  /** 本代次内的修订号：向量每实际变化一次 +1。 */
+  revision: number;
+  /**
+   * 修订号 -> 该次修订的槽位变化（从前一修订到该修订）。
+   * 用于按 (generation, revision) 生成稀疏增量。
+   */
+  changeLog: Map<number, DeltaEntry[]>;
+  /** 能够生成增量的最早修订号（接收整份摘要后从该修订起才有历史）。 */
+  historyFloor: number;
 }
 
 interface RebuildJob {
@@ -33,16 +48,27 @@ interface RebuildJob {
   abortReason?: string;
 }
 
-function validateConfig(config: BloomConfig): void {
-  if (!Number.isInteger(config.size) || config.size <= 0) {
-    throw new RangeError(`BloomConfig.size 必须为正整数，收到: ${String(config.size)}`);
-  }
-  if (!Number.isInteger(config.hashes) || config.hashes <= 0) {
-    throw new RangeError(`BloomConfig.hashes 必须为正整数，收到: ${String(config.hashes)}`);
-  }
-  if (!Number.isInteger(config.seed)) {
-    throw new RangeError(`BloomConfig.seed 必须为整数，收到: ${String(config.seed)}`);
-  }
+/**
+ * 单代次内保留的修订历史条数上限。
+ * 超出后最旧的条目被裁剪，historyFloor 随之前移；
+ * 早于 historyFloor 的基线无法再生成稀疏增量，调用方应改用整份摘要对齐。
+ */
+const MAX_REVISION_HISTORY = 2048;
+
+/**
+ * 把位置数组映射为按 position 升序、position 唯一的稀疏变化项。
+ * 位置本身已由 bloomPositions 去重，这里再排序以保证增量稳定可比。
+ */
+function sortedEntries(positions: number[], delta: number): DeltaEntry[] {
+  const sorted = [...positions].sort((a, b) => a - b);
+  return sorted.map((position) => ({ position, delta }));
+}
+
+/** 把合并后的 position -> delta 映射转为按 position 升序的稀疏变化项。 */
+function mergedEntries(merged: Map<number, number>): DeltaEntry[] {
+  return [...merged.keys()]
+    .sort((a, b) => a - b)
+    .map((position) => ({ position, delta: merged.get(position)! }));
 }
 
 /**
@@ -82,7 +108,33 @@ export class CountingBloomSummary {
       config: { ...config },
       vector: new Uint32Array(config.size),
       contributed: new Map(),
+      revision: 0,
+      changeLog: new Map(),
+      historyFloor: 0,
     };
+  }
+
+  /**
+   * 记录一次向量变化并推进修订号。
+   * 传入的 entries 必须是按 position 升序、position 唯一、delta 非零的稀疏变化。
+   * 若变化集为空，修订号不变（不产生空修订）。
+   */
+  private commitRevision(gen: Generation, entries: DeltaEntry[]): void {
+    if (entries.length === 0) {
+      return;
+    }
+    gen.revision += 1;
+    gen.changeLog.set(gen.revision, entries);
+    // 修订号单调递增，Map 保持插入顺序，最早条目即第一个键。
+    // 裁剪过旧历史保持内存有界；早于 floor 的修订不再可生成增量。
+    while (gen.changeLog.size > MAX_REVISION_HISTORY) {
+      const oldest = gen.changeLog.keys().next();
+      if (oldest.done === true) {
+        break;
+      }
+      gen.changeLog.delete(oldest.value);
+      gen.historyFloor = oldest.value;
+    }
   }
 
   private positionsOf(gen: Generation, topic: string): number[] {
@@ -92,6 +144,7 @@ export class CountingBloomSummary {
   /**
    * 把一个主题的贡献加入代次向量。
    * 已贡献过的主题（含其去重位置）不会被重复计入。
+   * 实际加入时产生一个修订（稀疏 +1 变化）。
    * 返回是否实际加入。
    */
   private addTopicTo(gen: Generation, topic: string): boolean {
@@ -103,12 +156,14 @@ export class CountingBloomSummary {
       gen.vector[pos] += 1;
     }
     gen.contributed.set(topic, positions);
+    this.commitRevision(gen, sortedEntries(positions, 1));
     return true;
   }
 
   /**
    * 从代次向量移除一个主题的贡献。
    * 仅移除它实际贡献过的位置；计数不足时抛错（内部不变量被破坏才会发生）。
+   * 实际移除时产生一个修订（稀疏 -1 变化）。
    * 返回是否实际移除。
    */
   private removeTopicFrom(gen: Generation, topic: string): boolean {
@@ -123,6 +178,7 @@ export class CountingBloomSummary {
       gen.vector[pos] -= 1;
     }
     gen.contributed.delete(topic);
+    this.commitRevision(gen, sortedEntries(positions, -1));
     return true;
   }
 
@@ -163,6 +219,7 @@ export class CountingBloomSummary {
       changed: !existed,
       topicActive: true,
       subscriberCount: this.registry.get(topic)!.size,
+      revision: this.current.revision,
     };
   }
 
@@ -192,6 +249,7 @@ export class CountingBloomSummary {
       changed: existed,
       topicActive: remaining > 0,
       subscriberCount: remaining,
+      revision: this.current.revision,
     };
   }
 
@@ -244,6 +302,110 @@ export class CountingBloomSummary {
 
   get config(): BloomConfig {
     return { ...this.current.config };
+  }
+
+  /** 当前代次内的本地修订号；向量每实际变化一次 +1。 */
+  get revision(): number {
+    return this.current.revision;
+  }
+
+  /** 当前已发布状态 (generation, revision)，可作为增量基线公布给对端。 */
+  publishedRevision(): PublishedRevision {
+    return { generation: this.current.id, revision: this.current.revision };
+  }
+
+  /** 供路由判断使用的已公布状态：代次、修订与哈希参数。 */
+  publishedState(): PeerSummaryState {
+    return {
+      generation: this.current.id,
+      revision: this.current.revision,
+      config: { ...this.current.config },
+    };
+  }
+
+  /** 能够生成稀疏增量的最早基线修订（更早的历史已被裁剪）。 */
+  get revisionHistoryFloor(): number {
+    return this.current.historyFloor;
+  }
+
+  /**
+   * 给定基线是否仍可生成稀疏增量。
+   * 代次不符、修订超前或落后于裁剪后的历史窗口时返回 false，
+   * 调用方应改用 `exportSnapshot()` 重新对齐。
+   */
+  canExportDelta(from: PublishedRevision): boolean {
+    return (
+      from.generation === this.current.id &&
+      from.revision >= this.current.historyFloor &&
+      from.revision <= this.current.revision
+    );
+  }
+
+  /**
+   * 按基线 (generation, revision) 生成到目标修订的稀疏增量。
+   *
+   * 增量只包含实际变化的槽位；跨越多个修订时按位置合并并抵消
+   * （+1 后再 -1 的位置不会出现在增量里）。基线不可用时抛错，
+   * 提示调用方改用整份摘要。
+   */
+  exportDelta(
+    from: PublishedRevision,
+    toRevision: number = this.current.revision,
+  ): SummaryDelta {
+    if (from.generation !== this.current.id) {
+      throw new Error(
+        `基线代次 ${from.generation} 与当前代次 ${this.current.id} 不同，无法生成增量，请改用整份摘要`,
+      );
+    }
+    if (!Number.isInteger(toRevision) || toRevision < from.revision) {
+      throw new RangeError(`目标修订 ${String(toRevision)} 必须为不小于基线修订的整数`);
+    }
+    if (toRevision > this.current.revision) {
+      throw new RangeError(
+        `目标修订 ${toRevision} 超过当前修订 ${this.current.revision}，增量尚不存在`,
+      );
+    }
+    if (from.revision < this.current.historyFloor) {
+      throw new Error(
+        `基线修订 ${from.revision} 早于可生成增量的修订 ${this.current.historyFloor}，请改用整份摘要`,
+      );
+    }
+
+    const merged = new Map<number, number>();
+    for (let rev = from.revision + 1; rev <= toRevision; rev++) {
+      const changes = this.current.changeLog.get(rev);
+      if (changes === undefined) {
+        throw new Error(`内部错误：缺少修订 ${rev} 的变化记录`);
+      }
+      for (const entry of changes) {
+        const next = (merged.get(entry.position) ?? 0) + entry.delta;
+        if (next === 0) {
+          merged.delete(entry.position);
+        } else {
+          merged.set(entry.position, next);
+        }
+      }
+    }
+
+    return {
+      generation: this.current.id,
+      fromRevision: from.revision,
+      toRevision,
+      config: { ...this.current.config },
+      entries: mergedEntries(merged),
+    };
+  }
+
+  /**
+   * 导出整份摘要。用于首次对齐，或代次/参数变化后重新对齐。
+   */
+  exportSnapshot(): SummarySnapshot {
+    return {
+      generation: this.current.id,
+      revision: this.current.revision,
+      config: { ...this.current.config },
+      counts: Array.from(this.current.vector),
+    };
   }
 
   getGenerationInfo(): GenerationInfo {
@@ -513,9 +675,18 @@ export class CountingBloomSummary {
     const old = this.current;
     this.current = job.candidate;
     this.job = null;
-    // 旧向量及其 contributed 簿记在本次引用释放后可被 GC 回收
+
+    // 新代次是一次全新的对外发布序列：内部构建（sweep/drain）产生的修订
+    // 不外泄，发布后的已发布修订从 0 开始，接收侧以整份摘要对齐到该起点。
+    const published = this.current;
+    published.revision = 0;
+    published.changeLog.clear();
+    published.historyFloor = 0;
+
+    // 旧向量及其 contributed 簿记、变更历史在本次引用释放后可被 GC 回收
     old.vector = new Uint32Array(0);
     old.contributed.clear();
+    old.changeLog.clear();
 
     return this.getGenerationInfo();
   }
