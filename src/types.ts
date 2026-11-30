@@ -23,6 +23,11 @@ export interface NodeIdentity {
  * A full member record / gossip update.
  * `suspectDeadline` is only meaningful when state === 'suspected'. It is the
  * absolute virtual time at which a still-unrefuted suspicion becomes death.
+ *
+ * `faultDomain` is the member's current failure domain (rack, zone, ...). It is
+ * carried by the same gossip/digest stream as the rest of the record and is
+ * updated by the owning node via `MembershipNode.setFaultDomain()`. It never
+ * participates in identity ordering; it only guides helper selection.
  */
 export interface MemberUpdate {
   id: string;
@@ -30,10 +35,23 @@ export interface MemberUpdate {
   seq: number;
   state: MemberState;
   suspectDeadline?: number;
+  faultDomain?: string;
 }
 
 /** Compact digest exchanged periodically to repair lost gossip updates. */
 export type DigestEntry = MemberUpdate;
+
+/**
+ * Immutable snapshot of one candidate taken when a probe round is initiated.
+ * Helper selection for that round reads only this snapshot, so later identity
+ * or fault-domain changes cannot rewrite a round that is already in flight.
+ */
+export interface ProbeCandidate {
+  id: string;
+  incarnation: number;
+  seq: number;
+  faultDomain?: string;
+}
 
 /** A scheduled probe round toward one target. */
 export interface OutstandingProbe {
@@ -44,6 +62,14 @@ export interface OutstandingProbe {
   phase: 'direct' | 'indirect';
   indirectTimeoutAt?: number;
   helpers: string[];
+  /** Candidate identities captured at round initiation. */
+  candidates: ProbeCandidate[];
+  /**
+   * Fault domain assigned to each chosen helper for THIS round, captured when
+   * helpers were picked. Indirect acks must echo it to be accepted. A Map (not
+   * a plain object) so arbitrary stable ids — including `__proto__` — are safe.
+   */
+  helperDomains: Map<string, string | undefined>;
 }
 
 /** Probe state kept on a helper node while it relays an indirect probe. */
@@ -54,6 +80,8 @@ export interface HelperWait {
   incarnation: number;
   seq: number;
   subRound: number;
+  /** Fault-domain affiliation the initiator assigned for this round. */
+  helperDomain?: string;
   timeoutAt: number;
   cancelTimer: () => void;
 }
@@ -66,6 +94,7 @@ export interface MergeDecision {
     | 'replaced-older'
     | 'incarnation-override'
     | 'suspect-over-alive-same-seq'
+    | 'fault-domain-updated'
     | 'duplicate-noop'
     | 'rejected-stale'
     | 'rejected-terminal'
@@ -119,6 +148,11 @@ export type Message =
       incarnation: number;
       seq: number;
       subRound: number;
+      /**
+       * Fault-domain affiliation the initiator assigned to this helper for this
+       * round (the helper's domain at pick time). Absent for domain-less helpers.
+       */
+      helperDomain?: string;
       updates: MemberUpdate[];
       digest: DigestEntry[];
     }
@@ -131,6 +165,8 @@ export type Message =
       incarnation: number;
       seq: number;
       subRound: number;
+      /** Echo of the helperDomain the initiator assigned at pick time. */
+      helperDomain?: string;
       /** Whether the helper actually received an ack from the target. */
       success: boolean;
       updates: MemberUpdate[];
@@ -145,12 +181,24 @@ export type Message =
       digest: DigestEntry[];
     };
 
+/** A member's fault domain; absent when the member has not declared one. */
+export type MaybeDomain = string | undefined;
+
 /** Injectable policy knobs. Every choice is deterministic in tests. */
 export interface Selectors {
   /** Pick the next direct-probe target from current candidates. */
   pickTarget: (candidates: string[], selfId: string) => string | undefined;
-  /** Pick up to n helper nodes for the indirect phase. */
-  pickHelpers: (candidates: string[], targetId: string, n: number) => string[];
+  /**
+   * Pick up to n helper nodes for the indirect phase from an ordered candidate
+   * list. The first implementation is `selectHelpersByFaultDomain`; the default
+   * is a thin passthrough so existing selectors keep working unchanged.
+   */
+  pickHelpers: (
+    candidates: string[],
+    targetId: string,
+    n: number,
+    domainOf?: (id: string) => MaybeDomain,
+  ) => string[];
   /** Pick a peer for the periodic digest exchange. */
   pickDigestPeer: (candidates: string[], selfId: string) => string | undefined;
 }
@@ -173,6 +221,12 @@ export interface NodeConfig {
   maxPiggyback: number;
   /** Maximum length of the pending forward (gossip) queue. */
   maxPendingQueue: number;
+  /**
+   * This node's initial fault domain (rack / zone / ...). It is published in
+   * the node's self record and can be changed at runtime with
+   * `MembershipNode.setFaultDomain()`.
+   */
+  faultDomain?: string;
   /** Peers to probe before any member view has been learned. */
   bootstrapPeers?: string[];
   selectors: Selectors;

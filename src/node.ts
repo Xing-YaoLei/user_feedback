@@ -1,14 +1,23 @@
-import { mergeUpdate, compareEntries, sameIdentity } from './membership.ts';
+import {
+  faultDomainDiffers,
+  mergeUpdate,
+  compareEntries,
+  sameIdentity,
+  selectHelpersByFaultDomain,
+  withFaultDomain,
+} from './membership.ts';
 import type {
   AuditEntry,
   Clock,
   DigestEntry,
   HelperWait,
+  MaybeDomain,
   MemberUpdate,
   Message,
   NodeConfig,
   NodeIdentity,
   OutstandingProbe,
+  ProbeCandidate,
   Selectors,
   Transport,
 } from './types.ts';
@@ -19,17 +28,23 @@ interface PendingItem {
   queuedAt: number;
 }
 
-/** Deterministic default selectors (smallest-id order), overridable in tests. */
+/**
+ * Deterministic default selectors (smallest-id order), overridable in tests.
+ * Helper picking is fault-domain aware: each round tries one helper per
+ * distinct non-target domain before topping up from the remaining candidates.
+ */
 export const defaultSelectors: Selectors = {
   pickTarget: (candidates) => candidates[0],
-  pickHelpers: (candidates, targetId, n) =>
-    candidates.filter((c) => c !== targetId).slice(0, n),
+  pickHelpers: (candidates, targetId, n, domainOf) =>
+    selectHelpersByFaultDomain(candidates, targetId, n, domainOf),
   pickDigestPeer: (candidates) => candidates[0],
 };
 
 /**
  * Round-robin selectors. Every node gets its own cursor so probe targets and
  * digest peers rotate deterministically; helpers rotate around the target.
+ * The helper rotation is fault-domain aware: it prefers one helper per
+ * distinct non-target domain, then tops up from the remaining order.
  */
 export function createRoundRobinSelectors(): Selectors {
   let targetCursor = 0;
@@ -42,16 +57,40 @@ export function createRoundRobinSelectors(): Selectors {
       targetCursor++;
       return pick;
     },
-    pickHelpers: (candidates, targetId, n) => {
+    pickHelpers: (candidates, targetId, n, domainOf) => {
       const pool = candidates.filter((c) => c !== targetId);
       const count = Math.min(n, pool.length);
-      const picked: string[] = [];
-      for (let i = 0; i < count; i++) {
-        picked.push(pool[(helperCursor + i) % pool.length]!);
-      }
-      if (pool.length > 0) helperCursor++;
-      return picked;
+      if (count === 0) return [];
+      // Rotate the starting point deterministically, then apply the
+      // domain-diversity preference over the rotated order.
+      const off = helperCursor % pool.length;
+      const rotated = [...pool.slice(off), ...pool.slice(0, off)];
+      helperCursor++;
+      return selectHelpersByFaultDomain(rotated, targetId, n, domainOf);
     },
+    pickDigestPeer: (candidates) => {
+      if (candidates.length === 0) return undefined;
+      const pick = candidates[digestCursor % candidates.length]!;
+      digestCursor++;
+      return pick;
+    },
+  };
+}
+
+/**
+ * Fault-domain-aware selectors convenient for deterministic scenarios: the
+ * direct target is the smallest candidate and helper selection applies the
+ * domain-diversity rule with no helper/target rotation. The digest peer still
+ * rotates so anti-entropy eventually reaches every peer (including members
+ * believed dead, whose higher-incarnation restart must be discovered).
+ * Identical candidate sets and probe order always reproduce identical picks.
+ */
+export function createFaultDomainSelectors(): Selectors {
+  let digestCursor = 0;
+  return {
+    pickTarget: (candidates) => candidates[0],
+    pickHelpers: (candidates, targetId, n, domainOf) =>
+      selectHelpersByFaultDomain(candidates, targetId, n, domainOf),
     pickDigestPeer: (candidates) => {
       if (candidates.length === 0) return undefined;
       const pick = candidates[digestCursor % candidates.length]!;
@@ -96,6 +135,8 @@ export class MembershipNode {
   private digestCounter = 0;
   private stopped = false;
   private left = false;
+  /** This node's own current fault domain; mirrored into its self record. */
+  private selfDomain: MaybeDomain;
 
   constructor(config: NodeConfig, clock: Clock, transport: Transport, initialIncarnation = 1) {
     this.config = config;
@@ -103,12 +144,16 @@ export class MembershipNode {
     this.transport = transport;
     this.id = config.id;
     this.incarnation = initialIncarnation;
-    const self: MemberUpdate = {
-      id: this.id,
-      incarnation: this.incarnation,
-      seq: this.seq,
-      state: 'alive',
-    };
+    this.selfDomain = config.faultDomain;
+    const self: MemberUpdate = withFaultDomain(
+      {
+        id: this.id,
+        incarnation: this.incarnation,
+        seq: this.seq,
+        state: 'alive',
+      },
+      this.selfDomain,
+    );
     this.view.set(this.id, self);
     this.enqueuePending(self);
     transport.register(this.id, (msg) => this.handleMessage(msg));
@@ -132,6 +177,44 @@ export class MembershipNode {
   getEntry(memberId: string): MemberUpdate | undefined {
     const entry = this.view.get(memberId);
     return entry ? { ...entry } : undefined;
+  }
+
+  /** This node's own current fault domain (undefined when undeclared). */
+  getFaultDomain(): MaybeDomain {
+    return this.selfDomain;
+  }
+
+  /**
+   * Update this node's own fault domain. The change is published as a new
+   * self record and gossiped to peers; it does not change identity (id /
+   * incarnation / seq / state), so peer views refresh the domain in place.
+   *
+   * Peers learn the new domain through gossip/digest and instantly observe it
+   * on their next probe round: each round re-reads the current view.
+   */
+  setFaultDomain(domain: MaybeDomain): void {
+    this.selfDomain = domain;
+    const self = this.view.get(this.id);
+    if (!self) return;
+    const updated = withFaultDomain(self, domain);
+    // Local self records are authoritative, so write directly instead of
+    // routing through mergeUpdate (which would treat it as a same-identity
+    // duplicate and could reject it as a no-op).
+    this.view.set(this.id, updated);
+    // Gossip an explicit-domain record: when clearing, the key is still present
+    // (value undefined) so peers can distinguish "cleared" from "absent".
+    this.enqueuePending({ ...updated, faultDomain: domain });
+    this.audit('fault-domain-updated', {
+      member: this.id,
+      incarnation: this.incarnation,
+      seq: this.seq,
+      faultDomain: domain ?? null,
+    });
+  }
+
+  /** Current fault domain this node believes a member belongs to. */
+  getMemberFaultDomain(memberId: string): MaybeDomain {
+    return this.view.get(memberId)?.faultDomain;
   }
 
   getAuditLog(): readonly AuditEntry[] {
@@ -189,14 +272,18 @@ export class MembershipNode {
     // A restart begins a fresh identity: drop all stale gossip from the old
     // incarnation so the new self-update is forwarded first.
     this.pending = [];
-    const self: MemberUpdate = {
-      id: this.id,
-      incarnation: this.incarnation,
-      seq: 0,
-      state: 'alive',
-    };
+    const self: MemberUpdate = withFaultDomain(
+      {
+        id: this.id,
+        incarnation: this.incarnation,
+        seq: 0,
+        state: 'alive',
+      },
+      this.selfDomain,
+    );
     // Directly replace the local self record (including any old dead/left
     // identity); peers keep the old incarnation until the new update gossips.
+    // The node's own fault domain survives the restart.
     this.view.set(this.id, { ...self });
     this.enqueuePending(self);
     this.scheduleProbe();
@@ -312,7 +399,11 @@ export class MembershipNode {
       const decision = mergeUpdate(this.view, update);
       if (decision.accepted) {
         this.enqueuePending(update);
-        this.afterAcceptedUpdate(update, decision.reason, source);
+        // A pure fault-domain refresh changes no identity/state, so it must not
+        // masquerade as an alive/suspect/death decision in the audit trail.
+        if (decision.reason !== 'fault-domain-updated') {
+          this.afterAcceptedUpdate(update, decision.reason, source);
+        }
         accepted.push(update);
       } else if (decision.reason === 'duplicate-noop' && update.state === 'suspected') {
         this.audit('duplicate-suspect-ignored', {
@@ -531,6 +622,26 @@ export class MembershipNode {
   // Probe rounds
   // ---------------------------------------------------------------------------
 
+  /**
+   * Snapshot every probe candidate's identity and fault domain at round
+   * initiation. Helper selection and target binding for the round read only
+   * this snapshot, so an in-flight update (e.g. a helper changing domain or
+   * restarting) cannot rewrite a round that already started; the next round
+   * picks up the new state.
+   */
+  private snapshotCandidates(): ProbeCandidate[] {
+    return this.probeCandidates().map((id) => {
+      const entry = this.view.get(id);
+      const candidate: ProbeCandidate = {
+        id,
+        incarnation: entry?.incarnation ?? 0,
+        seq: entry?.seq ?? 0,
+      };
+      if (entry && entry.faultDomain !== undefined) candidate.faultDomain = entry.faultDomain;
+      return candidate;
+    });
+  }
+
   private runProbeRound(): void {
     if (this.stopped || this.left) return;
     const candidates = this.probeCandidates();
@@ -543,6 +654,7 @@ export class MembershipNode {
     const identity: NodeIdentity = targetEntry
       ? { id: targetId, incarnation: targetEntry.incarnation, seq: targetEntry.seq }
       : { id: targetId, incarnation: 0, seq: 0 };
+    const snapshot = this.snapshotCandidates();
 
     this.roundCounter++;
     const round = this.roundCounter;
@@ -553,6 +665,8 @@ export class MembershipNode {
       seq: identity.seq,
       phase: 'direct',
       helpers: [],
+      candidates: snapshot,
+      helperDomains: new Map(),
     };
     this.sendPing(targetId, round, identity);
     this.setTimer(this.config.directTimeout, () => this.onDirectTimeout(round));
@@ -587,13 +701,26 @@ export class MembershipNode {
   }
 
   private startIndirectPhase(probe: OutstandingProbe): void {
-    const candidates = this.probeCandidates().filter((c) => c !== probe.targetId);
+    // Helper selection is confined to the round's candidate snapshot: identity
+    // and fault domain come from the moment the round started, never from a
+    // later view. Domains are looked up from that same snapshot.
+    const domainByCandidate = new Map<string, MaybeDomain>();
+    for (const candidate of probe.candidates) {
+      if (candidate.faultDomain !== undefined) {
+        domainByCandidate.set(candidate.id, candidate.faultDomain);
+      }
+    }
+    const domainOf = (id: string): MaybeDomain => domainByCandidate.get(id);
+    const candidateIds = probe.candidates.map((c) => c.id).filter((c) => c !== probe.targetId);
     const helpers = this.config.selectors.pickHelpers(
-      candidates,
+      candidateIds,
       probe.targetId,
       this.config.indirectHelpers,
+      domainOf,
     );
     probe.helpers = helpers;
+    probe.helperDomains = new Map();
+    for (const helperId of helpers) probe.helperDomains.set(helperId, domainOf(helperId));
     probe.indirectTimeoutAt = this.clock.now() + this.config.indirectTimeout;
     const identity: NodeIdentity = {
       id: probe.targetId,
@@ -602,6 +729,7 @@ export class MembershipNode {
     };
     helpers.forEach((helperId, idx) => {
       const subRound = idx + 1;
+      const assignedDomain = probe.helperDomains.get(helperId);
       const msg: Message = {
         kind: 'indirect-ping',
         from: this.id,
@@ -611,6 +739,7 @@ export class MembershipNode {
         incarnation: probe.incarnation,
         seq: probe.seq,
         subRound,
+        ...(assignedDomain !== undefined ? { helperDomain: assignedDomain } : {}),
         updates: this.takePiggyback(),
         digest: this.currentDigest(),
       };
@@ -621,6 +750,8 @@ export class MembershipNode {
       target: probe.targetId,
       round: probe.round,
       helpers,
+      helperDomains: helpers.map((h) => probe.helperDomains.get(h) ?? null),
+      targetDomain: domainOf(probe.targetId) ?? null,
       ...identity,
     });
   }
@@ -771,6 +902,7 @@ export class MembershipNode {
         incarnation: msg.incarnation,
         seq: msg.seq,
         subRound: wait.subRound,
+        ...(wait.helperDomain !== undefined ? { helperDomain: wait.helperDomain } : {}),
         success: true,
         updates: this.takePiggyback(),
         digest: this.currentDigest(),
@@ -834,6 +966,7 @@ export class MembershipNode {
       incarnation: msg.incarnation,
       seq: msg.seq,
       subRound: msg.subRound,
+      helperDomain: msg.helperDomain,
       timeoutAt: this.clock.now() + this.config.indirectTimeout,
       cancelTimer,
     };
@@ -853,6 +986,7 @@ export class MembershipNode {
       incarnation: original.incarnation,
       seq: original.seq,
       subRound: original.subRound,
+      ...(original.helperDomain !== undefined ? { helperDomain: original.helperDomain } : {}),
       success,
       updates: this.takePiggyback(),
       digest: this.currentDigest(),
@@ -866,6 +1000,30 @@ export class MembershipNode {
         helper: msg.helper,
         round: msg.round,
         success: msg.success,
+      });
+      return;
+    }
+    // Bind the ack to the helper affiliation assigned at round initiation. Only
+    // a helper this round actually chose may answer, and it must echo the
+    // domain it was picked with: a helper that changed domain (or restarted)
+    // in the meantime no longer answers for the round it was picked for.
+    const probe = this.outstanding!;
+    if (!probe.helperDomains.has(msg.helper)) {
+      this.audit('stale-indirect-ack-ignored', {
+        helper: msg.helper,
+        round: msg.round,
+        success: msg.success,
+        reason: 'not-a-round-helper',
+      });
+      return;
+    }
+    const assignedDomain = probe.helperDomains.get(msg.helper);
+    if (assignedDomain !== msg.helperDomain) {
+      this.audit('helper-domain-mismatch-ignored', {
+        helper: msg.helper,
+        round: msg.round,
+        expected: assignedDomain ?? null,
+        got: msg.helperDomain ?? null,
       });
       return;
     }
@@ -903,12 +1061,17 @@ export class MembershipNode {
     let ingested = 0;
     for (const entry of digest) {
       const local = this.view.get(entry.id);
-      if (!local || compareEntries(entry, local) > 0) {
+      const cmp = local ? compareEntries(entry, local) : 1;
+      // Identity ordering ignores fault domains, so a same-identity record that
+      // only refreshes a domain must still be ingested.
+      if (!local || cmp > 0 || (cmp === 0 && faultDomainDiffers(entry, local))) {
         const update: MemberUpdate = { ...entry };
         const decision = mergeUpdate(this.view, update);
         if (decision.accepted) {
           this.enqueuePending(update);
-          this.afterAcceptedUpdate(update, decision.reason, `${source}:digest`);
+          if (decision.reason !== 'fault-domain-updated') {
+            this.afterAcceptedUpdate(update, decision.reason, `${source}:digest`);
+          }
           ingested++;
         }
       }
@@ -943,7 +1106,9 @@ export class MembershipNode {
     const gaps: MemberUpdate[] = [];
     for (const local of this.view.values()) {
       const peerEntry = peerMap.get(local.id);
-      if (!peerEntry || compareEntries(local, peerEntry) > 0) {
+      // Repair both identity-strength gaps and same-identity domain refreshes.
+      const cmp = peerEntry ? compareEntries(local, peerEntry) : 1;
+      if (!peerEntry || cmp > 0 || (cmp === 0 && faultDomainDiffers(local, peerEntry))) {
         gaps.push({ ...local });
       }
     }
