@@ -26,16 +26,48 @@
 - 轮次作废后到达的**迟到回包**只计入 `stats.discardedLateReplies`，不会覆盖已经确定的新恢复结果。
 - 适配器在 fetch 时**原子校验**预期 token；恢复结果确定后 token 再变，旧 token 的 fetch 被拒绝，调用方重新恢复即可。
 
+## 按组恢复（`recoverGroup`）
+
+消费组接管一批分区时，用 `recoverGroup` 一次完成整组恢复并拿到各分区的首次读取批次：
+
+```ts
+const result = await recoverGroup([
+  { partition: 'A', store: storeA, adapter: brokerA, queryBudget: 10 },
+  { partition: 'B', store: storeB, adapter: brokerB, queryBudget: 10 },
+]);
+```
+
+每个分区提交**自己的**本地票据、查询预算与 broker 适配器；组内语义：
+
+- 每个分区走一遍 `recoverPosition` + `resumeConsumption`，首次读取使用该分区恢复证明中的日志凭证（token）；
+- 首次读取遇到凭证变化（`TokenMismatchError`）或保留起点前移（`RetentionError`）时，**只重新求证该分区**，
+  并沿用该分区剩余的查询预算（不重置、不借用其他分区的预算）；
+- 已核验分区的批次保留不丢弃；**全部分区**都取得通过校验的首次读取后才返回 `kind: 'recovered'`；
+- 某分区最终需要重置（`reset-required`）或在预算内无法确定（`undetermined`）时，
+  该分区结果携带 `partition` 与 `reason`，其他已核验分区的批次仍然返回；
+- 重试达到 `maxAttempts`（默认 8）仍未收敛 → 该分区 `undetermined / token-unstable`，避免死循环。
+
+| 分区结果 | 内容 |
+| --- | --- |
+| `kind: 'recovered'` | 恢复证明 `outcome`（position/token/leaderEpoch）+ 通过原子校验的 `batch`（`batch.token === outcome.token`）+ `stats` + `attempts` |
+| `kind: 'reset-required' / 'undetermined'` | `reason` + `detail` + `stats` + `attempts` |
+
+典型交错：A 先读到数据，B 在首次读取前换主。B 只在自己的分区上重新求证、取得新凭证并通过首次读取，
+调用方随后一次拿到 A（原批次）与 B（新分支批次）的结果。
+
 ## 目录结构
 
 ```
 src/types.ts             公共类型与适配器契约
 src/ticket-store.ts      本地票据（内存 / 文件实现，含校验）
 src/recovery.ts          恢复算法 + resumeConsumption
+src/group-recovery.ts    按组恢复：分区各自票据 / 预算 / 适配器，一次拿到首次读取
 src/simulated-broker.ts  本地合成 broker（换主截断 / 保留推进 / 故障注入）
 src/index.ts             模块入口
 examples/demo.ts         端到端演示
-tests/recovery.test.ts   测试（含交错与崩溃场景）
+examples/group-demo.ts   按组恢复演示（A 先读、B 换主）
+tests/recovery.test.ts        单元 / 交错 / 崩溃测试
+tests/group-recovery.test.ts  按组恢复测试（含 A 先读、B 换主交错）
 ```
 
 ## 运行
@@ -43,8 +75,9 @@ tests/recovery.test.ts   测试（含交错与崩溃场景）
 无需安装依赖（Node ≥ 22.6，直接运行可擦除类型的 TypeScript）：
 
 ```bash
-npm test    # 运行全部测试（node:test，断言失败非零退出）
-npm start   # 运行演示：崩溃 → 换主截断 → 恢复 → 继续消费
+npm test             # 运行全部测试（node:test，断言失败非零退出）
+npm start            # 演示：崩溃 → 换主截断 → 恢复 → 继续消费
+npm run start:group  # 演示：按组恢复（A 先读 → B 换主 → 一次拿到 A、B）
 ```
 
-测试的临时数据全部落在 `tests/tmp/`（工作区内），结束后自动清理。
+测试的临时数据全部落在工作区内的 `tests/tmp*/`（单分区用 `tests/tmp/`，按组用 `tests/tmp-group/`），结束后自动清理。

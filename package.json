@@ -6,6 +6,7 @@
   "description": "Consumer position recovery across leader-epoch divergence, bound to a log token",
   "scripts": {
     "test": "node --test tests/",
-    "start": "node examples/demo.ts"
+    "start": "node examples/demo.ts",
+    "start:group": "node examples/group-demo.ts"
   }
 }
