@@ -11,6 +11,9 @@
  * - 封轮后旧轮迟到结果不参与新轮计算，但仍正常释放执行占用。
  * - 缩容不取消在途调用；占用降到新上限以下才继续派发。
  * - 等待按到达顺序（FIFO），可取消并有独立期限；执行中取消需等适配器实际退出才归还名额。
+ * - 适配器可经 ExecutionControl 暂停：暂停即归还名额；上游回执到达后申请继续，
+ *   重新进入现有 FIFO 队列，沿用提交时的等待截止与取消信号。
+ * - 同一次成功调用只计一次延迟样本，样本累计各段实际占用名额的时长（暂停等待不计）。
  */
 
 /** 单调时钟，返回整数纳秒。 */
@@ -25,7 +28,25 @@ export const systemClock: MonotonicClock = {
 
 /** 调用方提供的执行适配器。 */
 export interface ExecutionAdapter<Req, Res> {
-  execute(req: Req, signal: AbortSignal): Promise<Res> | Res;
+  execute(req: Req, signal: AbortSignal, control: ExecutionControl): Promise<Res> | Res;
+}
+
+/**
+ * 传给适配器的执行控制入口：允许一次调用中途暂停、归还并发名额，
+ * 待上游回执到达后再申请继续（重新进入 FIFO 等待队列）。
+ */
+export interface ExecutionControl {
+  /**
+   * 暂停当前调用：累计本段实际占用时长并立即归还并发名额。
+   * 返回的 Promise 在重新获得名额（继续执行）时解决；
+   * 若在暂停或排队等待继续期间被取消、或等待截止到期，则以相应错误拒绝。
+   */
+  pause(): Promise<void>;
+  /**
+   * 上游回执到达后申请继续：按到达顺序进入现有 FIFO 队列，
+   * 沿用提交时的等待截止与取消信号。非暂停状态下调用为无操作（忽略旧回执）。
+   */
+  requestResume(): void;
 }
 
 /** 非负有理数，num/den，den > 0，num >= 0。 */
@@ -110,10 +131,9 @@ interface Round {
 
 interface Execution {
   round: Round;
-  startNs: bigint;
 }
 
-type WaiterState = 'waiting' | 'executing' | 'finished';
+type WaiterState = 'waiting' | 'executing' | 'paused' | 'finished';
 
 interface Waiter<Req, Res> {
   req: Req;
@@ -127,6 +147,13 @@ interface Waiter<Req, Res> {
   cancelled: boolean;
   callerSettled: boolean;
   execution: Execution | null;
+  /** 实际占用名额的累计时长（暂停等待不计）。 */
+  accumulatedNs: bigint;
+  /** 当前占用段的起点（单调时钟纳秒）。 */
+  segmentStartNs: bigint;
+  /** 暂停 Promise 的解决/拒绝函数；非空表示处于暂停生命周期内。 */
+  pauseResolve: (() => void) | null;
+  pauseReject: ((err: unknown) => void) | null;
 }
 
 function toBigIntPart(value: number | bigint, name: string): bigint {
@@ -216,6 +243,10 @@ export class AdmissionController<Req = unknown, Res = unknown> {
         cancelled: false,
         callerSettled: false,
         execution: null,
+        accumulatedNs: 0n,
+        segmentStartNs: 0n,
+        pauseResolve: null,
+        pauseReject: null,
       };
       if (opts.signal) {
         const onAbort = () => this.cancel(waiter);
@@ -245,6 +276,7 @@ export class AdmissionController<Req = unknown, Res = unknown> {
         w.state = 'finished';
         w.callerSettled = true;
         this.detach(w);
+        this.failPause(w, new DeadlineExceededError());
         w.reject(new DeadlineExceededError());
         reaped++;
       }
@@ -277,6 +309,12 @@ export class AdmissionController<Req = unknown, Res = unknown> {
       w.state = 'finished';
       const i = this.queue.indexOf(w);
       if (i >= 0) this.queue.splice(i, 1);
+      // 若正排队等待继续，唤醒适配器清理；其后的旧回执与迟到完成都不再占用名额。
+      this.failPause(w, new CancelledError());
+    } else if (w.state === 'paused') {
+      // 暂停中取消：名额在暂停时已归还，直接结束并唤醒适配器清理。
+      w.state = 'finished';
+      this.failPause(w, new CancelledError());
     }
     // 执行中取消：立即拒绝调用方，但名额占用保持到适配器实际退出（finishExecution）。
     w.reject(new CancelledError());
@@ -299,6 +337,7 @@ export class AdmissionController<Req = unknown, Res = unknown> {
         w.state = 'finished';
         w.callerSettled = true;
         this.detach(w);
+        this.failPause(w, new DeadlineExceededError());
         w.reject(new DeadlineExceededError());
         continue;
       }
@@ -308,6 +347,18 @@ export class AdmissionController<Req = unknown, Res = unknown> {
 
   private startExecution(w: Waiter<Req, Res>): void {
     this.occupancyCount++;
+    w.segmentStartNs = this.clock.nowNs();
+    w.state = 'executing';
+
+    if (w.pauseResolve !== null) {
+      // 继续执行：重新获得名额，沿用首次派发绑定的采样轮，不重复调用适配器。
+      const resume = w.pauseResolve;
+      w.pauseResolve = null;
+      w.pauseReject = null;
+      resume();
+      return;
+    }
+
     if (this.openRound === null) {
       this.openRound = {
         id: this.nextRoundId++,
@@ -317,13 +368,15 @@ export class AdmissionController<Req = unknown, Res = unknown> {
       };
     }
     const round = this.openRound;
-    const startNs = this.clock.nowNs();
-    w.state = 'executing';
-    w.execution = { round, startNs };
+    w.execution = { round };
 
+    const control: ExecutionControl = {
+      pause: () => this.pauseExecution(w),
+      requestResume: () => this.requestResume(w),
+    };
     let outcome: Promise<Res> | Res;
     try {
-      outcome = this.adapter.execute(w.req, w.abort.signal);
+      outcome = this.adapter.execute(w.req, w.abort.signal, control);
     } catch (error) {
       // 适配器同步崩溃：按失败处理，立即归还名额，不产生样本。
       this.finishExecution(w, { ok: false, error });
@@ -335,16 +388,61 @@ export class AdmissionController<Req = unknown, Res = unknown> {
     );
   }
 
+  /** 适配器请求暂停：累计本段实际占用时长，立即归还名额并派发后续等待者。 */
+  private pauseExecution(w: Waiter<Req, Res>): Promise<void> {
+    if (w.state !== 'executing' || w.pauseResolve !== null) {
+      return Promise.reject(new Error('pause() requires an active, non-paused execution'));
+    }
+    w.accumulatedNs += this.clock.nowNs() - w.segmentStartNs;
+    this.occupancyCount--;
+    w.state = 'paused';
+    const paused = new Promise<void>((resolve, reject) => {
+      w.pauseResolve = resolve;
+      w.pauseReject = reject;
+    });
+    this.pump();
+    return paused;
+  }
+
+  /** 上游回执到达：重新进入 FIFO 队列（沿用提交时的截止与取消信号）；非暂停状态忽略。 */
+  private requestResume(w: Waiter<Req, Res>): void {
+    if (w.state !== 'paused') return;
+    w.state = 'waiting';
+    this.queue.push(w);
+    this.pump();
+  }
+
+  /** 结束暂停生命周期：以给定错误拒绝暂停 Promise，让适配器清理退出。 */
+  private failPause(w: Waiter<Req, Res>, err: unknown): void {
+    if (w.pauseReject !== null) {
+      const reject = w.pauseReject;
+      w.pauseResolve = null;
+      w.pauseReject = null;
+      reject(err);
+    }
+  }
+
   private finishExecution(w: Waiter<Req, Res>, outcome: Outcome<Res>): void {
-    if (w.state !== 'executing') return;
+    // 已结束（如暂停或排队等待继续期间被取消/逾期）：迟到完成不再占用名额、不计样本。
+    if (w.state === 'finished') return;
+    if (w.state === 'executing') {
+      w.accumulatedNs += this.clock.nowNs() - w.segmentStartNs;
+      // 无论成功/失败/取消/迟到，适配器退出即归还名额。
+      this.occupancyCount--;
+    } else if (w.state === 'waiting') {
+      // 排队等待继续时适配器退出：从队列移除，不触碰名额。
+      const i = this.queue.indexOf(w);
+      if (i >= 0) this.queue.splice(i, 1);
+    }
+    // 'paused'：名额在暂停时已归还。
     w.state = 'finished';
+    this.failPause(w, new Error('execution settled while paused'));
     const exec = w.execution;
     w.execution = null;
-    // 无论成功/失败/取消/迟到，适配器退出即归还名额。
-    this.occupancyCount--;
 
     if (!w.cancelled && outcome.ok && exec !== null) {
-      let latency = this.clock.nowNs() - exec.startNs;
+      // 同一次成功调用只计一次样本：累计各段实际占用名额的时长。
+      let latency = w.accumulatedNs;
       if (latency < 1n) latency = 1n; // 整数纳秒，最小记一
       const round = exec.round;
       if (!round.sealed) {

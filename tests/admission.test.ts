@@ -5,7 +5,7 @@ import {
   CancelledError,
   DeadlineExceededError,
 } from '../src/index.ts';
-import type { AdmissionConfig, RoundReport } from '../src/index.ts';
+import type { AdmissionConfig, ExecutionControl, RoundReport } from '../src/index.ts';
 
 /** 可控单调时钟。 */
 class FakeClock {
@@ -595,4 +595,182 @@ test('提交前已取消或已逾期：立即拒绝，不占队列', async () =>
     DeadlineExceededError,
   );
   assert.equal(controller.snapshot().waiting, 0);
+});
+
+test('暂停释放名额：排队等待继续期间取消后，旧回执与迟到完成都不再占用名额', async () => {
+  const clock = new FakeClock();
+  const aGates: Array<() => void> = [];
+  const aReceipts: Array<() => void> = [];
+  const calls: Array<{ req: string; resolve: (v: string) => void }> = [];
+  const adapter = {
+    execute(req: string, signal: AbortSignal, control: ExecutionControl): Promise<string> {
+      if (req === 'A') {
+        return (async () => {
+          await new Promise<void>((r) => aGates.push(r)); // 第一段
+          const resumed = control.pause();
+          aReceipts.push(() => control.requestResume());
+          try {
+            await resumed;
+          } catch {
+            // 暂停/排队继续期间被取消：仍迟到完成，但不再占用名额。
+          }
+          return 'done-A';
+        })();
+      }
+      return new Promise<string>((resolve) => {
+        calls.push({ req, resolve });
+      });
+    },
+  };
+  const reports: RoundReport[] = [];
+  const controller = new AdmissionController<string, string>(
+    {
+      initialLimit: 1,
+      minLimit: 1,
+      maxLimit: 4,
+      samplesPerRound: 2,
+      baselineRounds: 3,
+      tolerance: { num: 0, den: 1 },
+    },
+    adapter,
+    clock,
+    (r) => reports.push(r),
+  );
+
+  const acA = new AbortController();
+  const pa = controller.submit('A', { signal: acA.signal });
+  await flush();
+  assert.equal(controller.snapshot().occupancy, 1);
+
+  // A 运行第一段 100ns 后暂停：名额立即释放。
+  clock.advance(100);
+  aGates[0]();
+  await flush();
+  assert.equal(controller.snapshot().occupancy, 0);
+
+  // B 进入执行，C 排队。
+  const pb = controller.submit('B');
+  const pc = controller.submit('C');
+  await flush();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].req, 'B');
+  assert.equal(controller.snapshot().occupancy, 1);
+  assert.equal(controller.snapshot().waiting, 1);
+
+  // A 收到回执，申请继续：排到 C 之后（FIFO），名额被 B 占用故仍在排队。
+  aReceipts[0]();
+  assert.equal(controller.snapshot().waiting, 2);
+  assert.equal(calls.length, 1);
+
+  // 排队期间取消 A：立即出队并拒绝调用方。
+  const paAssert = assert.rejects(pa, CancelledError);
+  acA.abort();
+  await paAssert;
+  await flush();
+  assert.equal(controller.snapshot().waiting, 1);
+
+  // A 的旧回执：无操作，不占名额、不入队。
+  aReceipts[0]();
+  await flush();
+  assert.equal(controller.snapshot().occupancy, 1);
+  assert.equal(controller.snapshot().waiting, 1);
+  assert.equal(calls.length, 1);
+
+  // A 的迟到完成（取消后适配器才退出）：不再占用名额、不产生样本。
+  assert.equal(controller.snapshot().occupancy, 1);
+  assert.equal(reports.length, 0);
+
+  // B 结束：名额归还给队列里的 C（A 已不在队列），队列继续被处理。
+  clock.advance(50);
+  calls[0].resolve('rB');
+  await flush();
+  assert.equal(await pb, 'rB');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].req, 'C');
+  assert.equal(controller.snapshot().occupancy, 1);
+
+  clock.advance(30);
+  calls[1].resolve('rC');
+  await flush();
+  assert.equal(await pc, 'rC');
+  assert.equal(controller.snapshot().occupancy, 0);
+
+  // 样本只来自 B、C：A 的运行段与迟到完成均不计入。
+  assert.equal(reports.length, 1);
+  assert.deepEqual(reports[0].samplesNs, [50n, 30n]);
+});
+
+test('成功暂停并恢复：同一次调用只计一次样本，且只累计两段实际运行的时长', async () => {
+  const clock = new FakeClock();
+  const gates: Array<() => void> = [];
+  const receipts: Array<() => void> = [];
+  const otherCalls: Array<{ req: string; resolve: (v: string) => void }> = [];
+  const adapter = {
+    execute(req: string, signal: AbortSignal, control: ExecutionControl): Promise<string> {
+      if (req === 'D') {
+        return (async () => {
+          await new Promise<void>((r) => gates.push(r)); // 第一段
+          const resumed = control.pause();
+          receipts.push(() => control.requestResume());
+          await resumed; // 重新获得名额后继续
+          await new Promise<void>((r) => gates.push(r)); // 第二段
+          return 'done-D';
+        })();
+      }
+      return new Promise<string>((resolve) => {
+        otherCalls.push({ req, resolve });
+      });
+    },
+  };
+  const reports: RoundReport[] = [];
+  const controller = new AdmissionController<string, string>(
+    {
+      initialLimit: 1,
+      minLimit: 1,
+      maxLimit: 4,
+      samplesPerRound: 2,
+      baselineRounds: 3,
+      tolerance: { num: 0, den: 1 },
+    },
+    adapter,
+    clock,
+    (r) => reports.push(r),
+  );
+
+  const pd = controller.submit('D');
+  await flush();
+  assert.equal(controller.snapshot().occupancy, 1);
+
+  // 第一段运行 100ns 后暂停，名额让出。
+  clock.advance(100);
+  gates[0]();
+  await flush();
+  assert.equal(controller.snapshot().occupancy, 0);
+
+  // E 借名额进入并完成（40ns）。
+  const pe = controller.submit('E');
+  await flush();
+  assert.equal(otherCalls.length, 1);
+  clock.advance(40);
+  otherCalls[0].resolve('rE');
+  await flush();
+  assert.equal(await pe, 'rE');
+  assert.equal(controller.snapshot().occupancy, 0);
+
+  // 上游回执 1000ns 后才到达：暂停等待时间不计入样本。
+  clock.advance(1000);
+  receipts[0]();
+  await flush();
+  // 名额空闲，D 立即继续第二段。
+  assert.equal(controller.snapshot().occupancy, 1);
+
+  clock.advance(150);
+  gates[1]();
+  await flush();
+  assert.equal(await pd, 'done-D');
+  assert.equal(controller.snapshot().occupancy, 0);
+
+  // D 的样本 = 100 + 150 = 250ns（暂停等待的 1000ns 不计）；E、D 各计一次样本。
+  assert.equal(reports.length, 1);
+  assert.deepEqual(reports[0].samplesNs, [40n, 250n]);
 });

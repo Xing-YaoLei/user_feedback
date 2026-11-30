@@ -7,6 +7,7 @@ export {
 export type {
   AdmissionConfig,
   ExecutionAdapter,
+  ExecutionControl,
   MonotonicClock,
   Rational,
   RoundReport,

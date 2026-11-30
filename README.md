@@ -35,7 +35,7 @@ const controller = new AdmissionController<Req, Res>(
     baselineRounds: 3,        // 基线保留轮数 K
     tolerance: { num: 1, den: 4 }, // 延迟容忍比例（非负有理数，此处 25%）
   },
-  adapter,      // { execute(req, signal) => Promise<Res> | Res }
+  adapter,      // { execute(req, signal, control) => Promise<Res> | Res }
   systemClock,  // 单调时钟：{ nowNs(): bigint }
   (report) => console.log(report), // 逐轮输出：样本、基线、上限、真实占用
 );
@@ -47,6 +47,23 @@ const res = await controller.submit(req, {
 
 controller.snapshot();      // 当下真实在途数、生效上限、排队数
 controller.roundReports();  // 全部已封轮报告
+```
+
+### 可暂停的执行适配器
+
+适配器的 `execute(req, signal, control)` 收到第三个参数 `ExecutionControl`，
+用于"先处理一段、等上游回执再继续"的类 RPC：
+
+```ts
+const adapter = {
+  async execute(req: Req, signal: AbortSignal, control: ExecutionControl): Promise<Res> {
+    const partial = await firstPhase(req);
+    const resumed = control.pause();          // 归还并发名额，挂起等待
+    upstream.onceReceipt(req, () => control.requestResume()); // 回执到达：申请继续
+    await resumed;                            // 重新获得名额后继续（取消/逾期会在此拒绝）
+    return secondPhase(partial);
+  },
+};
 ```
 
 ## 语义要点
@@ -64,3 +81,11 @@ controller.roundReports();  // 全部已封轮报告
   派发时检查，也可周期调用 `reapExpiredWaiters()` 主动回收）。
 - **执行中取消**：调用方 Promise 立即以 `CancelledError` 拒绝，但名额占用保持到适配器实际退出才归还。
 - **适配器崩溃**：同步抛错或异步拒绝都按失败处理，名额立即释放，错误透传调用方。
+- **可暂停执行**：适配器经 `control.pause()` 暂停，立即累计本段占用时长并归还并发名额；
+  上游回执到达后调用 `control.requestResume()` 申请继续，按到达顺序进入现有 FIFO 队列，
+  沿用提交时的等待截止与取消信号；重新获得名额后 `pause()` 返回的 Promise 解决，适配器继续执行。
+- **暂停采样语义**：同一次成功调用只计一次延迟样本，样本累计各段实际占用名额的时长，
+  暂停等待上游的时间不计入；采样轮在首次派发时绑定，继续执行不重新绑定。
+- **暂停期间取消/逾期**：暂停或排队等待继续时被取消（或等待截止到期），`pause()` 的 Promise
+  以相应错误拒绝以便适配器清理退出；此后的旧回执（重复 `requestResume()`）与迟到完成
+  都不再占用名额、不产生样本。
