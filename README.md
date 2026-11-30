@@ -26,6 +26,7 @@ accepted remote lead. The module never reads the system clock on its own.
 | Remote lead checked **at enqueue**; over-limit is rejected with no clock change and no queue slot | `HlcIssuer.receive` |
 | Overflow waits for the wall to genuinely advance — never wraps or invents a future | `LogicalOverflowError` + `#computeIssuance` poll loop |
 | Issuance is serialized in registration order | single `#pump` loop |
+| A local batch occupies one queue slot and commits its whole strictly increasing group in one durable write; cancellation or a write failure leaves no partial result | `HlcIssuer.issueLocalBatch` → `#computeBatch` / `#commitBatch` |
 | A result is returned only after durable write; a write failure stops issuance | `#commit` → `#failWrite` |
 | Restart continues strictly above every successful value | `normalizePersistedState` raises `clock` to the journal head |
 | A queued/waiting request is cancellable; a request already persisting is kept | `#requestCancel` / `ticket.phase` |
@@ -72,14 +73,22 @@ const issuer = await HlcIssuer.open({
 // Local event — resolves only after the snapshot is durable.
 const local = await issuer.issueLocal();
 
+// A group of coordination messages: one queue slot, one durable write, and an
+// array of strictly increasing timestamps. If the logical counter is exhausted
+// partway through, the whole group parks until the wall advances, exactly like
+// a single request. Cancellation (or a failed write) before the write leaves
+// the durable state untouched — no member of the group is ever partially
+// visible, and later issuance continues from the last confirmed snapshot.
+const group = await issuer.issueLocalBatch(10);
+
 // Receive event — screened against maxRemoteLeadMs at enqueue; the returned
 // timestamp is strictly greater than the remote.
 const received = await issuer.receive({ physical: remotePhysical, logical: remoteLogical });
 
 // Cancel a queued or waiting request (before persistence begins).
 const controller = new AbortController();
-const pending = issuer.issueLocal({ signal: controller.signal });
-controller.abort();  // rejects with code 'CANCELLED'
+const pending = issuer.issueLocalBatch(4, { signal: controller.signal });
+controller.abort();  // rejects with code 'CANCELLED'; nothing was persisted
 ```
 
 Exchange fields between nodes: `timestamp` (or `interleaved`, the

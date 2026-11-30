@@ -12,6 +12,11 @@
  *     exceed the saturated physical value. Nothing is wrapped or invented.
  *  5. A queued or waiting ticket may be cancelled; a ticket whose snapshot is
  *     already being written cannot be withdrawn — it completes normally.
+ *  6. A local batch (`issueLocalBatch`) occupies a single queue slot. Its whole
+ *     group of strictly increasing timestamps is computed in one activation and
+ *     committed in one durable write. Cancellation or a write failure before
+ *     that write leaves the durable state exactly as it was before the batch;
+ *     nothing inside the group is ever partially visible.
  */
 
 import {
@@ -112,14 +117,30 @@ interface MutableOverflowWait {
   polls: number;
 }
 
+/** One member of a batch while its group is being computed. */
+interface BatchItem {
+  readonly issued: Issued;
+  readonly wallAtIssue: number;
+  readonly wait: MutableOverflowWait | null;
+}
+
+interface BatchAbandonment {
+  readonly error: Error;
+  readonly waits: readonly MutableOverflowWait[];
+}
+
 interface Ticket {
   readonly kind: 'local' | 'receive';
+  /** Number of local timestamps this ticket produces; always 1 for receives. */
+  readonly count: number;
+  /** True when the caller used a batch entry and expects an array result. */
+  readonly batch: boolean;
   readonly remote: Timestamp | null;
   readonly wallAtEnqueue: number;
   readonly signal: AbortSignal | undefined;
   readonly controller: AbortController;
-  readonly promise: Promise<IssuanceResult>;
-  readonly resolve: (result: IssuanceResult) => void;
+  readonly promise: Promise<IssuanceResult | IssuanceResult[]>;
+  readonly resolve: (result: IssuanceResult | IssuanceResult[]) => void;
   readonly reject: (error: Error) => void;
   phase: TicketPhase;
   /** Set when a queued/active ticket must abandon work. */
@@ -250,7 +271,35 @@ export class HlcIssuer {
    * starts, or if the issuer has stopped.
    */
   issueLocal(options: IssuanceOptions = {}): Promise<IssuanceResult> {
-    return this.#enqueue('local', null, options.signal);
+    return this.#enqueue('local', null, options.signal, undefined, 1, false) as Promise<IssuanceResult>;
+  }
+
+  /**
+   * Issue a batch of `count` strictly increasing timestamps for a group of
+   * coordination messages. The whole batch occupies a single slot in the
+   * serial issuance queue and is returned only after every member has been
+   * durably written in one snapshot: the group is all-or-nothing.
+   *
+   * If the logical counter is exhausted partway through the group, the batch
+   * parks exactly as a single ticket would and resumes when the wall clock
+   * advances past the saturated physical value. Cancellation before
+   * persistence, or a failed durable write, leaves no visible result from any
+   * member; later issuance continues from the last confirmed snapshot.
+   */
+  issueLocalBatch(count: number, options: IssuanceOptions = {}): Promise<IssuanceResult[]> {
+    if (!Number.isSafeInteger(count) || count < 1) {
+      return Promise.reject(
+        new InvalidPolicyError('issueLocalBatch count must be a safe integer >= 1'),
+      );
+    }
+    return this.#enqueue(
+      'local',
+      null,
+      options.signal,
+      undefined,
+      count,
+      true,
+    ) as Promise<IssuanceResult[]>;
   }
 
   /**
@@ -289,7 +338,7 @@ export class HlcIssuer {
         new RemoteLeadExceededError(checked.physical, wall, this.#policy.maxRemoteLeadMs),
       );
     }
-    return this.#enqueue('receive', checked, options.signal, wall);
+    return this.#enqueue('receive', checked, options.signal, wall, 1, false);
   }
 
   /**
@@ -314,9 +363,11 @@ export class HlcIssuer {
   #enqueue(
     kind: 'local' | 'receive',
     remote: Timestamp | null,
-    signal?: AbortSignal,
-    preReadWall?: number,
-  ): Promise<IssuanceResult> {
+    signal: AbortSignal | undefined,
+    preReadWall: number | undefined,
+    count: number,
+    batch: boolean,
+  ): Promise<IssuanceResult | IssuanceResult[]> {
     if (this.#stopError !== null) {
       return Promise.reject(
         new IssuerStoppedError('issuer is stopped and cannot accept new events', {
@@ -335,9 +386,9 @@ export class HlcIssuer {
       return Promise.reject(error);
     }
 
-    let resolve!: (result: IssuanceResult) => void;
+    let resolve!: (result: IssuanceResult | IssuanceResult[]) => void;
     let reject!: (error: Error) => void;
-    const promise = new Promise<IssuanceResult>((res, rej) => {
+    const promise = new Promise<IssuanceResult | IssuanceResult[]>((res, rej) => {
       resolve = res;
       reject = rej;
     });
@@ -347,6 +398,8 @@ export class HlcIssuer {
     const controller = new AbortController();
     const ticket: Ticket = {
       kind,
+      count,
+      batch,
       remote,
       wallAtEnqueue,
       signal,
@@ -437,14 +490,30 @@ export class HlcIssuer {
   async #process(ticket: Ticket): Promise<void> {
     ticket.phase = 'active';
     try {
-      const outcome = await this.#computeIssuance(ticket);
-      if (outcome.issued === null) {
-        this.#settleRejected(ticket, outcome.abandoned, outcome.wait);
+      if (ticket.batch) {
+        const outcome = await this.#computeBatch(ticket);
+        if (outcome.items === null || outcome.abandoned !== null) {
+          this.#settleRejected(
+            ticket,
+            outcome.abandoned ?? new IssuanceCancelledError(),
+            outcome.waits,
+          );
+          return;
+        }
+        await this.#commitBatch(ticket, outcome.items);
+        return;
+      }      const outcome = await this.#computeIssuance(ticket);
+      if (outcome.issued === null || outcome.abandoned !== null) {
+        this.#settleRejected(
+          ticket,
+          outcome.abandoned ?? new IssuanceCancelledError(),
+          outcome.wait === null ? [] : [outcome.wait],
+        );
         return;
       }
       await this.#commit(ticket, outcome.issued, outcome.wallAtIssue, outcome.wait);
     } catch (error) {
-      this.#settleRejected(ticket, error, null);
+      this.#settleRejected(ticket, error, []);
     }
   }
 
@@ -524,7 +593,7 @@ export class HlcIssuer {
         new InvalidClockStateError(
           `internal monotonicity violation: ${formatTs(timestamp)} <= ${formatTs(this.#state.clock)}`,
         ),
-        wait,
+        wait === null ? [] : [wait],
       );
       return;
     }
@@ -538,7 +607,7 @@ export class HlcIssuer {
         new InvalidClockStateError(
           `internal causality violation: ${formatTs(timestamp)} <= remote ${formatTs(ticket.remote)}`,
         ),
-        wait,
+        wait === null ? [] : [wait],
       );
       return;
     }
@@ -579,7 +648,7 @@ export class HlcIssuer {
     try {
       await this.#store.write(next);
     } catch (error) {
-      await this.#failWrite(ticket, record, wait, error);
+      await this.#failWrite(ticket, [record], wait === null ? [] : [wait], error);
       return;
     }
 
@@ -603,21 +672,215 @@ export class HlcIssuer {
     ticket.resolve(result);
   }
 
+  /**
+   * Compute every timestamp of a local-batch ticket in one activation. The
+   * working clock advances member by member without touching durable state;
+   * counter exhaustion parks the whole group on the wall clock exactly like a
+   * single ticket. Returns `{ items: null, abandoned }` when the batch is
+   * cancelled or the issuer stops before persistence begins.
+   */
+  async #computeBatch(
+    ticket: Ticket,
+  ): Promise<{
+    items: BatchItem[] | null;
+    waits: MutableOverflowWait[];
+    abandoned: Error | null;
+  }> {
+    const waits: MutableOverflowWait[] = [];
+    const items: BatchItem[] = [];
+    // Working clock: starts from the last confirmed snapshot, never persisted
+    // unless the whole group commits.
+    let working: Timestamp = this.#baseState();
+    let wait: MutableOverflowWait | null = null;
+    while (items.length < ticket.count) {
+      if (ticket.stopError !== null) {
+        return { items: null, waits, abandoned: ticket.stopError };
+      }
+      if (ticket.signal?.aborted) {
+        return {
+          items: null,
+          waits,
+          abandoned: new IssuanceCancelledError('batch issuance was cancelled while queued'),
+        };
+      }
+      const wallAtIssue = this.#readWall();
+      try {
+        const issued = advance(working, wallAtIssue, null, this.#policy.logicalBits);
+        // A wait that parked the group is lifted by this successful member.
+        const liftingWait = wait;
+        if (liftingWait !== null) {
+          liftingWait.resolvedAtWall = wallAtIssue;
+          wait = null;
+        }
+        items.push({ issued, wallAtIssue, wait: liftingWait });
+        working = issued.timestamp;
+      } catch (error) {
+        if (!(error instanceof LogicalOverflowError)) throw error;
+        if (wait === null) {
+          wait = {
+            atPhysical: error.atPhysical,
+            startedAtWall: wallAtIssue,
+            resolvedAtWall: null,
+            polls: 0,
+          };
+          waits.push(wait);
+          this.#hooks.onOverflowWaitStart?.(snapshotWait(wait));
+        }
+        try {
+          await this.#sleep(this.#pollIntervalMs, ticket.controller.signal);
+        } catch {
+          return {
+            items: null,
+            waits,
+            abandoned: ticket.stopError ?? new IssuanceCancelledError(),
+          };
+        }
+        wait.polls += 1;
+      }
+    }
+    return { items, waits, abandoned: null };
+  }
+
+  /**
+   * Validate, record and durably write a whole batch as a single snapshot.
+   * On any failure the durable state is left untouched (a write rejection
+   * poisons the issuer as usual); no member becomes partially visible.
+   */
+  async #commitBatch(ticket: Ticket, items: BatchItem[]): Promise<void> {
+    const timestamps = items.map((item) => item.issued.timestamp);
+
+    if (this.#state.clock !== null && compareTimestamps(timestamps[0]!, this.#state.clock) <= 0) {
+      this.#settleRejected(
+        ticket,
+        new InvalidClockStateError(
+          `internal monotonicity violation: batch head ${formatTs(timestamps[0]!)} <= ` +
+            formatTs(this.#state.clock),
+        ),
+        this.#batchWaits(items),
+      );
+      return;
+    }
+    for (let index = 1; index < timestamps.length; index += 1) {
+      if (compareTimestamps(timestamps[index]!, timestamps[index - 1]!) <= 0) {
+        this.#settleRejected(
+          ticket,
+          new InvalidClockStateError(
+            `internal batch monotonicity violation at member ${index}: ` +
+              `${formatTs(timestamps[index]!)} <= ${formatTs(timestamps[index - 1]!)}`,
+          ),
+          this.#batchWaits(items),
+        );
+        return;
+      }
+    }
+
+    const records: IssuanceRecord[] = [];
+    const results: IssuanceResult[] = [];
+    let seq = this.#state.nextSeq;
+    for (const item of items) {
+      const timestamp = item.issued.timestamp;
+      const memberWait = item.wait;
+      const overflowWait: OverflowWait | null =
+        memberWait === null || memberWait.resolvedAtWall === null
+          ? null
+          : {
+              atPhysical: memberWait.atPhysical,
+              startedAtWall: memberWait.startedAtWall,
+              resolvedAtWall: memberWait.resolvedAtWall,
+              polls: memberWait.polls,
+            };
+      const record: IssuanceRecord = {
+        seq,
+        kind: 'local',
+        timestamp: { physical: timestamp.physical, logical: timestamp.logical },
+        interleaved: interleave(timestamp, this.#policy.logicalBits).toString(),
+        wallAtEnqueue: ticket.wallAtEnqueue,
+        wallAtIssue: item.wallAtIssue,
+        remote: null,
+        overflowWait,
+        committedAt: this.#readAuditClock(),
+      };
+      const result: IssuanceResult = {
+        seq,
+        kind: 'local',
+        timestamp,
+        interleaved: record.interleaved,
+        remote: null,
+        wallAtEnqueue: ticket.wallAtEnqueue,
+        wallAtIssue: item.wallAtIssue,
+        overflowWait,
+        cancelledDuringPersistence: ticket.cancelledDuringPersistence,
+        record,
+      };
+      records.push(record);
+      results.push(result);
+      seq += 1;
+    }
+
+    // Every wait that fed the group resolved before persistence began.
+    for (const wait of this.#batchWaits(items)) {
+      this.#hooks.onOverflowWaitEnd?.(snapshotWait(wait), 'resolved');
+    }
+
+    const head = timestamps[timestamps.length - 1]!;
+    const next: PersistedState = {
+      version: STATE_VERSION,
+      clock: { physical: head.physical, logical: head.logical },
+      nextSeq: this.#state.nextSeq + records.length,
+      records: [...this.#state.records, ...records],
+    };
+
+    // From here on the batch cannot be withdrawn: its whole group will be durable.
+    ticket.phase = 'persisting';
+    try {
+      await this.#store.write(next);
+    } catch (error) {
+      await this.#failWrite(ticket, records, this.#batchWaits(items), error);
+      return;
+    }
+
+    this.#state = next;
+    ticket.phase = 'settled';
+    ticket.detachAbort();
+    // An abort may have landed while the write was in flight; rebuild the
+    // results with the final flag value.
+    const settledResults: IssuanceResult[] = results.map((result) =>
+      result.cancelledDuringPersistence === ticket.cancelledDuringPersistence
+        ? result
+        : { ...result, cancelledDuringPersistence: ticket.cancelledDuringPersistence },
+    );
+    for (let index = 0; index < records.length; index += 1) {
+      this.#hooks.onCommit?.(records[index]!, settledResults[index]!);
+    }
+    ticket.resolve(settledResults);
+  }
+
+  #batchWaits(items: BatchItem[]): MutableOverflowWait[] {
+    const waits: MutableOverflowWait[] = [];
+    for (const item of items) {
+      if (item.wait !== null && !waits.includes(item.wait)) waits.push(item.wait);
+    }
+    return waits;
+  }
+
   async #failWrite(
     ticket: Ticket,
-    record: IssuanceRecord,
-    wait: MutableOverflowWait | null,
+    records: readonly IssuanceRecord[],
+    waits: readonly MutableOverflowWait[],
     error: unknown,
   ): Promise<void> {
+    const first = records[0]!;
+    const last = records[records.length - 1]!;
+    const scope =
+      records.length === 1
+        ? `issuance ${first.seq} at ${formatTs(first.timestamp)}`
+        : `batch of ${records.length} issuances (seq ${first.seq}..${last.seq})`;
     const wrapped =
       error instanceof ClockWriteError
         ? error
-        : new ClockWriteError(
-            `could not persist issuance ${record.seq} at ${formatTs(record.timestamp)}`,
-            { cause: error },
-          );
+        : new ClockWriteError(`could not persist ${scope}`, { cause: error });
     this.#stopError = wrapped;
-    if (wait !== null) {
+    for (const wait of waits) {
       this.#hooks.onOverflowWaitEnd?.(snapshotWait(wait), 'write-failed');
     }
     ticket.phase = 'settled';
@@ -629,7 +892,11 @@ export class HlcIssuer {
     this.#rejectQueue(stop);
   }
 
-  #settleRejected(ticket: Ticket, error: unknown, wait: MutableOverflowWait | null): void {
+  #settleRejected(
+    ticket: Ticket,
+    error: unknown,
+    waits: readonly MutableOverflowWait[],
+  ): void {
     if (ticket.phase === 'settled') return;
     const resolved =
       error instanceof ClockError
@@ -638,7 +905,7 @@ export class HlcIssuer {
             `issuance failed: ${error instanceof Error ? error.message : String(error)}`,
             { cause: error },
           );
-    if (wait !== null) {
+    for (const wait of waits) {
       const outcome: OverflowWaitOutcome =
         resolved instanceof IssuanceCancelledError
           ? 'cancelled'
