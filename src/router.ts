@@ -26,6 +26,7 @@ import {
   assertNonNegativeIntCost,
   compareRanked,
   isAcceptablePath,
+  pickKeyedCandidate,
   sameSelectedRoute,
   type RankedCandidate,
 } from './path-utils.ts';
@@ -98,8 +99,16 @@ export class RoutingDomain {
    * 更新的来源代次（重启）或显式撤销不受抑制。
    */
   private readonly holdDownUntil = new Map<string, number>();
+  /**
+   * 触发 hold-down 的来源稳定 ID：抑制只针对「被撤销的那条路由的来源」。
+   * 另一稳定来源（例如目的地被新拥有者重新发布）不受抑制，
+   * 从而避免同代次的不同来源被误当成失效路由的回流。
+   */
+  private readonly holdDownSource = new Map<string, string>();
   /** 每个目的地全网观察到的最大来源代次（hold-down 放行重启公告的依据） */
   private readonly destSourceGen = new Map<string, number>();
+  /** 每个目的地最近一次被接受的来源稳定 ID（识别「同一来源」的失效回流） */
+  private readonly destSourceStable = new Map<string, string>();
   /**
    * Hold-down 窗口（逻辑毫秒）。需覆盖失效信息在网络直径内的传播时间，
    * 但远小于一次显式会话重建的时间尺度；会话重建会主动解除抑制。
@@ -171,10 +180,17 @@ export class RoutingDomain {
     s.sessionGen = ownSessionGen;
     s.peerSessionGen = peerSessionGen;
     s.active = true;
-    this.dropNeighborCandidates(neighborId);
+    // 会话（重）建立：从该邻居直接学到的候选不再可信，清除后立即重算；
+    // 仅经该邻居「中转」的候选不在此清除——会话重建表示链路已恢复，
+    // 中转路径仍然有效，误清会导致自身随后请求的补齐被自设 hold-down 拦截。
+    const affected = this.dropLearnedFrom(neighborId);
     // 会话重建代表一次显式重新同步：无条件解除全部 hold-down，
     // 使摘要/REQUEST 补齐的当前状态可以被正常接受（迟到消息仍由会话代次闸门拦截）。
     this.holdDownUntil.clear();
+    this.holdDownSource.clear();
+    for (const dest of affected) {
+      this.reselect(dest, 'session-up', { suppressHoldDown: true });
+    }
     this.trace.append({
       time: this.transport.now(),
       domain: this.id,
@@ -237,7 +253,21 @@ export class RoutingDomain {
     return [...new Set(affected)];
   }
 
-  /** 毒化：立即撤销当前选定路由、进入 hold-down 并向所有活动邻居公告撤回 */
+  /** 仅清除直接从某邻居学到的候选（会话重建时使用，中转候选保持有效） */
+  private dropLearnedFrom(neighborId: string): string[] {
+    const affected: string[] = [];
+    for (const [key, cand] of this.rib) {
+      if (cand.learnedFrom === neighborId) {
+        affected.push(cand.destination);
+        this.rib.delete(key);
+      }
+    }
+    this.advertisedTo.delete(neighborId);
+    return [...new Set(affected)];
+  }
+
+  /**
+   * 毒化：立即撤销当前选定路由、进入 hold-down 并向所有活动邻居公告撤回 */
   private poison(destination: string, reason: string): void {
     const prev = this.selected.get(destination) ?? null;
     if (!prev) {
@@ -259,6 +289,11 @@ export class RoutingDomain {
   }
 
   private armHoldDown(destination: string): void {
+    // 记录触发抑制的来源稳定 ID（取当前/最近来源），用于区分同代次的不同来源。
+    const sourceStable =
+      this.lastSource.get(destination)?.stableId ??
+      this.destSourceStable.get(destination);
+    if (sourceStable !== undefined) this.holdDownSource.set(destination, sourceStable);
     this.holdDownUntil.set(
       destination,
       this.transport.now() + RoutingDomain.HOLD_DOWN_MS,
@@ -414,14 +449,17 @@ export class RoutingDomain {
     const s = this.neighbors.get(from)!;
     const st = this.streamOf(from, msg.destination);
 
-    // Hold-down 闸门：抑制窗口内忽略同代次的可达公告，防止失效路由互相重公告。
-    // 仅当公告带来更新的来源代次（来源重启）时放行。
+    // Hold-down 闸门：抑制窗口内忽略「同一来源」的可达公告，防止失效路由互相重公告。
+    // 不同来源（例如目的地被新拥有者重新发布）不受抑制；
+    // 同一来源的新代次（重启）也直接放行。
     const until = this.holdDownUntil.get(msg.destination);
     const knownGen = this.destSourceGen.get(msg.destination) ?? 0;
+    const suppressedSource = this.holdDownSource.get(msg.destination);
     if (
       until !== undefined &&
       this.transport.now() < until &&
-      msg.source.gen <= knownGen
+      msg.source.gen <= knownGen &&
+      suppressedSource === msg.source.stableId
     ) {
       this.trace.append({
         time: this.transport.now(),
@@ -527,6 +565,7 @@ export class RoutingDomain {
       msg.destination,
       Math.max(this.destSourceGen.get(msg.destination) ?? 0, msg.source.gen),
     );
+    this.destSourceStable.set(msg.destination, msg.source.stableId);
 
     const candidate: Candidate = {
       destination: msg.destination,
@@ -764,7 +803,11 @@ export class RoutingDomain {
   // ---------------------------------------------------------------- 选路与传播
 
   /** 对单个目的地执行增量重选，并在结果变化时向全部活动邻居传播 */
-  private reselect(destination: string, reason: string): void {
+  private reselect(
+    destination: string,
+    reason: string,
+    opts: { suppressHoldDown?: boolean } = {},
+  ): void {
     if (this.batchDepth > 0) {
       this.batchPending.add(destination);
       return;
@@ -844,8 +887,9 @@ export class RoutingDomain {
       });
     } else {
       this.selected.delete(destination);
-      // 路由消失：布防 hold-down，阻断邻居间失效路由互相重公告
-      this.armHoldDown(destination);
+      // 路由消失：布防 hold-down，阻断邻居间失效路由互相重公告。
+      // 会话重建触发的重算不清空/布防 hold-down（已由 activateSession 统一解除）。
+      if (!opts.suppressHoldDown) this.armHoldDown(destination);
       this.trace.append({
         time: this.transport.now(),
         domain: this.id,
@@ -969,12 +1013,59 @@ export class RoutingDomain {
     return [...this.rib.values()];
   }
 
+  /**
+   * 已接受且当前可用的候选（只读视图，不修改 RIB）：
+   * 静态路径合法、全路径当前连通、学习邻居会话仍活动。
+   * 按选路比较器排序，供事件键选路与诊断使用。
+   */
+  availableRankedCandidates(destination: string): RankedCandidate[] {
+    const out: RankedCandidate[] = [];
+    for (const cand of this.rib.values()) {
+      if (cand.destination !== destination) continue;
+      const s = this.neighbors.get(cand.learnedFrom);
+      if (!s || !s.active) continue;
+      const fullPath = [...cand.path, this.id];
+      if (!isAcceptablePath(cand.path, cand.source, this.id)) continue;
+      if (!this.pathValidator(fullPath)) continue;
+      out.push({
+        ...cand,
+        fullPath,
+        totalCost: cand.announcedCost + cand.linkCost,
+      });
+    }
+    out.sort(compareRanked);
+    return out;
+  }
+
+  /**
+   * 事件键选路：在已接受且当前可用的最低总代价候选里稳定选出一条。
+   * 候选集合（而非枚举顺序）决定结果；代价更高的路径永不参与，
+   * 只有当全部等价最低代价候选失效后才会轮到它们。
+   */
+  private keyedSelection(
+    destination: string,
+    eventKey: string,
+  ): { fullPath: readonly string[] } | null {
+    if (this.owned.has(destination)) {
+      // 本域即拥有者：本地路由（代价 0、单域路径）唯一且最优。
+      return { fullPath: [this.id] };
+    }
+    const ranked = this.availableRankedCandidates(destination);
+    const picked = pickKeyedCandidate(eventKey, ranked);
+    return picked ? { fullPath: picked.fullPath } : null;
+  }
+
   /** 数据面：逐跳校验下一域与实际链路，返回完整转发轨迹或可定位断点 */
   forward(
     destination: string,
     routingTable: ReadonlyMap<string, RoutingDomain>,
     attempt = 0,
+    eventKey?: string,
   ): ForwardResult {
+    // 事件键模式：先稳定选出一条最低总代价路径，再沿该路径逐跳遍历并校验。
+    if (eventKey !== undefined) {
+      return this.forwardKeyed(destination, routingTable, attempt, eventKey);
+    }
     const trace: string[] = [this.id];
     const visited = new Set<string>([this.id]);
     let current = this;
@@ -1074,14 +1165,133 @@ export class RoutingDomain {
     }
   }
 
-  private traceForward(destination: string, trace: readonly string[], attempt: number): void {
+  /**
+   * 事件键选路的只读查询：返回本域为该事件键稳定选出的最低总代价路径
+   * （来源 -> ... -> 本域），无可用候选时返回 null。不记录转发轨迹。
+   */
+  keyedSelectedPath(destination: string, eventKey: string): readonly string[] | null {
+    const sel = this.keyedSelection(destination, eventKey);
+    return sel ? [...sel.fullPath] : null;
+  }
+
+  /**
+   * 事件键转发：从本域出发，沿「本次选定」的一条最低总代价路径逐跳前进，
+   * 每一跳都在该域重新做原有逐跳校验（拥有者交付、路径包含本域、
+   * 下一跳是活动邻居、无环）。中转域始终沿同一事件键的稳定选择前进，
+   * 因此同一组候选给出相同轨迹，且断开一条等价路径只重新分配原本走它的键。
+   */
+  private forwardKeyed(
+    destination: string,
+    routingTable: ReadonlyMap<string, RoutingDomain>,
+    attempt: number,
+    eventKey: string,
+  ): ForwardResult {
+    // 选路只发生一次（在本域）：得到唯一一条本次选定路径，之后沿它逐跳遍历。
+    const selection = this.keyedSelection(destination, eventKey);
+    if (!selection) {
+      this.traceForward(destination, [this.id], attempt, eventKey);
+      return {
+        ok: false,
+        breakDomain: this.id,
+        expectedNext: null,
+        reason: 'no-route',
+        trace: [this.id],
+        destination,
+      };
+    }
+    const path = selection.fullPath;
+    const trace: string[] = [this.id];
+    const visited = new Set<string>([this.id]);
+    let current = this;
+
+    for (;;) {
+      // 到达拥有该目的地的域：交付成功
+      if (current.owned.has(destination)) {
+        this.traceForward(destination, trace, attempt, eventKey);
+        return { ok: true, trace: [...trace], destination };
+      }
+      // 逐跳校验：本域必须位于本次选定路径上，且下一跳取自路径相邻段
+      const idx = path.indexOf(current.id);
+      if (idx <= 0) {
+        // idx===0：本域是来源却仍未到达拥有者；idx<0：路径不含本域
+        this.traceForward(destination, trace, attempt, eventKey);
+        return {
+          ok: false,
+          breakDomain: current.id,
+          expectedNext: null,
+          reason: 'path-mismatch',
+          trace: [...trace],
+          destination,
+        };
+      }
+      const nextHop = path[idx - 1];
+      const session = current.getNeighbor(nextHop);
+      if (!session) {
+        this.traceForward(destination, trace, attempt, eventKey);
+        return {
+          ok: false,
+          breakDomain: current.id,
+          expectedNext: nextHop,
+          reason: 'not-a-neighbor',
+          trace: [...trace],
+          destination,
+        };
+      }
+      if (!session.active) {
+        this.traceForward(destination, trace, attempt, eventKey);
+        return {
+          ok: false,
+          breakDomain: current.id,
+          expectedNext: nextHop,
+          reason: 'inactive-link',
+          trace: [...trace],
+          destination,
+        };
+      }
+      if (visited.has(nextHop)) {
+        this.traceForward(destination, trace, attempt, eventKey);
+        return {
+          ok: false,
+          breakDomain: current.id,
+          expectedNext: nextHop,
+          reason: 'loop-detected',
+          trace: [...trace],
+          destination,
+        };
+      }
+      const nextRouter = routingTable.get(nextHop);
+      if (!nextRouter) {
+        this.traceForward(destination, trace, attempt, eventKey);
+        return {
+          ok: false,
+          breakDomain: current.id,
+          expectedNext: nextHop,
+          reason: 'not-a-neighbor',
+          trace: [...trace],
+          destination,
+        };
+      }
+      visited.add(nextHop);
+      trace.push(nextHop);
+      current = nextRouter;
+    }
+  }
+
+  private traceForward(
+    destination: string,
+    trace: readonly string[],
+    attempt: number,
+    eventKey?: string,
+  ): void {
     trace.forEach((dom, idx) => {
+      const extra: Record<string, number | string | boolean> = { step: idx, attempt };
+      if (eventKey !== undefined) extra.eventKey = eventKey;
       this.trace.append({
         time: this.transport.now(),
         domain: dom,
         type: 'forward',
         destination,
-        extra: { step: idx, attempt },
+        extra,
       });
     });
   }

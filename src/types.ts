@@ -139,3 +139,14 @@ export type ForwardResult =
       trace: readonly string[];
       destination: string;
     };
+
+/**
+ * 事件键转发轨迹：同一次事件键转发在全部域上的 forward 事件合成一条轨迹。
+ * eventKey 为 undefined 时表示普通（未带事件键）转发。
+ */
+export interface KeyedForwardTrace {
+  readonly destination: string;
+  readonly eventKey: string | undefined;
+  readonly attempt: number;
+  readonly trace: readonly string[];
+}

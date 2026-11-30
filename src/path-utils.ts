@@ -78,3 +78,63 @@ export function assertNonNegativeIntCost(cost: number): void {
     throw new Error(`链路代价必须是非负整数，收到: ${String(cost)}`);
   }
 }
+
+/** FNV-1a 32 位字符串哈希：跨进程/跨平台稳定，不依赖运行时随机播种 */
+export function stableHash(input: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+
+/**
+ * 会合哈希（Rendezvous / Highest-Random-Weight）：
+ * 为事件键在候选集合中稳定挑出一个标识。
+ *
+ * - 结果只依赖「事件键 + 全部候选标识」的集合，与枚举顺序无关，
+ *   因此候选公告先后次序改变不会改变选路；
+ * - 最小扰动：某标识从集合中移除时，只有原本选中它的键会改选，
+ *   其余键仍选中原标识（无需重排列模哈希）。
+ */
+export function rendezvousPick(
+  eventKey: string,
+  candidateIds: readonly string[],
+): string | null {
+  let bestId: string | null = null;
+  let bestScore = -1;
+  for (const id of candidateIds) {
+    const score = stableHash(`${eventKey}\u0000${id}`);
+    if (score > bestScore || (score === bestScore && (bestId === null || id < bestId))) {
+      bestScore = score;
+      bestId = id;
+    }
+  }
+  return bestId;
+}
+
+/**
+ * 事件键选路：在「已接受且当前可用」的候选里，仅保留最低总代价者，
+ * 再用会合哈希稳定挑出一条。
+ *
+ * 高代价路径永远只在这批等价最低代价路径不可用时才会被考虑（由调用方
+ * 传入的可用候选决定），因此不会抢占等价路径的份额。
+ * 候选集合顺序不影响结果；候选减少时仅失效路径上的键被重新分配。
+ */
+export function pickKeyedCandidate(
+  eventKey: string,
+  ranked: readonly RankedCandidate[],
+): RankedCandidate | null {
+  if (ranked.length === 0) return null;
+  let minCost = Infinity;
+  for (const r of ranked) {
+    if (r.totalCost < minCost) minCost = r.totalCost;
+  }
+  const eligible = ranked.filter((r) => r.totalCost === minCost);
+  const ids = eligible.map((r) => r.fullPath.join('\u0000'));
+  const chosenId = rendezvousPick(eventKey, ids);
+  if (chosenId === null) return null;
+  const idx = ids.indexOf(chosenId);
+  return idx >= 0 ? eligible[idx] : null;
+}

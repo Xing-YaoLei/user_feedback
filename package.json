@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "test": "node --test tests/",
-    "demo": "node demo/ring-demo.ts"
+    "demo": "node demo/keyed-forward-demo.ts",
+    "demo:keyed": "node demo/keyed-forward-demo.ts"
   },
   "engines": {
     "node": ">=22.6.0"

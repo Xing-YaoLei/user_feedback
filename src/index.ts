@@ -27,6 +27,9 @@ export {
   isAcceptablePath,
   sameSelectedRoute,
   assertNonNegativeIntCost,
+  stableHash,
+  rendezvousPick,
+  pickKeyedCandidate,
 } from './path-utils.ts';
 export type { RankedCandidate } from './path-utils.ts';
 export {
@@ -47,4 +50,5 @@ export type {
   SelectedRoute,
   NeighborSession,
   ForwardResult,
+  KeyedForwardTrace,
 } from './types.ts';
