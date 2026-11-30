@@ -161,6 +161,10 @@ interface LeaseState {
   grant: LeaseGrant;
   creditedReturns: number;
   reportedConsumed: number;
+  /** Reported consumption per ledger seq, so a declared boundary can be checked. */
+  reportedBySeq: Map<number, number>;
+  /** Highest `consumedAtBoundary` any accepted return for this lease declared. */
+  maxClaimedConsumed: number;
   fullyReturned: boolean;
 }
 
@@ -358,6 +362,8 @@ export class Coordinator {
       grant: lease,
       creditedReturns: 0,
       reportedConsumed: 0,
+      reportedBySeq: new Map(),
+      maxClaimedConsumed: 0,
       fullyReturned: false,
     });
 
@@ -459,18 +465,41 @@ export class Coordinator {
 
     // Exactly-once accounting for returns.
     //
-    // The node declares its stop boundary (`consumedAtBoundary`) and the
-    // unconsumed slice it is handing back (`amount`).  Together with anything
-    // already returned, that must account for the whole lease: every unit is
-    // either consumed or returned, never both, never neither.  This refuses
-    // re-offering the same units under a fresh return id, and refuses a node
-    // that under-declares consumption to inflate the returned slice.
-    if (msg.consumedAtBoundary + msg.amount + state.creditedReturns !== lease.amount) {
+    // The node declares its stop boundary (`consumedAtBoundary`) and the slice
+    // it is handing back (`amount`).  Together with anything already credited,
+    // the lease must never account for more units than it granted:
+    //
+    //     consumedAtBoundary + amount + creditedReturns <= lease.amount
+    //
+    // A whole-remainder return closes the lease and this becomes equality; a
+    // partial return leaves slack for the part the node keeps spending.  Either
+    // way every unit is at most one of consumed or returned: re-offering an
+    // already-credited slice pushes the sum past the lease and is refused.
+    if (msg.consumedAtBoundary + msg.amount + state.creditedReturns > lease.amount) {
       return reject('exceeds_lease');
     }
-    // The boundary must not contradict consumption already reported.
-    if (state.reportedConsumed > msg.consumedAtBoundary) {
+    // The boundary must not contradict consumption already reported *at or
+    // before it*.  Consumption reported for later seqs (after the node kept
+    // spending) is legitimately absent from the boundary and is not counted.
+    let reportedWithinBoundary = 0;
+    for (const [seq, cost] of state.reportedBySeq) {
+      if (seq <= msg.frozenFromSeq) reportedWithinBoundary += cost;
+    }
+    if (reportedWithinBoundary > msg.consumedAtBoundary) {
       return reject('invalid_boundary');
+    }
+    // Consumers of the lease may be spread across several partial returns that
+    // are delivered out of order, so the declared stop boundary is not
+    // monotonic in *arrival* order.  Instead we compare against the highest
+    // boundary accepted so far: a later intent that declares *less* consumption
+    // than one already accepted would be re-opening units the node has
+    // acknowledged as spent, and — combined with the credits already taken —
+    // would push the lease past its granted amount.  Using the maximum (rather
+    // than the latest) boundary keeps legitimate reordered delivery valid while
+    // still fencing off that double-return.
+    const claimedBoundary = Math.max(state.maxClaimedConsumed, msg.consumedAtBoundary);
+    if (claimedBoundary + msg.amount + state.creditedReturns > lease.amount) {
+      return reject('exceeds_lease');
     }
     // The boundary must be consistent with the ledger position it names: the
     // node cannot claim fewer ledger entries than it already reported.
@@ -485,6 +514,7 @@ export class Coordinator {
     }
 
     state.creditedReturns += msg.amount;
+    state.maxClaimedConsumed = Math.max(state.maxClaimedConsumed, msg.consumedAtBoundary);
     if (state.creditedReturns === lease.amount) state.fullyReturned = true;
     window.globalReserved -= msg.amount;
     window.tenantReserved.set(lease.tenantId, tenantReservedNow - msg.amount);
@@ -605,6 +635,7 @@ export class Coordinator {
       return { status: 'lease_exhausted', windowIndex: lease.windowIndex };
     }
     state.reportedConsumed += entry.cost;
+    state.reportedBySeq.set(entry.seq, (state.reportedBySeq.get(entry.seq) ?? 0) + entry.cost);
     const window = this.windowFor(lease.windowIndex);
     window.globalConsumed += entry.cost;
     window.tenantConsumed.set(

@@ -45,6 +45,7 @@ export type {
   BorrowOutcome,
   CoordinatorClient,
   DurableReturn,
+  ArchivedLease,
 } from './node.ts';
 
 export { DirectClient, SimulatedClient } from './client.ts';

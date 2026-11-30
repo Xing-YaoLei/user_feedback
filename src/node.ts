@@ -33,8 +33,9 @@
  * `prepareReturn` runs in the same synchronous step as `tryAdmit`, so no
  * admission can interleave.  At that instant it:
  *
- *   1. records `frozenFromSeq` (the ledger length at the boundary),
- *   2. sets local remaining to zero so the frozen units become inadmissible,
+ *   1. records the ledger length as `frozenFromSeq` (the stop boundary),
+ *   2. deducts the offered amount from the local spendable balance so those
+ *      units become inadmissible immediately,
  *   3. persists the exact intent (surviving `reboot`) for replay.
  *
  * Everything with `seq <= frozenFromSeq` was consumed; the returned amount is
@@ -43,6 +44,16 @@
  * spend.  The persisted intent is what makes a return "trustworthy" after a
  * crash: a successor generation replays it verbatim, and the coordinator
  * recognises the lease generation it names.
+ *
+ * Partial returns
+ * ---------------
+ * `prepareReturn(id)` with no amount keeps the original behaviour: it freezes
+ * the whole spendable remainder and the lease can no longer admit.  Passing an
+ * `amount` (or calling `preparePartialReturn`/`returnAmount`) freezes only that
+ * slice, leaving the rest locally spendable.  A node that borrowed 10 and spent
+ * 3 can hand back 4 and keep admitting from the remaining 3.  Each prepared
+ * intent is durable and named by the generation that holds the lease; repeated
+ * deliveries and reboots are handled by the coordinator's per-id idempotence.
  */
 
 import { insideConservativeInterval } from './clock.ts';
@@ -114,14 +125,29 @@ export interface CoordinatorClient {
 
 interface LeaseTracker {
   grant: LeaseGrant;
-  /** Amount still admissible locally (frozen part already subtracted). */
+  /** Amount still admissible locally (any offered slice already subtracted). */
   localRemaining: number;
-  /** Ledger length at the moment the remainder was frozen, or null. */
-  frozenFromSeq: number | null;
+  /**
+   * Ledger length at the moment the *whole* remainder was frozen, or null.
+   * A partial return leaves this null: only the offered slice is frozen, and
+   * the rest stays spendable.
+   */
+  closedFromSeq: number | null;
+  /**
+   * Sum of every return amount prepared against this lease, whether or not it
+   * has been confirmed yet.  Together with `localRemaining` it yields the
+   * amount consumed so far:
+   *
+   *     consumed = grant.amount - localRemaining - offeredTotal
+   *
+   * Freezing moves units from `localRemaining` to `offeredTotal`, so it does
+   * not change `consumed`; only admissions do.
+   */
+  offeredTotal: number;
   consumedSeqs: number[];
-  /** True after an accepted confirmation. */
+  /** True after an accepted confirmation of the whole-remainder close-out. */
   returnConfirmed: boolean;
-  /** Amount the coordinator confirmed crediting. */
+  /** Amount the coordinator confirmed crediting back (across all intents). */
   confirmedCredit: number;
 }
 
@@ -129,6 +155,23 @@ export interface DurableReturn {
   intent: ReturnIntent;
   accepted: boolean;
   credited: number;
+}
+
+/**
+ * A snapshot of what a generation's lease was doing when it was abandoned.
+ * Retained across `reboot` so late accounting can still be reconciled: the
+ * generation's ledger holds the admissions, and this record holds the offered
+ * (returned) and still-spendable slices that the ledger alone cannot show.
+ */
+export interface ArchivedLease {
+  generation: number;
+  leaseId: string;
+  amount: number;
+  consumed: number;
+  offered: number;
+  spendable: number;
+  /** Amount the coordinator has confirmed crediting back for this lease. */
+  confirmedCredit: number;
 }
 
 export class QuotaNode {
@@ -145,6 +188,8 @@ export class QuotaNode {
   private readonly pastLedgers = new Map<number, AdmissionRecord[]>();
   /** Return intents that survive a reboot until confirmed accepted. */
   private readonly durableReturns = new Map<string, DurableReturn>();
+  /** Lease accounting snapshots of retired generations, keyed by generation. */
+  private readonly pastLeases = new Map<number, ArchivedLease>();
   private msgSeq = 0;
   private rebootCount = 0;
 
@@ -182,9 +227,18 @@ export class QuotaNode {
     return this.current?.localRemaining ?? 0;
   }
 
-  /** True once the remainder of the current lease was frozen for return. */
+  /**
+   * True once the *whole* remainder of the current lease was frozen (legacy
+   * full-remainder return).  A partial return does not set this: the untouched
+   * slice stays admissible.
+   */
   isFrozen(): boolean {
-    return this.current !== null && this.current.frozenFromSeq !== null;
+    return this.current !== null && this.current.closedFromSeq !== null;
+  }
+
+  /** True when the current lease can still admit locally. */
+  canAdmit(): boolean {
+    return this.current !== null && this.current.closedFromSeq === null && this.current.localRemaining > 0;
   }
 
   ledgerLength(): number {
@@ -228,6 +282,39 @@ export class QuotaNode {
       .map((record) => record.intent);
   }
 
+  /** Lease accounting snapshots of retired generations (oldest first). */
+  archivedLeases(): ArchivedLease[] {
+    return [...this.pastLeases.values()].sort((a, b) => a.generation - b.generation);
+  }
+
+  /**
+   * Reconcile this node's own record of a lease: how much it granted, spent,
+   * offered back, and (for a live lease) can still spend.  Works for a live
+   * lease and for a retired generation, so a lease whose confirmation was
+   * still in flight when the node restarted can still be checked.
+   */
+  accountingOf(leaseId: string): ArchivedLease | null {
+    const tracker = this.current;
+    if (tracker && tracker.grant.leaseId === leaseId) {
+      const granted = tracker.grant.amount;
+      const offered = tracker.offeredTotal;
+      const spendable = tracker.localRemaining;
+      return {
+        generation: this.generationValue,
+        leaseId,
+        amount: granted,
+        consumed: granted - offered - spendable,
+        offered,
+        spendable,
+        confirmedCredit: tracker.confirmedCredit,
+      };
+    }
+    for (const archived of this.pastLeases.values()) {
+      if (archived.leaseId === leaseId) return archived;
+    }
+    return null;
+  }
+
   nextMessageId(kind: string): string {
     this.msgSeq += 1;
     return `${this.nodeId}-g${this.generationValue}-${kind}-${this.msgSeq}`;
@@ -243,6 +330,17 @@ export class QuotaNode {
   reboot(): number {
     if (this.ledger.length > 0) {
       this.pastLedgers.set(this.generationValue, this.ledger);
+    }
+    if (this.current) {
+      this.pastLeases.set(this.generationValue, {
+        generation: this.generationValue,
+        leaseId: this.current.grant.leaseId,
+        amount: this.current.grant.amount,
+        consumed: this.current.grant.amount - this.current.localRemaining - this.current.offeredTotal,
+        offered: this.current.offeredTotal,
+        spendable: this.current.localRemaining,
+        confirmedCredit: this.current.confirmedCredit,
+      });
     }
     this.generationValue += 1;
     this.rebootCount += 1;
@@ -325,7 +423,8 @@ export class QuotaNode {
     this.current = {
       grant: lease,
       localRemaining: lease.amount,
-      frozenFromSeq: null,
+      closedFromSeq: null,
+      offeredTotal: 0,
       consumedSeqs: [],
       returnConfirmed: false,
       confirmedCredit: 0,
@@ -345,7 +444,7 @@ export class QuotaNode {
       return { ok: false, reason: 'invalid_cost', remaining: tracker?.localRemaining ?? 0 };
     }
     if (!tracker) return { ok: false, reason: 'no_lease', remaining: 0 };
-    if (tracker.frozenFromSeq !== null) {
+    if (tracker.closedFromSeq !== null) {
       return { ok: false, reason: 'return_frozen', remaining: tracker.localRemaining };
     }
 
@@ -379,17 +478,41 @@ export class QuotaNode {
   }
 
   /**
-   * Freeze the unconsumed remainder of the current lease and build the return
-   * intent.  Synchronous with `tryAdmit`, so no admission can slip in between.
+   * Freeze part (or all) of the current lease's spendable balance and build
+   * the return intent.  Synchronous with `tryAdmit`, so no admission can slip
+   * in between.
    *
-   * Returns null when there is nothing returnable or no currently usable lease.
-   * The intent is persisted immediately and survives `reboot`.
+   * With no `amount` this keeps the original behaviour: it offers the whole
+   * spendable remainder and closes the lease to further admission.  With an
+   * explicit positive `amount` it offers only that slice; the remainder of the
+   * lease stays locally spendable.  The intent is persisted immediately and
+   * survives `reboot`.
+   *
+   * Returns null when there is nothing returnable, no currently usable lease,
+   * the lease is already closed, or the requested amount is not a positive
+   * integer no greater than the local balance.
    */
-  prepareReturn(returnId: string, opts: { at?: number } = {}): ReturnIntent | null {
+  prepareReturn(
+    returnId: string,
+    opts: { at?: number; amount?: number } = {},
+  ): ReturnIntent | null {
+    // Idempotent by return id: a repeated call returns the already-persisted
+    // intent instead of freezing a second slice, so a retrying caller cannot
+    // offer the same units twice.
+    const existing = this.durableReturns.get(returnId);
+    if (existing) return existing.intent;
+
     const tracker = this.current;
     if (!tracker) return null;
-    if (tracker.frozenFromSeq !== null) return null;
+    if (tracker.closedFromSeq !== null) return null;
     if (tracker.localRemaining <= 0) return null;
+
+    const requested = opts.amount;
+    if (requested !== undefined) {
+      if (!isPositiveInteger(requested) || requested > tracker.localRemaining) return null;
+    }
+    const amount = requested ?? tracker.localRemaining;
+    if (!isPositiveInteger(amount)) return null;
 
     const reading = opts.at ?? this.clock.now();
     const grant = tracker.grant;
@@ -399,11 +522,15 @@ export class QuotaNode {
       return null;
     }
 
-    const amount = tracker.localRemaining;
+    const closesLease = amount === tracker.localRemaining;
     const frozenFromSeq = this.ledger.length;
-    const consumedAtBoundary = tracker.grant.amount - amount;
-    tracker.localRemaining = 0;
-    tracker.frozenFromSeq = frozenFromSeq;
+    // `localRemaining` already excludes every previously offered slice, so the
+    // boundary consumption is simply what has been taken from the lease.
+    const consumedAtBoundary = grant.amount - tracker.localRemaining - tracker.offeredTotal;
+
+    tracker.localRemaining -= amount;
+    tracker.offeredTotal += amount;
+    if (closesLease) tracker.closedFromSeq = frozenFromSeq;
 
     const intent: ReturnIntent = {
       type: 'return.intent',
@@ -420,15 +547,53 @@ export class QuotaNode {
     return intent;
   }
 
+  /** Freeze and return an explicit slice, leaving the rest spendable. */
+  preparePartialReturn(
+    returnId: string,
+    amount: number,
+    opts: { at?: number } = {},
+  ): ReturnIntent | null {
+    return this.prepareReturn(returnId, { at: opts.at, amount });
+  }
+
+  /** How much of the current lease is still spendable locally. */
+  spendableRemaining(): number {
+    return this.current?.localRemaining ?? 0;
+  }
+
+  /**
+   * Total amount of the current lease already consumed (whether reported or
+   * not) and already prepared for return.  `consumed + spendable + offered`
+   * always equals the lease amount.
+   */
+  leaseAccounting(): { granted: number; consumed: number; offered: number; spendable: number } | null {
+    const tracker = this.current;
+    if (!tracker) return null;
+    const granted = tracker.grant.amount;
+    const offered = tracker.offeredTotal;
+    const spendable = tracker.localRemaining;
+    return { granted, consumed: granted - offered - spendable, offered, spendable };
+  }
+
   /** Prepare (if needed) and send the frozen remainder. */
   async returnRemainder(
     client: CoordinatorClient,
     returnId: string,
-    opts: { at?: number } = {},
+    opts: { at?: number; amount?: number } = {},
   ): Promise<ReturnConfirm | null> {
     const intent = this.prepareReturn(returnId, opts);
     if (!intent) return null;
     return this.submitReturn(client, intent);
+  }
+
+  /** Prepare a partial slice and send it in one call. */
+  async returnAmount(
+    client: CoordinatorClient,
+    returnId: string,
+    amount: number,
+    opts: { at?: number } = {},
+  ): Promise<ReturnConfirm | null> {
+    return this.returnRemainder(client, returnId, { at: opts.at, amount });
   }
 
   /** Submit an already-prepared intent.  Retries must reuse the same intent/id. */
@@ -456,18 +621,31 @@ export class QuotaNode {
    * durable record, not the live lease, so a confirmation that arrives after a
    * reboot is still recorded.  Accepted confirms never add quota back locally:
    * the units were removed at freeze time.
+   *
+   * Duplicated deliveries of the same confirmation are idempotent: only the
+   * first accepted confirmation for a return id contributes to the lease's
+   * `confirmedCredit`.
    */
   applyReturnConfirm(confirm: ReturnConfirm): void {
     const record = this.durableReturns.get(confirm.returnId);
     if (!record) return;
     if (confirm.leaseId !== record.intent.leaseId) return;
     if (!confirm.accepted) return;
+    if (record.accepted) return;
     record.accepted = true;
     record.credited = confirm.credited;
     const tracker = this.current;
     if (tracker && tracker.grant.leaseId === confirm.leaseId) {
       tracker.returnConfirmed = true;
-      tracker.confirmedCredit = confirm.credited;
+      tracker.confirmedCredit += confirm.credited;
+      return;
+    }
+    // The live lease is gone (the node rebooted): reflect the credit in the
+    // archived snapshot so accounting of the retired generation stays true.
+    for (const archived of this.pastLeases.values()) {
+      if (archived.leaseId === confirm.leaseId) {
+        archived.confirmedCredit += confirm.credited;
+      }
     }
   }
 

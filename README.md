@@ -19,6 +19,7 @@ there is no build step and no third-party dependency.
 ```bash
 npm test          # all assertions, including the transfer scenario
 npm run demo      # the reproducible transfer scenario, human-readable
+npm run demo:partial   # partial returns: return 4 of 10, keep spending 3
 ```
 
 Requires Node **≥ 22.6** (type stripping). Verified on Node 26.8.
@@ -76,17 +77,45 @@ const node = new QuotaNode({
 });
 const client = new DirectClient(coordinator);
 
-await node.borrow(client, 'req-1', 40);   // I/O
-node.tryAdmit(10);                        // synchronous, no I/O
-const intent = node.prepareReturn('ret-1'); // synchronous stop boundary
-await node.submitReturn(client, intent);  // retryable, idempotent
-node.reboot();                            // new generation
+await node.borrow(client, 'req-1', 10);       // I/O
+node.tryAdmit(3);                             // synchronous, no I/O; 7 left
+const partial = node.prepareReturn('ret-1', { amount: 4 }); // freeze 4, keep 3
+await node.submitReturn(client, partial);     // credited 4, retryable/idempotent
+node.tryAdmit(3);                             // still spendable
+const rest = node.prepareReturn('ret-2');     // no amount: whole remainder
+await node.submitReturn(client, rest);
+node.reboot();                                // new generation
 ```
 
 `tryAdmit` never touches the network, so local admission continues through
-coordinator outages. `prepareReturn` freezes the unconsumed remainder in the
-same synchronous step, and the frozen units become inadmissible immediately —
-so a unit can be either consumed or returned, never both.
+coordinator outages. `prepareReturn` deducts the offered amount from the local
+spendable balance in the same synchronous step, so an offered unit becomes
+inadmissible immediately and a unit can be either consumed or returned, never
+both.
+
+### Partial returns
+
+A node may hand back any positive slice of its still-spendable lease, not just
+the whole remainder. Borrowing 10 and admitting 3 leaves 7 spendable; the node
+can return 4 and keep admitting from the other 3:
+
+```ts
+node.prepareReturn('ret-1', { amount: 4 });  // or preparePartialReturn('ret-1', 4)
+await node.returnAmount(client, 'ret-2', 4); // prepare + send in one call
+```
+
+Calling `prepareReturn(id)` with no `amount` keeps the original behaviour: it
+offers the whole spendable remainder and closes the lease to further admission
+(`isFrozen()` becomes true). A partial return leaves the lease open
+(`isFrozen()` stays false) and `localRemaining()` reports the untouched slice.
+
+Every intent is still built at a synchronous stop boundary and persisted
+before it is sent, naming the lease generation that holds the lease. The
+coordinator credits each accepted intent exactly once, to both the global and
+the owning tenant budget, and its per-return-id idempotence makes duplicated
+deliveries and replays after a reboot harmless. `node.accountingOf(leaseId)`
+and `node.leaseAccounting()` reconcile granted vs. consumed vs. offered vs.
+spendable, for both a live lease and a generation abandoned by `reboot()`.
 
 ### Simulated network
 
@@ -157,8 +186,28 @@ with its window rather than carrying over.
 - A node may return only the part of a lease it did not consume. The return
   intent states the stop boundary (`frozenFromSeq`) and the amount consumed up to
   that boundary; the coordinator accepts only when
-  `consumedAtBoundary + amount + previouslyCreditedReturns === lease.amount`.
-  This makes each unit exactly once: consumed or returned.
+  `consumedAtBoundary + amount + previouslyCreditedReturns <= lease.amount`
+  (equality for a whole-remainder return). This makes each unit at most one of
+  consumed or returned.
+
+### Returns, partial or full
+
+A return may hand back any positive slice of the lease's still-spendable
+balance, or the whole remainder. In every case the coordinator checks
+
+```
+consumedAtBoundary + amount + previouslyCreditedReturns <= lease.amount
+```
+
+so each unit is at most one of consumed or returned. A whole-remainder return
+closes the lease and the sum is exact; a partial return leaves the rest of the
+lease free to keep admitting. The declared stop boundary must not contradict
+consumption already reported at or before that ledger position; against earlier
+returns the coordinator checks the highest boundary declared so far, so
+legitimate out-of-order delivery of several partial returns is accepted while a
+node still cannot re-open units it has already acknowledged as spent. Only the
+accepted return's own amount is credited, back to both the global budget and the
+owning tenant budget, once per return id.
 
 ### Idempotence and generations
 
@@ -223,5 +272,14 @@ failure. The suites are:
   (borrow/admit/return/reboot/partition) under lossy duplicated delivery,
   checking every window stays inside budget, every lease is fully accounted, and
   committed quota never exceeds its window/tenant limit.
+- `test/partial-return.test.ts` — partial returns: borrow 10 / spend 3 / return
+  4 / keep spending 3, whole-remainder compatibility, multiple partial returns,
+  re-offer refusal, a delayed duplicated partial return surviving a reboot
+  (credit once, exactly the offered amount), and a confirmation arriving after a
+  reboot still matching the durable intent.
+- `test/partial-return-fuzz.test.ts` — seeded schedules mixing partial returns,
+  full returns, reboots, and partitions over a lossy/duplicating network,
+  checking no budget overspend, no double credit, and non-negative lease
+  residue.
 
 All temporary data stays inside this workspace; no external service is used.
