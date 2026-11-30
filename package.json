@@ -1,0 +1,18 @@
+{
+  "name": "query-cost-admission",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Query cost admission for structured selection trees: exact upper-bound cost, fragment reuse accounting, and reviewable cost decomposition.",
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "engines": {
+    "node": ">=22.6.0"
+  },
+  "scripts": {
+    "start": "node src/cli.ts",
+    "test": "node --test --test-reporter=spec test/*.test.ts"
+  }
+}
