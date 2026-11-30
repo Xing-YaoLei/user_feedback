@@ -8,8 +8,11 @@
  *
  * 语义要点：
  *   - 同名字段 / 同名文件严格按出现顺序交付。
+ *   - Content-Type 为 multipart/mixed 的 part 是嵌套容器：其正文按内层 boundary
+ *     再解析一层，内层文件（与内层字段）按出现顺序以外层字段名交付；内层流
+ *     与底层读取受同一套背压与限额约束，销毁内层文件流后跳到下一文件/字段。
  *   - 仅完整的分隔行（\r\n--boundary 后跟 CRLF / "--" / 传输填充）结束一个 part；
- *     文件内容中类似 boundary 的字节前缀原样保留。
+ *     文件内容中类似 boundary 的字节前缀原样保留；内外层边界允许有重叠前缀。
  *   - 分隔行、头部、多字节字符可以跨任意输入块。
  *   - 前言 / 尾声被忽略，但仍计入总正文字节量。
  *   - 后端取消当前文件消费（destroy 其 stream）时，解析器以常量内存有界地丢弃
@@ -353,6 +356,40 @@ function missingDelimiter(): MultipartError {
   );
 }
 
+function firstBoundaryMissing(): MultipartError {
+  return new MultipartError(
+    'MISSING_DELIMITER',
+    'byte stream ended before any boundary delimiter',
+  );
+}
+
+/** 丢弃 sink：前言 / 尾声 / 嵌套容器尾声的字节被忽略（读入时已计入总量）。 */
+const DISCARD: (chunk: Uint8Array) => void = () => {};
+
+/**
+ * 若头部声明该 part 是 multipart/mixed 嵌套容器，返回其 boundary 参数；
+ * 否则返回 null。声明了 multipart/mixed 但 boundary 缺失或非法时报错。
+ */
+function mixedBoundaryOf(headers: PartHeaders): string | null {
+  const contentType = headers['content-type'];
+  if (!contentType) return null;
+  const parsed = parseContentDisposition(contentType);
+  if (!parsed || parsed.type !== 'multipart/mixed') return null;
+  const boundary = parsed.params['boundary'];
+  if (
+    boundary === undefined ||
+    boundary.length === 0 ||
+    boundary.length > 200 ||
+    /[\r\n]/.test(boundary)
+  ) {
+    throw new MultipartError(
+      'BAD_BOUNDARY',
+      'multipart/mixed part is missing a valid boundary parameter',
+    );
+  }
+  return boundary;
+}
+
 type QueueItem =
   | { type: 'part'; part: Part }
   | { type: 'error'; error: unknown }
@@ -365,11 +402,30 @@ interface DelimiterMark {
   length: number;
 }
 
+/**
+ * 一层 multipart 的分隔符模式。
+ * delim 为搜索模式（正文扫描带 \r\n 前缀；每层首个分隔行不带前缀），
+ * boundary 为 "--boundary"。
+ */
+interface DelimSpec {
+  delim: Uint8Array;
+  boundary: Uint8Array;
+}
+
+/** 一次正文扫描的结果：命中哪个分隔符模式、是否为结束分隔行。 */
+interface BodyEnd {
+  spec: DelimSpec;
+  final: boolean;
+}
+
 export class MultipartParser implements AsyncIterable<Part> {
   private limits: MultipartLimits;
   private reader: ByteReader;
   private boundary: Uint8Array; // "--boundary"
   private delim: Uint8Array; // "\r\n--boundary"
+  private topSpec: DelimSpec; // 外层正文分隔符
+  private topBare: DelimSpec; // 外层首个分隔符（无 \r\n 前缀）
+  private partCount = 0;
   private queue: QueueItem[] = [];
   private queueWaiter: (() => void) | null = null;
   private spaceWaiter: (() => void) | null = null;
@@ -388,6 +444,8 @@ export class MultipartParser implements AsyncIterable<Part> {
     this.limits = { ...DEFAULT_LIMITS, ...(limits ?? {}) };
     this.boundary = utf8Encoder.encode(`--${boundary}`);
     this.delim = utf8Encoder.encode(`\r\n--${boundary}`);
+    this.topSpec = { delim: this.delim, boundary: this.boundary };
+    this.topBare = { delim: this.boundary, boundary: this.boundary };
     this.reader = new ByteReader(source, this.limits, () => this.cancelledFlag);
   }
 
@@ -463,54 +521,11 @@ export class MultipartParser implements AsyncIterable<Part> {
 
   private async run(): Promise<void> {
     try {
-      const first = await this.scanToFirstBoundary();
-      if (first !== 'final') {
-        let partCount = 0;
+      const first = await this.scanToDelimiter([this.topBare], DISCARD, firstBoundaryMissing);
+      if (!first.final) {
         let final = false;
         while (!final) {
-          partCount += 1;
-          if (partCount > this.limits.maxParts) {
-            throw new MultipartError(
-              'LIMIT_PARTS',
-              `part count exceeds ${this.limits.maxParts}`,
-            );
-          }
-          const headers = await this.readHeaders();
-          const disposition = parseContentDisposition(headers['content-disposition']);
-          if (
-            !disposition ||
-            disposition.type !== 'form-data' ||
-            disposition.params['name'] === undefined
-          ) {
-            throw new MultipartError(
-              'BAD_DISPOSITION',
-              'part is missing a valid Content-Disposition: form-data header with a name parameter',
-            );
-          }
-          const name = disposition.params['name'];
-          const filename = disposition.params['filename'];
-          if (filename === undefined) {
-            const result = await this.readFieldBody();
-            final = result.final;
-            await this.enqueue({
-              type: 'part',
-              part: { type: 'field', name, value: result.value, headers },
-            });
-          } else {
-            const stream = new FilePartStream();
-            this.currentFile = stream;
-            const part: FilePart = {
-              type: 'file',
-              name,
-              filename,
-              contentType: headers['content-type'] ?? null,
-              headers,
-              stream,
-            };
-            await this.enqueue({ type: 'part', part });
-            final = await this.feedFileBody(stream);
-            this.currentFile = null;
-          }
+          final = (await this.parsePart([this.topSpec], null)).final;
         }
       }
       await this.drainEpilogue();
@@ -521,6 +536,100 @@ export class MultipartParser implements AsyncIterable<Part> {
       if (file) file.fail(err instanceof Error ? err : new Error(String(err)));
       await this.enqueue({ type: 'error', error: err });
     }
+  }
+
+  /**
+   * 处理当前位置（分隔行已消费）的一个 part。
+   * specs[0] 为本层正文分隔符，其余为外层（祖先）分隔符——嵌套容器的正文
+   * 可能被外层分隔行直接终止。返回结束本 part 的分隔符信息。
+   * nameOverride 非空表示这是嵌套容器内的 part，以外层字段名交付。
+   */
+  private async parsePart(specs: DelimSpec[], nameOverride: string | null): Promise<BodyEnd> {
+    this.partCount += 1;
+    if (this.partCount > this.limits.maxParts) {
+      throw new MultipartError(
+        'LIMIT_PARTS',
+        `part count exceeds ${this.limits.maxParts}`,
+      );
+    }
+    const headers = await this.readHeaders();
+    const disposition = parseContentDisposition(headers['content-disposition']);
+    let name: string;
+    let filename: string | undefined;
+    if (nameOverride === null) {
+      if (
+        !disposition ||
+        disposition.type !== 'form-data' ||
+        disposition.params['name'] === undefined
+      ) {
+        throw new MultipartError(
+          'BAD_DISPOSITION',
+          'part is missing a valid Content-Disposition: form-data header with a name parameter',
+        );
+      }
+      name = disposition.params['name'];
+      filename = disposition.params['filename'];
+    } else {
+      // 嵌套容器内：字段名继承外层 part，文件名取自内层 disposition（若有）。
+      name = nameOverride;
+      filename = disposition?.params['filename'];
+    }
+    const mixed = mixedBoundaryOf(headers);
+    if (mixed !== null) {
+      return await this.feedMixed(mixed, name, specs);
+    }
+    if (filename === undefined) {
+      const result = await this.readFieldBody(specs);
+      await this.enqueue({
+        type: 'part',
+        part: { type: 'field', name, value: result.value, headers },
+      });
+      return result.end;
+    }
+    const stream = new FilePartStream();
+    this.currentFile = stream;
+    const part: FilePart = {
+      type: 'file',
+      name,
+      filename,
+      contentType: headers['content-type'] ?? null,
+      headers,
+      stream,
+    };
+    await this.enqueue({ type: 'part', part });
+    const end = await this.feedFileBody(stream, specs);
+    this.currentFile = null;
+    return end;
+  }
+
+  /**
+   * 解析 multipart/mixed 嵌套容器：内层 part 按出现顺序以外层字段名交付。
+   * 容器由内层结束分隔行（随后跳过内层尾声）或任意外层分隔行终止；
+   * 返回终止容器的外层分隔符信息。
+   */
+  private async feedMixed(
+    innerBoundary: string,
+    name: string,
+    specs: DelimSpec[],
+  ): Promise<BodyEnd> {
+    const boundary = utf8Encoder.encode(`--${innerBoundary}`);
+    const innerBare: DelimSpec = { delim: boundary, boundary };
+    const innerSpec: DelimSpec = {
+      delim: utf8Encoder.encode(`\r\n--${innerBoundary}`),
+      boundary,
+    };
+    // 首个内层分隔行；也可能直接遇到外层分隔行（空容器 / 只有前言）。
+    const first = await this.scanToDelimiter([innerBare, ...specs], DISCARD, missingDelimiter);
+    if (first.spec !== innerBare) return first;
+    if (!first.final) {
+      for (;;) {
+        const end = await this.parsePart([innerSpec, ...specs], name);
+        if (end.spec !== innerSpec) return end; // 容器被外层分隔行终止
+        if (end.final) break;
+      }
+    }
+    // 内层尾声：忽略内容直到外层分隔行（字节仍计入总量与缓冲限额）。
+    return await this.scanToDelimiter(specs, DISCARD, missingDelimiter);
   }
 
   // ---- 队列（驱动协程 -> 消费者，容量 1，提供反压） ----
@@ -572,9 +681,12 @@ export class MultipartParser implements AsyncIterable<Part> {
    * 判定缓冲中 off 处的 "--boundary" 是否为真正的分隔行。
    * 返回 null 表示只是内容中类似 boundary 的前缀。
    */
-  private async classifyDelimiter(off: number): Promise<DelimiterMark | null> {
+  private async classifyDelimiter(
+    boundary: Uint8Array,
+    off: number,
+  ): Promise<DelimiterMark | null> {
     const r = this.reader;
-    const bLen = this.boundary.length;
+    const bLen = boundary.length;
     const p = off + bLen;
     if (!(await this.ensure(p + 1))) throw missingDelimiter();
     const b = r.byteAt(p);
@@ -609,61 +721,90 @@ export class MultipartParser implements AsyncIterable<Part> {
     return null;
   }
 
-  /** 跳过前言，定位首个分隔行；返回 'next'（还有 part）或 'final'（零个 part）。 */
-  private async scanToFirstBoundary(): Promise<'next' | 'final'> {
-    const r = this.reader;
-    const pat = this.boundary;
-    const hold = pat.length - 1;
-    for (;;) {
-      let idx = r.find(pat);
-      while (idx < 0) {
-        const drop = r.buffered - hold;
-        if (drop > 0) r.take(drop); // 前言：忽略，但字节已计入总量
-        if (!(await r.pump())) {
-          throw new MultipartError(
-            'MISSING_DELIMITER',
-            'byte stream ended before any boundary delimiter',
-          );
-        }
-        idx = r.find(pat);
+  /** 在已缓冲字节中找各分隔符模式的最早命中（同位置取模式更长者）。 */
+  private findEarliest(specs: DelimSpec[]): { idx: number; spec: DelimSpec } | null {
+    let best: { idx: number; spec: DelimSpec } | null = null;
+    for (const s of specs) {
+      const i = this.reader.find(s.delim);
+      if (i < 0) continue;
+      if (
+        best === null ||
+        i < best.idx ||
+        (i === best.idx && s.delim.length > best.spec.delim.length)
+      ) {
+        best = { idx: i, spec: s };
       }
-      const mark = await this.classifyDelimiter(idx);
-      if (mark === null) {
-        r.take(idx + 2); // 前言中的假 boundary，丢弃并继续
-        continue;
-      }
-      if (idx > 0) r.take(idx); // 丢弃前言
-      r.take(mark.length);
-      return mark.final ? 'final' : 'next';
     }
+    return best;
   }
 
   /**
-   * 扫描 part 正文，直到完整分隔行。正文经 sink 交付；
-   * 类似 boundary 的前缀原样交给 sink。返回是否为结束分隔行。
+   * 扫描字节流直到任一完整分隔行。分隔行之前的字节经 sink 交付；
+   * 类似 boundary 的前缀原样交给 sink。
+   *
+   * 多个模式（本层 + 外层边界）允许有重叠前缀：同一位置若较长模式还只是
+   * 不完整前缀，先补足字节再判定；同一位置多个模式完整命中时从长到短
+   * 依次判定，全部不匹配才按内容处理。
    */
-  private async scanBody(sink: (chunk: Uint8Array) => void | Promise<void>): Promise<boolean> {
+  private async scanToDelimiter(
+    specs: DelimSpec[],
+    sink: (chunk: Uint8Array) => void | Promise<void>,
+    onEof: () => MultipartError,
+  ): Promise<BodyEnd> {
     const r = this.reader;
-    const delim = this.delim;
-    const hold = delim.length - 1;
+    let hold = 0;
+    for (const s of specs) hold = Math.max(hold, s.delim.length - 1);
     for (;;) {
-      let idx = r.find(delim);
-      while (idx < 0) {
-        // 保留尾部 delim.length-1 个字节，等待可能的跨块分隔行前缀。
+      let hit = this.findEarliest(specs);
+      while (hit === null) {
+        // 保留尾部若干字节，等待可能的跨块分隔行前缀。
         const emit = r.buffered - hold;
         if (emit > 0) await sink(r.take(emit));
-        if (!(await r.pump())) throw missingDelimiter();
-        idx = r.find(delim);
+        if (!(await r.pump())) throw onEof();
+        hit = this.findEarliest(specs);
       }
-      const mark = await this.classifyDelimiter(idx + 2);
-      if (mark === null) {
-        // 假分隔行：\r\n 属于正文，原样保留，继续扫描。
+      const idx = hit.idx;
+      // 同一位置若有更长模式目前只是不完整前缀（跨块），先补足字节再重新判定，
+      // 避免把较长分隔行的开头误判为较短分隔行后的内容。
+      for (const s of specs) {
+        if (s.delim.length <= hit.spec.delim.length) continue;
+        const avail = r.buffered - idx;
+        if (avail >= s.delim.length) continue;
+        let isPrefix = true;
+        for (let i = 0; i < avail; i++) {
+          if (r.byteAt(idx + i) !== s.delim[i]) {
+            isPrefix = false;
+            break;
+          }
+        }
+        if (isPrefix) await this.ensure(idx + s.delim.length); // EOF 时按不匹配处理
+      }
+      // 收集该位置完整命中的模式，从长到短依次判定。
+      const candidates: DelimSpec[] = [];
+      for (const s of specs) {
+        if (r.find(s.delim) === idx) candidates.push(s);
+      }
+      candidates.sort((a, b) => b.delim.length - a.delim.length);
+      let mark: DelimiterMark | null = null;
+      let chosen: DelimSpec | null = null;
+      for (const s of candidates) {
+        mark = await this.classifyDelimiter(
+          s.boundary,
+          idx + (s.delim.length - s.boundary.length),
+        );
+        if (mark !== null) {
+          chosen = s;
+          break;
+        }
+      }
+      if (mark === null || chosen === null) {
+        // 假分隔行：模式前两个字节（\r\n 或 --）属于正文，原样保留，继续扫描。
         await sink(r.take(idx + 2));
         continue;
       }
       if (idx > 0) await sink(r.take(idx));
-      r.take(mark.length + 2); // 消费 "\r\n" + 分隔行
-      return mark.final;
+      r.take(chosen.delim.length - chosen.boundary.length + mark.length);
+      return { spec: chosen, final: mark.final };
     }
   }
 
@@ -693,19 +834,23 @@ export class MultipartParser implements AsyncIterable<Part> {
     }
   }
 
-  private async readFieldBody(): Promise<{ value: string; final: boolean }> {
+  private async readFieldBody(specs: DelimSpec[]): Promise<{ value: string; end: BodyEnd }> {
     const chunks: Uint8Array[] = [];
     let size = 0;
-    const final = await this.scanBody((chunk) => {
-      size += chunk.length;
-      if (size > this.limits.maxFieldBytes) {
-        throw new MultipartError(
-          'LIMIT_FIELD',
-          `field value exceeds ${this.limits.maxFieldBytes} bytes`,
-        );
-      }
-      chunks.push(chunk);
-    });
+    const end = await this.scanToDelimiter(
+      specs,
+      (chunk) => {
+        size += chunk.length;
+        if (size > this.limits.maxFieldBytes) {
+          throw new MultipartError(
+            'LIMIT_FIELD',
+            `field value exceeds ${this.limits.maxFieldBytes} bytes`,
+          );
+        }
+        chunks.push(chunk);
+      },
+      missingDelimiter,
+    );
     // 流式 UTF-8 解码：多字节字符可以跨任意输入块；非法序列整次失败。
     const decoder = new TextDecoder('utf-8', { fatal: true });
     let value = '';
@@ -715,24 +860,28 @@ export class MultipartParser implements AsyncIterable<Part> {
     } catch {
       throw new MultipartError('INVALID_UTF8', 'field value is not valid UTF-8');
     }
-    return { value, final: final };
+    return { value, end };
   }
 
-  private async feedFileBody(stream: FilePartStream): Promise<boolean> {
+  private async feedFileBody(stream: FilePartStream, specs: DelimSpec[]): Promise<BodyEnd> {
     let size = 0;
-    const final = await this.scanBody(async (chunk) => {
-      size += chunk.length;
-      if (size > this.limits.maxFileBytes) {
-        throw new MultipartError(
-          'LIMIT_FILE',
-          `file part exceeds ${this.limits.maxFileBytes} bytes`,
-        );
-      }
-      if (stream.cancelled || stream.ended) return; // 有界丢弃：常量内存，仅计量
-      if (!stream.feed(chunk)) await stream.waitForDemand();
-    });
+    const end = await this.scanToDelimiter(
+      specs,
+      async (chunk) => {
+        size += chunk.length;
+        if (size > this.limits.maxFileBytes) {
+          throw new MultipartError(
+            'LIMIT_FILE',
+            `file part exceeds ${this.limits.maxFileBytes} bytes`,
+          );
+        }
+        if (stream.cancelled || stream.ended) return; // 有界丢弃：常量内存，仅计量
+        if (!stream.feed(chunk)) await stream.waitForDemand();
+      },
+      missingDelimiter,
+    );
     stream.endOfFile();
-    return final;
+    return end;
   }
 
   /** 尾声：忽略内容但继续读取并计入总量，直到源结束。 */

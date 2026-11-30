@@ -574,3 +574,306 @@ test('文件 part 未消费也未取消就请求下一个 part 会报错', async
   assert.equal(p1.type, 'file');
   await assert.rejects(gen.next(), expectCode('UNCONSUMED_FILE'));
 });
+
+// ---------- 嵌套 multipart/mixed ----------
+
+test('multipart/mixed 容器：内层 part 以外层字段名按序输出，后续外层字段照常', async () => {
+  const OUTER = 'outer-boundary';
+  const INNER = 'inner-boundary';
+  const raw =
+    `--${OUTER}\r\n` +
+    'Content-Disposition: form-data; name="title"\r\n\r\n' +
+    'report\r\n' +
+    `--${OUTER}\r\n` +
+    'Content-Disposition: form-data; name="files"\r\n' +
+    `Content-Type: multipart/mixed; boundary=${INNER}\r\n\r\n` +
+    `--${INNER}\r\n` +
+    'Content-Disposition: form-data; name="files"; filename="a.txt"\r\n' +
+    'Content-Type: text/plain\r\n\r\n' +
+    'alpha\r\n' +
+    `--${INNER}\r\n` +
+    'Content-Disposition: form-data; name="note-in-mixed"\r\n\r\n' +
+    'inner-field\r\n' +
+    `--${INNER}\r\n` +
+    'Content-Disposition: form-data; name="files"; filename="b.txt"\r\n\r\n' +
+    'beta\r\n' +
+    `--${INNER}--\r\n` +
+    `--${OUTER}\r\n` +
+    'Content-Disposition: form-data; name="note"\r\n\r\n' +
+    'done\r\n' +
+    `--${OUTER}--\r\n`;
+  for (const size of [1, 3, 7, 64, 4096]) {
+    const parts = await collect(
+      new MultipartParser(OUTER, toStream(chunk(bytes(raw), size))),
+    );
+    assert.deepEqual(
+      parts.map((p) => p.type),
+      ['field', 'file', 'field', 'file', 'field'],
+      `chunk size ${size}`,
+    );
+    assert.deepEqual(
+      parts.map((p) => p.name),
+      ['title', 'files', 'files', 'files', 'note'],
+    );
+    assert.equal(parts[0].value, 'report');
+    assert.equal(parts[1].filename, 'a.txt');
+    assert.equal(parts[1].contentType, 'text/plain');
+    assert.equal(dec.decode(parts[1].data), 'alpha');
+    assert.equal(parts[2].value, 'inner-field');
+    assert.equal(parts[3].filename, 'b.txt');
+    assert.equal(dec.decode(parts[3].data), 'beta');
+    assert.equal(parts[4].value, 'done');
+  }
+});
+
+test('嵌套容器：外层边界是内层边界的前缀，分隔行跨块时文件字节原样送出', async () => {
+  const OUTER = 'mix';
+  const INNER = 'mix-inner'; // 外层边界是内层边界的前缀
+  const tricky =
+    `pre\r\n--${INNER}x\r\n` + // 假内层分隔行（垃圾后缀）
+    `mid\r\n--${OUTER}x\r\n` + // 假外层分隔行
+    `dash\r\n--${OUTER}-x\r\n` + // 单连字符，不是外层结束标记
+    `partial\r\n--${INNER.slice(0, 6)}\r\n` + // 不完整前缀
+    'end';
+  const raw =
+    `--${OUTER}\r\n` +
+    'Content-Disposition: form-data; name="files"\r\n' +
+    `Content-Type: multipart/mixed; boundary="${INNER}"\r\n\r\n` + // 带引号的 boundary
+    `--${INNER}\r\n` +
+    'Content-Disposition: form-data; name="files"; filename="t.bin"\r\n\r\n' +
+    `${tricky}\r\n` +
+    `--${INNER}--\r\n` +
+    `--${OUTER}\r\n` +
+    'Content-Disposition: form-data; name="after"\r\n\r\n' +
+    'ok\r\n' +
+    `--${OUTER}--\r\n`;
+  for (const size of [1, 2, 3, 5, 11]) {
+    const parts = await collect(
+      new MultipartParser(OUTER, toStream(chunk(bytes(raw), size))),
+    );
+    assert.equal(parts.length, 2, `chunk size ${size}`);
+    assert.equal(parts[0].name, 'files');
+    assert.equal(dec.decode(parts[0].data), tricky);
+    assert.equal(parts[1].value, 'ok');
+  }
+});
+
+test('嵌套容器：内层边界是外层边界的前缀，外层分隔行不被误读为内层', async () => {
+  const OUTER = 'nest-outer';
+  const INNER = 'nest'; // 内层边界是外层边界的前缀
+  const raw =
+    `--${OUTER}\r\n` +
+    'Content-Disposition: form-data; name="files"\r\n' +
+    `Content-Type: multipart/mixed; boundary=${INNER}\r\n\r\n` +
+    `--${INNER}\r\n` +
+    'Content-Disposition: form-data; name="files"; filename="1.bin"\r\n\r\n' +
+    'one\r\n' +
+    `--${INNER}\r\n` +
+    'Content-Disposition: form-data; name="files"; filename="2.bin"\r\n\r\n' +
+    'two\r\n' +
+    `--${INNER}--\r\n` +
+    `--${OUTER}\r\n` +
+    'Content-Disposition: form-data; name="tail"\r\n\r\n' +
+    'T\r\n' +
+    `--${OUTER}--\r\n`;
+  for (const size of [1, 4, 9]) {
+    const parts = await collect(
+      new MultipartParser(OUTER, toStream(chunk(bytes(raw), size))),
+    );
+    assert.deepEqual(
+      parts.map((p) => p.name),
+      ['files', 'files', 'tail'],
+      `chunk size ${size}`,
+    );
+    assert.equal(dec.decode(parts[0].data), 'one');
+    assert.equal(dec.decode(parts[1].data), 'two');
+    assert.equal(parts[2].value, 'T');
+  }
+});
+
+test('空 multipart/mixed 容器：不产生 part，后续外层字段照常解析', async () => {
+  const OUTER = 'empty-mixed-outer';
+  const INNER = 'empty-mixed-inner';
+  // 容器正文只有内层结束分隔行
+  const raw1 =
+    `--${OUTER}\r\n` +
+    'Content-Disposition: form-data; name="files"\r\n' +
+    `Content-Type: multipart/mixed; boundary=${INNER}\r\n\r\n` +
+    `--${INNER}--\r\n` +
+    `--${OUTER}\r\n` +
+    'Content-Disposition: form-data; name="a"\r\n\r\n' +
+    'v\r\n' +
+    `--${OUTER}--\r\n`;
+  // 容器正文完全为空（直接遇到外层分隔行）
+  const raw2 =
+    `--${OUTER}\r\n` +
+    'Content-Disposition: form-data; name="files"\r\n' +
+    `Content-Type: multipart/mixed; boundary=${INNER}\r\n\r\n` +
+    `\r\n--${OUTER}\r\n` +
+    'Content-Disposition: form-data; name="a"\r\n\r\n' +
+    'v\r\n' +
+    `--${OUTER}--\r\n`;
+  for (const raw of [raw1, raw2]) {
+    const parts = await collect(
+      new MultipartParser(OUTER, toStream(chunk(bytes(raw), 3))),
+    );
+    assert.deepEqual(
+      parts.map((p) => p.name),
+      ['a'],
+    );
+    assert.equal(parts[0].value, 'v');
+  }
+});
+
+test('multipart/mixed 缺少 boundary 参数导致整次失败', async () => {
+  const OUTER = 'mixed-no-boundary';
+  const raw =
+    `--${OUTER}\r\n` +
+    'Content-Disposition: form-data; name="files"\r\n' +
+    'Content-Type: multipart/mixed\r\n\r\n' +
+    'whatever\r\n' +
+    `--${OUTER}--\r\n`;
+  await assert.rejects(
+    collect(new MultipartParser(OUTER, toStream(chunk(bytes(raw), 4)))),
+    expectCode('BAD_BOUNDARY'),
+  );
+});
+
+test('嵌套容器：内层文件流变慢时底层读取受同一套背压约束', async () => {
+  const OUTER = 'nested-bp-outer';
+  const INNER = 'nested-bp-inner';
+  const fileContent = 'A'.repeat(64 * 1024);
+  const raw =
+    `--${OUTER}\r\n` +
+    'Content-Disposition: form-data; name="files"\r\n' +
+    `Content-Type: multipart/mixed; boundary=${INNER}\r\n\r\n` +
+    `--${INNER}\r\n` +
+    'Content-Disposition: form-data; name="files"; filename="big.bin"\r\n\r\n' +
+    `${fileContent}\r\n` +
+    `--${INNER}--\r\n` +
+    `--${OUTER}\r\n` +
+    'Content-Disposition: form-data; name="after"\r\n\r\n' +
+    'done\r\n' +
+    `--${OUTER}--\r\n`;
+  const chunks = chunk(bytes(raw), 1024);
+  let pulled = 0;
+  async function* counted(): AsyncGenerator<Uint8Array> {
+    for (const c of chunks) {
+      pulled += c.length;
+      yield c;
+    }
+  }
+  const parser = new MultipartParser(OUTER, counted());
+  const gen = parser[Symbol.asyncIterator]();
+  const p1 = (await gen.next()).value as Extract<Part, { type: 'file' }>;
+  assert.equal(p1.type, 'file');
+  assert.equal(p1.name, 'files');
+  await tick();
+  assert.ok(
+    pulled < 40 * 1024,
+    `消费者未读取内层文件时不应拉取整个文件（已拉取 ${pulled} 字节）`,
+  );
+  const data = await readAll(p1.stream);
+  assert.equal(dec.decode(data), fileContent);
+  const p2 = (await gen.next()).value as Extract<Part, { type: 'field' }>;
+  assert.equal(p2.value, 'done');
+  assert.ok((await gen.next()).done);
+  assert.equal(pulled, bytes(raw).length);
+});
+
+test('嵌套上传：首个内层文件中途销毁，剩余部分按序出现，丢弃字节计入请求限额', async () => {
+  const OUTER = 'nested-cancel-outer';
+  const INNER = 'nested-cancel-inner';
+  const file1 = 'A'.repeat(80 * 1024);
+  const file2 = 'second-inner-file-content';
+  const raw =
+    `--${OUTER}\r\n` +
+    'Content-Disposition: form-data; name="files"\r\n' +
+    `Content-Type: multipart/mixed; boundary=${INNER}\r\n\r\n` +
+    `--${INNER}\r\n` +
+    'Content-Disposition: form-data; name="files"; filename="f1.bin"\r\n\r\n' +
+    `${file1}\r\n` +
+    `--${INNER}\r\n` +
+    'Content-Disposition: form-data; name="files"; filename="f2.bin"\r\n\r\n' +
+    `${file2}\r\n` +
+    `--${INNER}--\r\n` +
+    `--${OUTER}\r\n` +
+    'Content-Disposition: form-data; name="note"\r\n\r\n' +
+    'after\r\n' +
+    `--${OUTER}--\r\n`;
+  const parser = new MultipartParser(OUTER, toStream(chunk(bytes(raw), 4096)));
+  const gen = parser[Symbol.asyncIterator]();
+
+  const p1 = (await gen.next()).value as Extract<Part, { type: 'file' }>;
+  assert.equal(p1.type, 'file');
+  assert.equal(p1.name, 'files');
+  assert.equal(p1.filename, 'f1.bin');
+  const it1 = p1.stream[Symbol.asyncIterator]();
+  const first = await it1.next();
+  assert.ok(!first.done);
+  p1.stream.destroy(); // 中途销毁首个内层文件：余下内容有界丢弃
+
+  // 跳到下一个内层文件
+  const p2 = (await gen.next()).value as Extract<Part, { type: 'file' }>;
+  assert.equal(p2.type, 'file');
+  assert.equal(p2.name, 'files');
+  assert.equal(p2.filename, 'f2.bin');
+  assert.equal(dec.decode(await readAll(p2.stream)), file2);
+
+  // 容器之后的外层字段照常解析
+  const p3 = (await gen.next()).value as Extract<Part, { type: 'field' }>;
+  assert.equal(p3.type, 'field');
+  assert.equal(p3.name, 'note');
+  assert.equal(p3.value, 'after');
+  assert.ok((await gen.next()).done);
+  // 被丢弃的内层文件字节仍计入总读取量
+  assert.equal(parser.bytesRead, bytes(raw).length);
+});
+
+test('嵌套上传：销毁内层文件后丢弃的字节仍计入总正文限额', async () => {
+  const OUTER = 'nested-total-outer';
+  const INNER = 'nested-total-inner';
+  const file1 = 'A'.repeat(200 * 1024);
+  const raw =
+    `--${OUTER}\r\n` +
+    'Content-Disposition: form-data; name="files"\r\n' +
+    `Content-Type: multipart/mixed; boundary=${INNER}\r\n\r\n` +
+    `--${INNER}\r\n` +
+    'Content-Disposition: form-data; name="files"; filename="big.bin"\r\n\r\n' +
+    `${file1}\r\n` +
+    `--${INNER}--\r\n` +
+    `--${OUTER}--\r\n`;
+  const parser = new MultipartParser(OUTER, toStream(chunk(bytes(raw), 4096)), {
+    maxTotalBytes: 100 * 1024,
+  });
+  const gen = parser[Symbol.asyncIterator]();
+  const p1 = (await gen.next()).value as Extract<Part, { type: 'file' }>;
+  const it1 = p1.stream[Symbol.asyncIterator]();
+  await it1.next();
+  p1.stream.destroy(); // 取消消费，余下内容被丢弃但仍计量
+  await assert.rejects(gen.next(), expectCode('LIMIT_TOTAL'));
+});
+
+test('嵌套上传：销毁内层文件后丢弃的字节仍计入单文件限额', async () => {
+  const OUTER = 'nested-file-limit-outer';
+  const INNER = 'nested-file-limit-inner';
+  const file1 = 'A'.repeat(200 * 1024);
+  const raw =
+    `--${OUTER}\r\n` +
+    'Content-Disposition: form-data; name="files"\r\n' +
+    `Content-Type: multipart/mixed; boundary=${INNER}\r\n\r\n` +
+    `--${INNER}\r\n` +
+    'Content-Disposition: form-data; name="files"; filename="big.bin"\r\n\r\n' +
+    `${file1}\r\n` +
+    `--${INNER}--\r\n` +
+    `--${OUTER}--\r\n`;
+  const parser = new MultipartParser(OUTER, toStream(chunk(bytes(raw), 4096)), {
+    maxFileBytes: 100 * 1024,
+  });
+  const gen = parser[Symbol.asyncIterator]();
+  const p1 = (await gen.next()).value as Extract<Part, { type: 'file' }>;
+  const it1 = p1.stream[Symbol.asyncIterator]();
+  await it1.next();
+  p1.stream.destroy();
+  await assert.rejects(gen.next(), expectCode('LIMIT_FILE'));
+});
