@@ -18,6 +18,8 @@ import { toNanoseconds, type TimeInput } from './time.ts';
 export interface DeadlineHandle {
   /** Caller-supplied RPC identifier; may be reused after the old one ends. */
   readonly rpcId: string;
+  /** Connection group this registration belongs to. */
+  readonly group: string;
   /** Registration order, assigned once per `register`; breaks deadline ties. */
   readonly seq: number;
   /** Opaque per-registration token, unique for the scheduler's lifetime. */
@@ -27,6 +29,7 @@ export interface DeadlineHandle {
 /** One registration that reached its deadline and was executed. */
 export interface ExpiryRecord {
   readonly rpcId: string;
+  readonly group: string;
   readonly seq: number;
   readonly generation: number;
   /** Deadline the callback was invoked for. */
@@ -46,6 +49,7 @@ export interface ExpiryRecord {
 /** The single terminal `cancel` of a registration. */
 export interface CancellationRecord {
   readonly rpcId: string;
+  readonly group: string;
   readonly seq: number;
   readonly generation: number;
   readonly cancelledAt: bigint;
@@ -56,6 +60,7 @@ export interface CancellationRecord {
 /** The single terminal timeout (fired callback that threw) of a registration. */
 export interface TimeoutRecord {
   readonly rpcId: string;
+  readonly group: string;
   readonly seq: number;
   readonly generation: number;
   readonly deadline: bigint;
@@ -87,6 +92,15 @@ export interface AccessCounts {
   readonly map: number;
 }
 
+/** Snapshot of the scheduler's group-level pause state. */
+export interface GroupState {
+  readonly group: string;
+  /** True iff the group is currently paused (all of its timers are frozen). */
+  readonly paused: boolean;
+  /** Registrations currently parked in this group (live, but not in the heap). */
+  readonly parkedCount: number;
+}
+
 export interface AdvanceResult {
   /** Clock after the advance. */
   readonly now: bigint;
@@ -108,6 +122,9 @@ export interface AdvanceResult {
 
 /** Synchronous deadline callback; it may cancel/reschedule/register freely. */
 export type DeadlineCallback = (handle: DeadlineHandle) => void;
+
+/** Connection group used when `register` is not given one explicitly. */
+export const DEFAULT_GROUP = 'default';
 
 // --------------------------------------------------------------- scheduler
 
@@ -144,6 +161,9 @@ export class DeadlineScheduler {
   private heap: Node[] = [];
   /** Number of dead nodes currently inside `heap`. */
   private deadInHeap = 0;
+
+  /** Connection groups whose timers are currently frozen. */
+  private readonly pausedGroups = new Set<string>();
 
   private heapAccesses = 0;
   private mapLookups = 0;
@@ -214,15 +234,127 @@ export class DeadlineScheduler {
     return this.timeoutLog.slice();
   }
 
-  /** Deadline of an active handle, or `undefined` for a stale handle. */
+  /**
+   * Deadline of an active handle, or `undefined` for a stale handle.  While the
+   * handle's group is paused this is the absolute deadline it would have had at
+   * pause time; the remaining time (which is what resume re-arms) is exposed by
+   * `remainingOf`.
+   */
   deadlineOf(handle: DeadlineHandle): bigint | undefined {
     const node = this.lookup(handle);
     return node?.deadline;
   }
 
+  /**
+   * Nanoseconds from the scheduler's current clock until the handle is due, or
+   * `undefined` for a stale handle.  For a paused registration this is the
+   * frozen remainder that `resumeGroup` will re-arm from.
+   */
+  remainingOf(handle: DeadlineHandle): bigint | undefined {
+    const node = this.lookup(handle);
+    if (node === undefined) {
+      return undefined;
+    }
+    if (node.parkedRemaining !== undefined) {
+      return node.parkedRemaining;
+    }
+    const remaining = node.deadline - this.clock;
+    return remaining < 0n ? 0n : remaining;
+  }
+
   /** True iff the handle still names an active registration. */
   isActive(handle: DeadlineHandle): boolean {
     return this.lookup(handle) !== undefined;
+  }
+
+  /** True iff `group` currently has all of its timers frozen. */
+  isGroupPaused(group: string): boolean {
+    return this.pausedGroups.has(group);
+  }
+
+  /** Number of live registrations parked in `group` (frozen, not in the index). */
+  parkedCount(group: string): number {
+    let count = 0;
+    for (const node of this.live.values()) {
+      if (node.group === group && node.parkedRemaining !== undefined) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  /** Pause state of one group. */
+  groupState(group: string): GroupState {
+    return Object.freeze({
+      group,
+      paused: this.pausedGroups.has(group),
+      parkedCount: this.parkedCount(group),
+    });
+  }
+
+  // --------------------------------------------------------- group pausing
+
+  /**
+   * Freeze every timer in `group`.  Each live registration in the group records
+   * its remaining nanoseconds measured from the scheduler's current clock and
+   * leaves the index, so it cannot fire while paused.  Other groups keep ticking
+   * normally.  Pausing an already-paused group is a no-op.  Returns the number
+   * of registrations parked by this call.
+   */
+  pauseGroup(group: string): number {
+    if (typeof group !== 'string' || group.length === 0) {
+      throw new TypeError('group must be a non-empty string');
+    }
+    if (this.pausedGroups.has(group)) {
+      return 0;
+    }
+    this.pausedGroups.add(group);
+    let parked = 0;
+    for (const node of this.live.values()) {
+      if (node.group !== group || node.parkedRemaining !== undefined) {
+        continue;
+      }
+      let remaining = node.deadline - this.clock;
+      if (remaining < 0n) {
+        remaining = 0n;
+      }
+      node.parkedRemaining = remaining;
+      parked++;
+    }
+    // Physically drop the parked nodes from the index; they stay live in the map.
+    this.rebuildIndex();
+    return parked;
+  }
+
+  /**
+   * Resume a paused `group`.  Every parked registration is re-armed from the
+   * resume moment with the remaining nanoseconds captured at pause (and any
+   * reschedules/re-registrations made while paused).  Registration sequence and
+   * generation are preserved, so ties at the same instant still fire in
+   * registration order and the old handles stay valid.  Resuming a group that
+   * is not paused is a no-op.  Returns the number of registrations re-armed.
+   */
+  resumeGroup(group: string): number {
+    if (typeof group !== 'string' || group.length === 0) {
+      throw new TypeError('group must be a non-empty string');
+    }
+    if (!this.pausedGroups.has(group)) {
+      return 0;
+    }
+    this.pausedGroups.delete(group);
+    let resumed = 0;
+    for (const node of this.live.values()) {
+      if (node.group !== group || node.parkedRemaining === undefined) {
+        continue;
+      }
+      node.deadline = this.clock + node.parkedRemaining;
+      node.parkedRemaining = undefined;
+      this.push(node); // it was never in the index while parked
+      resumed++;
+    }
+    this.maybeRebuild();
+    this.purgeDeadTop();
+    return resumed;
   }
 
   // ------------------------------------------------------------- mutation
@@ -232,12 +364,20 @@ export class DeadlineScheduler {
    * registration for the same id becomes stale immediately and can never fire.
    * A deadline at or before `now` is due on the next `advance`.
    */
-  register(rpcId: string, deadline: TimeInput, callback: DeadlineCallback): DeadlineHandle {
+  register(
+    rpcId: string,
+    deadline: TimeInput,
+    callback: DeadlineCallback,
+    group: string = DEFAULT_GROUP,
+  ): DeadlineHandle {
     if (typeof rpcId !== 'string' || rpcId.length === 0) {
       throw new TypeError('rpcId must be a non-empty string');
     }
     if (typeof callback !== 'function') {
       throw new TypeError('callback must be a function');
+    }
+    if (typeof group !== 'string' || group.length === 0) {
+      throw new TypeError('group must be a non-empty string');
     }
     const deadlineNs = toNanoseconds(deadline, 'deadline');
     const previous = this.mapGet(rpcId);
@@ -246,6 +386,7 @@ export class DeadlineScheduler {
     }
     const node: Node = {
       rpcId,
+      group,
       seq: this.nextSeq++,
       generation: this.nextGeneration++,
       deadline: deadlineNs,
@@ -253,7 +394,17 @@ export class DeadlineScheduler {
       dead: false,
     };
     this.mapSet(rpcId, node);
-    this.push(node);
+    if (this.pausedGroups.has(group)) {
+      // The group is frozen: park the registration with its remaining time,
+      // measured from the scheduler's current clock.  It re-enters the index
+      // only on resume, re-armed from that moment.
+      node.parkedRemaining = deadlineNs - this.clock;
+      if (node.parkedRemaining < 0n) {
+        node.parkedRemaining = 0n;
+      }
+    } else {
+      this.push(node);
+    }
     return freezeHandle(node);
   }
 
@@ -268,10 +419,22 @@ export class DeadlineScheduler {
     if (node === undefined) {
       return false;
     }
+    if (node.parkedRemaining !== undefined) {
+      // Parked (group paused): update the frozen remaining time in place, keeping
+      // the handle, generation, and sequence.  Nothing enters the index yet.
+      let remaining = deadlineNs - this.clock;
+      if (remaining < 0n) {
+        remaining = 0n;
+      }
+      node.parkedRemaining = remaining;
+      node.deadline = deadlineNs; // absolute deadline as requested at this clock
+      return true;
+    }
     node.dead = true;
     this.deadInHeap++;
     const replacement: Node = {
       rpcId: node.rpcId,
+      group: node.group,
       seq: node.seq,
       generation: node.generation,
       deadline: deadlineNs,
@@ -288,7 +451,8 @@ export class DeadlineScheduler {
   /**
    * Cancel one registration.  Only a live handle can be cancelled, so each
    * registration yields exactly one terminal outcome.  Returns `true` iff this
-   * call terminated the registration.
+   * call terminated the registration.  Cancelling a registration whose group is
+   * paused is allowed and completes the terminal outcome.
    */
   cancel(handle: DeadlineHandle): boolean {
     const node = this.lookup(handle);
@@ -296,11 +460,14 @@ export class DeadlineScheduler {
       return false;
     }
     this.mapDelete(node.rpcId);
-    node.dead = true;
-    this.deadInHeap++;
+    if (node.parkedRemaining === undefined) {
+      node.dead = true;
+      this.deadInHeap++;
+    }
     this.cancellationLog.push(
       Object.freeze({
         rpcId: node.rpcId,
+        group: node.group,
         seq: node.seq,
         generation: node.generation,
         cancelledAt: this.clock,
@@ -316,11 +483,14 @@ export class DeadlineScheduler {
   cancelAll(): number {
     let count = 0;
     for (const node of this.live.values()) {
-      node.dead = true;
-      this.deadInHeap++;
+      if (node.parkedRemaining === undefined) {
+        node.dead = true;
+        this.deadInHeap++;
+      }
       this.cancellationLog.push(
         Object.freeze({
           rpcId: node.rpcId,
+          group: node.group,
           seq: node.seq,
           generation: node.generation,
           cancelledAt: this.clock,
@@ -410,6 +580,7 @@ export class DeadlineScheduler {
 
         const expiry: ExpiryRecord = Object.freeze({
           rpcId: node.rpcId,
+          group: node.group,
           seq: node.seq,
           generation: node.generation,
           deadline: node.deadline,
@@ -425,6 +596,7 @@ export class DeadlineScheduler {
           this.timeoutLog.push(
             Object.freeze({
               rpcId: node.rpcId,
+              group: node.group,
               seq: node.seq,
               generation: node.generation,
               deadline: node.deadline,
@@ -483,7 +655,9 @@ export class DeadlineScheduler {
   /** Mark a live node dead (it must currently be in the heap). */
   private retire(node: Node): void {
     node.dead = true;
-    this.deadInHeap++;
+    if (node.parkedRemaining === undefined) {
+      this.deadInHeap++; // only nodes currently in the heap need reclamation
+    }
     this.maybeRebuild();
   }
 
@@ -557,17 +731,32 @@ export class DeadlineScheduler {
     if (this.deadInHeap <= this.live.size) {
       return;
     }
-    const liveNodes: Node[] = [];
+    this.rebuildIndex();
+  }
+
+  /**
+   * Rebuild the heap from the live map, retaining only nodes that are both live
+   * and not parked.  Used both by `maybeRebuild` (to reclaim dead nodes) and by
+   * `pauseGroup` (to evict parked nodes without a dead-node surge).
+   */
+  private rebuildIndex(): void {
+    const kept: Node[] = [];
+    let droppedDead = 0;
     for (const node of this.heap) {
       this.heapAccesses++;
-      if (!node.dead) {
-        liveNodes.push(node);
+      if (node.dead) {
+        droppedDead++;
+        continue;
       }
+      if (node.parkedRemaining !== undefined) {
+        continue; // parked nodes leave the index but are not "dead dropped"
+      }
+      kept.push(node);
     }
-    this.deadDropped += this.heap.length - liveNodes.length;
-    this.heap = liveNodes;
-    this.heapAccesses += liveNodes.length;
+    this.deadDropped += droppedDead;
+    this.heap = kept;
     this.deadInHeap = 0;
+    this.heapAccesses += kept.length;
     for (let i = (this.heap.length >> 1) - 1; i >= 0; i--) {
       this.siftDown(i);
     }
@@ -626,11 +815,18 @@ export class DeadlineScheduler {
 
 interface Node {
   readonly rpcId: string;
+  readonly group: string;
   readonly seq: number;
   readonly generation: number;
   deadline: bigint;
   readonly callback: DeadlineCallback;
   dead: boolean;
+  /**
+   * When defined, the node is parked because its group is paused: it is not in
+   * the heap and cannot fire.  The value is the remaining nanoseconds captured
+   * at pause (re-armed from the resume moment).
+   */
+  parkedRemaining?: bigint;
 }
 
 function lessThan(a: Node, b: Node): boolean {
@@ -641,5 +837,10 @@ function lessThan(a: Node, b: Node): boolean {
 }
 
 function freezeHandle(node: Node): DeadlineHandle {
-  return Object.freeze({ rpcId: node.rpcId, seq: node.seq, generation: node.generation });
+  return Object.freeze({
+    rpcId: node.rpcId,
+    group: node.group,
+    seq: node.seq,
+    generation: node.generation,
+  });
 }

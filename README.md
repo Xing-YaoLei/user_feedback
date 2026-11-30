@@ -43,12 +43,14 @@ scheduler.cancel(handle);                 // one terminal outcome
 const result = scheduler.advance({ target: 5_000_000n, maxCallbacks: 100 });
 ```
 
-### `register(rpcId, deadline, callback) → DeadlineHandle`
+### `register(rpcId, deadline, callback, group?) → DeadlineHandle`
 
 Registers a fresh generation for `rpcId`. Re-using an id immediately stales the
 previous generation: its handle becomes inert and its callback can never run.
 `deadline` is `bigint` nanoseconds (or a safe-integer `number`). A deadline at or
-before the current clock is due on the next `advance`.
+before the current clock is due on the next `advance`. `group` is an optional
+connection-group id (defaults to `DEFAULT_GROUP`); see
+[Connection groups](#connection-groups-register-group-pausegroup-resumegroup).
 
 ### `reschedule(handle, deadline) → boolean`
 
@@ -82,6 +84,45 @@ resume target of a previously budget-stopped advance) and runs due callbacks
 order, `hasMore`, `purged` (stale index nodes physically dropped), plus
 `activeCount`, `indexSize`, and per-advance `access` counts (`heap` and `map`).
 
+### Connection groups: `register(..., group?)`, `pauseGroup`, `resumeGroup`
+
+Each registration belongs to a **connection group** (the fourth `register`
+argument; it defaults to `DEFAULT_GROUP`). The group is reported on the handle
+and on every expiry / cancellation / timeout record, so callers can attribute
+timers to a connection.
+
+When a connection group is temporarily disabled, pause it rather than cancelling
+its timers. `pauseGroup(group)` freezes exactly that group while every other
+group keeps running:
+
+- At the pause, each live registration in the group stores its **remaining
+  nanoseconds** measured from the scheduler's current clock (`remainingOf`).
+  Registrations whose deadline already passed freeze at `0`.
+- Frozen registrations leave the heap index immediately, so they can never fire
+  and never perturb other groups' ordering or cost.
+- They stay **active** (handles remain valid) and may still be mutated while
+  paused: `cancel` produces its one terminal outcome, `reschedule` updates the
+  frozen remainder in place, and `register` with the same RPC id stales the old
+  handle and parks the new generation with *its own* remaining time (measured
+  from the scheduler's current clock at the call) and a fresh generation.
+
+`resumeGroup(group)` re-arms every parked registration from the **resume
+moment**: `deadline = now + frozenRemaining`. The registration sequence and
+generation are preserved, so callbacks due at the same instant after a resume
+still fire in original registration order, and old handles stay valid.
+
+```ts
+const handle = scheduler.register('rpc/7', 1_000n, cb, 'conn-42');
+
+scheduler.pauseGroup('conn-42');   // conn-42 frozen; others keep ticking
+// ... other groups advance, the clock moves ...
+scheduler.resumeGroup('conn-42');  // re-armed from this moment
+```
+
+`isGroupPaused(group)`, `parkedCount(group)`, and `groupState(group)` expose the
+current pause state. Pausing an already-paused group, or resuming a running one,
+is a no-op returning `0`.
+
 ### Observation
 
 | Method | Meaning |
@@ -91,8 +132,10 @@ order, `hasMore`, `purged` (stale index nodes physically dropped), plus
 | `indexSize()` | Nodes physically held by the heap |
 | `staleIndexCount()` | Dead nodes still in the heap (transient) |
 | `heapAccessCount()` / `mapAccessCount()` | Cumulative index accesses |
-| `expiries()` / `cancellations()` / `timeouts()` | Terminal records |
+| `expiries()` / `cancellations()` / `timeouts()` | Terminal records (each carries `group`) |
 | `deadlineOf(handle)` / `isActive(handle)` | Per-handle queries |
+| `remainingOf(handle)` | Nanoseconds until due (frozen remainder when parked) |
+| `isGroupPaused(group)` / `parkedCount(group)` / `groupState(group)` | Pause state |
 
 ## How the bounds are met
 
@@ -130,9 +173,18 @@ cannot be both cancelled and fired, nor fire twice.
   resumption, forward jumps and access-count bounds over 100 000 deadlines, plus
   the required interleaving (cancel the next item and re-register the same RPC id
   inside a callback; the old generation must not act for the new one).
+- `test/groups.test.ts` — connection-group guarantees: tagging and record
+  attribution, pausing one group while others keep firing, remaining-time
+  freeze/re-arm across pause and resume, cancelling/re-registering/rescheduling
+  a paused registration (new generation, stale old handle), tie order preserved
+  through resume, pausing from inside a callback, and the required interleaving
+  (pause another group mid-`advance`, cross its original deadlines, resume and
+  swap one id — old handle dead, every surviving callback fires exactly once at
+  its re-armed deadline).
 - `test/invariants.test.ts` — 25 seeded random interleavings of register /
-  reschedule / cancel / advance with in-callback mutations, asserting the
-  index-size bound, monotonic clock, unique terminal per generation, and that no
-  generation both fires and cancels.
+  reschedule / cancel / pause / resume / advance with in-callback mutations,
+  asserting the index-size bound, monotonic clock, unique terminal per
+  generation, group/parked-count consistency, and that no generation both fires
+  and cancels.
 
 All data is synthetic and local; no external services are contacted.

@@ -1,4 +1,5 @@
 export {
+  DEFAULT_GROUP,
   DeadlineScheduler,
   type AccessCounts,
   type AdvanceOptions,
@@ -7,6 +8,7 @@ export {
   type DeadlineCallback,
   type DeadlineHandle,
   type ExpiryRecord,
+  type GroupState,
   type SchedulerOptions,
   type TimeoutRecord,
 } from './scheduler.ts';

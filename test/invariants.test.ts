@@ -25,6 +25,9 @@ interface Trace {
   at: bigint;
 }
 
+/** Groups used by the invariant workload; one may pause at a time. */
+const GROUPS = ['g0', 'g1', 'g2'];
+
 describe('randomised invariants', () => {
   it('holds heap/terminal/index invariants under random interleavings', () => {
     for (let seed = 1; seed <= 25; seed++) {
@@ -43,9 +46,10 @@ describe('randomised invariants', () => {
 
       for (let step = 0; step < 400; step++) {
         const r = random();
-        if (r < 0.45) {
+        if (r < 0.42) {
           // register a possibly-reused id at a deadline near the clock
           const id = pick(rpcIds)!;
+          const group = pick(GROUPS)!;
           const deadline = clock + BigInt(Math.floor(random() * 50));
           const generationAtRegister = maxGeneration + 1;
           const handle = scheduler.register(id, deadline, (h) => {
@@ -60,19 +64,22 @@ describe('randomised invariants', () => {
               }
             }
             if (random() < 0.3) {
+              const reusedGroup = pick(GROUPS)!;
               const reused = scheduler.register(
                 h.rpcId,
                 scheduler.now() + BigInt(Math.floor(random() * 50)),
                 () => {},
+                reusedGroup,
               );
               live.set(reused.rpcId, reused);
               maxGeneration = Math.max(maxGeneration, reused.generation);
             }
-          });
+          }, group);
           maxGeneration = Math.max(maxGeneration, handle.generation);
           live.set(id, handle);
           assert.equal(handle.generation, generationAtRegister);
-        } else if (r < 0.62) {
+          assert.equal(handle.group, group);
+        } else if (r < 0.58) {
           const id = pick([...live.keys()]);
           if (id !== undefined) {
             const handle = live.get(id)!;
@@ -80,7 +87,7 @@ describe('randomised invariants', () => {
             const ok = scheduler.reschedule(handle, newDeadline);
             if (!ok) live.delete(id);
           }
-        } else if (r < 0.72) {
+        } else if (r < 0.68) {
           const id = pick([...live.keys()]);
           if (id !== undefined) {
             const handle = live.get(id)!;
@@ -89,6 +96,14 @@ describe('randomised invariants', () => {
               cancelledGenerations.add(handle.generation);
               live.delete(id);
             }
+          }
+        } else if (r < 0.78) {
+          // Pause or resume a group.
+          const group = pick(GROUPS)!;
+          if (scheduler.isGroupPaused(group)) {
+            scheduler.resumeGroup(group);
+          } else {
+            scheduler.pauseGroup(group);
           }
         } else {
           const target = clock + BigInt(Math.floor(random() * 60));
@@ -112,10 +127,35 @@ describe('randomised invariants', () => {
         }
 
         // ---- invariants after every step ----
+        const parked = GROUPS.reduce(
+          (sum, group) => sum + scheduler.parkedCount(group),
+          0,
+        );
+        // Paused registrations are still active, so the documented index bound
+        // (2 * activeCount + 2) must hold; parked nodes themselves never sit in
+        // the heap, so the index is in fact no larger than the unparked active
+        // count plus a bounded number of transient dead nodes.
         assert.ok(
           scheduler.indexSize() <= 2 * scheduler.activeCount() + 2,
-          `seed ${seed} step ${step}: index=${scheduler.indexSize()} active=${scheduler.activeCount()}`,
+          `seed ${seed} step ${step}: index=${scheduler.indexSize()} active=${scheduler.activeCount()} parked=${parked}`,
         );
+        assert.ok(parked <= scheduler.activeCount());
+        for (const group of GROUPS) {
+          // A paused group exposes all live members as parked.
+          let liveInGroup = 0;
+          for (const [id, handle] of live) {
+            if (handle.group === group && scheduler.isActive(handle)) liveInGroup++;
+          }
+          if (scheduler.isGroupPaused(group)) {
+            assert.equal(
+              scheduler.parkedCount(group),
+              liveInGroup,
+              `seed ${seed}: paused group ${group} has ${liveInGroup} live, ${scheduler.parkedCount(group)} parked`,
+            );
+          } else {
+            assert.equal(scheduler.parkedCount(group), 0);
+          }
+        }
         assert.ok(scheduler.now() >= clock, `seed ${seed}: clock regressed`);
         clock = scheduler.now();
       }

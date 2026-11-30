@@ -55,6 +55,18 @@ function main(): void {
     `records: ${scheduler.expiries().length} expiry, ${cancels.length} cancel, ` +
       `${timeouts.length} timeout`,
   );
+
+  // Freeze one connection group while the other keeps ticking, then resume it.
+  const grouped = new DeadlineScheduler({ now: 0n });
+  const groupLog: string[] = [];
+  grouped.register('conn-a/rpc', 20n, () => groupLog.push(`conn-a@${grouped.now()}`), 'conn-a');
+  grouped.register('conn-b/rpc', 30n, () => groupLog.push(`conn-b@${grouped.now()}`), 'conn-b');
+  grouped.register('conn-b/rpc2', 40n, () => groupLog.push(`conn-b2@${grouped.now()}`), 'conn-b');
+  grouped.pauseGroup('conn-b'); // freeze conn-b only
+  grouped.advance({ target: 25n });
+  grouped.resumeGroup('conn-b'); // re-armed from t=25: 25+30 and 25+40
+  grouped.advance({ target: 100n });
+  console.log(`groups fired: ${groupLog.join(', ')} (expected: conn-a@20, conn-b@55, conn-b2@65)`);
 }
 
 main();
