@@ -1,0 +1,10 @@
+{
+  "name": "pro189-journal",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Durable append-only journal with atomic ordered batches.",
+  "scripts": {
+    "test": "node --test test/"
+  }
+}
