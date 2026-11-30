@@ -9,12 +9,64 @@
  * - A `retract` cancels a set of add tokens that the originating replica had
  *   already observed when it performed the retraction.
  */
-import type { InterestId, OpId, SeqRange } from "./types.ts";
+import type { InterestId, OpId, SeqRange, SubscriptionId } from "./types.ts";
 
 export interface AddOp {
   readonly kind: "add";
   readonly id: OpId;
   readonly interest: InterestId;
+}
+
+/**
+ * Rebind a *subscription* (a stable business identity) to an interest topic.
+ *
+ * A subscription id never changes, but the topic it points at can be rebound
+ * concurrently in different regions. Bindings are a last-writer-wins register
+ * ordered by:
+ *
+ *   1. `revision` — a rebind issued after observing a newer binding must carry
+ *      a strictly higher revision (causal order is enforced locally), and
+ *   2. the originating replica identity — concurrent rebinds at the same
+ *      revision are decided deterministically by the stable replica id.
+ *
+ * The same `(revision, replicaId)` tie-break is used by incremental replay and
+ * by checkpoint import, so every view selects the same topic.
+ */
+export interface BindOp {
+  readonly kind: "bind";
+  readonly id: OpId;
+  readonly subscription: SubscriptionId;
+  readonly interest: InterestId;
+  readonly revision: number;
+}
+
+/** A subscription's currently selected topic, with its ordering evidence. */
+export interface BindingValue {
+  readonly subscription: SubscriptionId;
+  readonly interest: InterestId;
+  readonly revision: number;
+  readonly id: OpId;
+}
+
+/**
+ * Total order over bindings: higher revision wins, then the lexicographically
+ * greater (stable) replica id, then the greater sequence number as a
+ * deterministic last resort.
+ */
+export function compareBindings(a: BindingValue, b: BindingValue): number {
+  if (a.revision !== b.revision) return a.revision - b.revision;
+  if (a.id.replicaId !== b.id.replicaId) {
+    return a.id.replicaId < b.id.replicaId ? -1 : 1;
+  }
+  return a.id.seq - b.id.seq;
+}
+
+/** True when `candidate` should replace `current` (missing current loses). */
+export function bindingOutranks(
+  candidate: BindingValue,
+  current: BindingValue | undefined,
+): boolean {
+  return current === undefined || compareBindings(candidate, current) > 0;
 }
 
 export interface RetractOp {
@@ -28,7 +80,7 @@ export interface RetractOp {
   readonly targets: readonly OpId[];
 }
 
-export type Op = AddOp | RetractOp;
+export type Op = AddOp | BindOp | RetractOp;
 
 /**
  * Why an operation did (or did not) change local state.

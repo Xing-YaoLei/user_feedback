@@ -13,6 +13,16 @@ export type InterestId = string;
 export type ReplicaId = string;
 
 /**
+ * A subscription is identified by an opaque, immutable string id.
+ *
+ * Unlike an interest, the *identity* of a subscription is stable: the topic it
+ * points at may be rebound many times, in different regions, concurrently. A
+ * single view always resolves a subscription to exactly one topic (see
+ * `BindOp` and `Replica.topicOf`).
+ */
+export type SubscriptionId = string;
+
+/**
  * Globally unique identity of a single *add* operation.
  *
  * `(replicaId, seq)` is the identity; `seq` is the monotonically increasing

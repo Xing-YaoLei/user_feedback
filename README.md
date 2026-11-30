@@ -15,7 +15,9 @@ The merge is a CRDT with three algebraic guarantees:
 | Associative | Any grouping/ batching of merges yields the same result. |
 
 It also supports **causal summaries**, **minimal increments**, **tombstone
-reclamation**, **retirement**, and **checkpoint-based reintegration**.
+reclamation**, **retirement**, **checkpoint-based reintegration**, and
+**subscription rebinding** (a stable business subscription whose interest topic
+is rebound concurrently across regions, converging to one topic per view).
 
 ---
 
@@ -53,14 +55,17 @@ console.log(cluster.get("apac").interests()); // ["interest:carbon-credits"]
 
 - An interest has an **immutable string id** (`InterestId`).
 - A replica has an **immutable string id** (`ReplicaId`).
+- A subscription has an **immutable string id** (`SubscriptionId`); its
+  selected topic may be rebound (see below).
 - Every operation has an **immutable identity** `(replicaId, seq)`, where `seq`
   is the **monotonically increasing** per-replica sequence number assigned when
   the operation is accepted.
 
-Two operation kinds:
+Three operation kinds:
 
 ```ts
 interface AddOp     { kind: "add";     id: OpId; interest: InterestId }
+interface BindOp    { kind: "bind";    id: OpId; subscription: SubscriptionId; interest: InterestId; revision: number }
 interface RetractOp { kind: "retract"; id: OpId; targets: OpId[] }
 ```
 
@@ -79,8 +84,62 @@ algebraic guarantees follow:
 visible(I)  ⇔  ∃ token for I that no tombstone names
 ```
 
-### Causal summary
+### Subscriptions: stable identity, rebindable topic
 
+A business **subscription** (`SubscriptionId`) has an immutable identity, but
+the interest topic it points at can be rebound — concurrently, in different
+regions. Rebinding is a third operation kind:
+
+```ts
+interface BindOp {
+  kind: "bind";
+  id: OpId;
+  subscription: SubscriptionId; // stable identity
+  interest: InterestId;         // new topic
+  revision: number;             // ordering generation
+}
+```
+
+`Replica.bind(subscription, interest, revision?)` emits a `BindOp`. Without an
+explicit revision it uses one greater than the newest revision this replica has
+**observed** for that subscription, so a rebind issued after seeing a newer
+binding always carries a higher revision. An explicit revision that does not
+exceed the observed one is rejected (`bind` throws) — "later" cannot silently
+lose to "newer".
+
+Bindings are a last-writer-wins register ordered by:
+
+1. **revision** (higher wins), then
+2. the **stable replica id** (lexicographically greater wins) to break
+   same-revision ties from concurrent, disconnected rebinds, then
+3. the sequence number as a deterministic last resort.
+
+That single total order (`compareBindings` / `bindingOutranks`) is applied
+identically by local application, out-of-order incremental replay, and
+checkpoint import, so every view selects the same topic.
+
+A view therefore resolves each subscription to **exactly one** topic:
+
+```ts
+replica.bind("sub:42", "interest:east");
+replica.bind("sub:42", "interest:west"); // revision bumps; east is replaced
+replica.subscriptionTopics(); // ["interest:west"]
+replica.topicOf("sub:42");    // "interest:west"
+replica.selectedTopics();     // add-token topics ∪ one topic per subscription
+```
+
+Multiple subscriptions may independently select the **same** topic; that still
+counts once in `selectedTopics()`. A subscription never contributes two topics
+at once however often it is rebound. A topic stops being selected once its last
+referencing identity — an add token or a subscription — goes away.
+
+`Checkpoint` carries the resolved winning binding per subscription, and
+`Replica.fromCheckpoint` imports it through the same ordering, so a checkpoint
+and a full log replay always agree. Binding operations are retained in the log
+like retractions, so incremental sync can repair a peer that missed a rebind
+even when the locally selected topic did not change.
+
+### Causal summary
 `Replica.summary()` reports, per origin replica:
 
 - `contiguousThrough` — highest `n` such that **every** sequence `1..n` is
@@ -184,6 +243,14 @@ a checkpoint, not receive an increment.
    `retracted`).
 6. All regions **converge**; missing ranges are empty; retained per-token
    history is compact while a rejecting floor/dead-range remains.
+7. A **subscription** is rebound concurrently in two disconnected regions from
+   the same old topic to different new topics at the same revision; after
+   exchange both pick the replica-id tie-break winner. A lagging region is
+   retired, reclamation folds clean history, and it reintegrates from a
+   **checkpoint** under a new identity selecting the **same** new topic. The
+   old topic stays visible only while a second subscription still references
+   it, and disappears once that identity moves away. See
+   `test/rebind.test.ts`.
 
 ---
 
@@ -194,23 +261,26 @@ a checkpoint, not receive an increment.
 - **Ops**: `AddOp`, `RetractOp`, `Op`, `ApplyOutcome`, `ApplyStatus`.
 - **Summary**: `ReplicaSummary`, `SourceSummary`, `RetirementNotice`,
   `coverageOf`, `missingRanges`, `summaryCovers`.
-- **Replica**: `Replica` with `add`, `retract`, `retractTokens`, `apply`,
+- **Replica**: `Replica` with `add`, `retract`, `retractTokens`, `bind`, `apply`,
   `importIncrement`, `exportIncrement`, `planIncrement`, `interests`, `has`,
-  `summary`, `sourceSummary`, `missing`, `checkpoint`, `fromCheckpoint`,
-  `retireIdentity`, `reclaimTo`, `requiresCheckpoint`.
+  `subscriptionTopics`, `topicOf`, `bindingOf`, `subscriptions`,
+  `selectedTopics`, `selects`, `bindingCount`, `summary`, `sourceSummary`,
+  `missing`, `checkpoint`, `fromCheckpoint`, `retireIdentity`, `reclaimTo`,
+  `requiresCheckpoint`.
 - **Cluster**: `Cluster`/`createCluster` with `register`, `attach`, `stage`,
   `deliver`, `reorderMailbox`, `duplicateMailboxEntry`, `exchange`, `retire`,
   `reviveFromCheckpoint`, `collectGarbage`, `unsuppliableHistory`,
-  `needsCheckpoint`; plus `converged`.
-- **Adapter**: `MembershipAdapter`, `StaticMembership`, `reconcileMembership`,
-  `planSync`, `applyPlan`, `syncAndCollect`.
+  `needsCheckpoint`, `selectedTopicsOf`, `topicOf`; plus `converged` and
+  `selectedConverged`.
+- **Ops**: `AddOp`, `BindOp`, `BindingValue`, `RetractOp`, `Op`, `ApplyOutcome`,
+  `ApplyStatus`; binding order (`compareBindings`, `bindingOutranks`).
 
 ## Layout
 
 ```
 src/        library modules (types, ops, summary, replica, cluster, adapter)
-test/       Node test-runner suites (merge, faults, reclaim, crash, adapter,
-            safe-point, model, scenario, ...)
+test/       Node test-runner suites (merge, rebind, faults, reclaim, crash,
+            adapter, safe-point, model, scenario, ...)
 demo/       runnable narrative (demo/scenario.ts)
 ```
 
@@ -228,3 +298,8 @@ demo/       runnable narrative (demo/scenario.ts)
 - **Why a returning replica gets a new identity + checkpoint**: replaying an
   old identity's history through a reclaimed gap is unsafe; a checkpoint is a
   materialized snapshot that crosses the gap atomically.
+- **Why rebinding is a `(revision, replicaId)` total order**: concurrent
+  rebinds of one stable subscription must converge to one topic in every view.
+  Revision captures "issued after observing a newer binding"; the stable
+  replica id deterministically breaks same-revision ties, so arrival order and
+  checkpoint-vs-replay never change the outcome.

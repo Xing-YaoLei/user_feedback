@@ -31,8 +31,9 @@
  * compact causal summary still sufficient to reject stale additions. Retained
  * log entries below the acknowledged watermark are dropped at the same time.
  */
-import type { ApplyOutcome, AddOp, IncrementPlan, Op, RetractOp } from "./ops.ts";
-import type { InterestId, OpId, ReplicaId, SeqRange } from "./types.ts";
+import type { ApplyOutcome, AddOp, BindOp, BindingValue, IncrementPlan, Op, RetractOp } from "./ops.ts";
+import { bindingOutranks } from "./ops.ts";
+import type { InterestId, OpId, ReplicaId, SeqRange, SubscriptionId } from "./types.ts";
 import { compareOpId, opIdKey, normalizeRanges, rangesCover, unionRanges } from "./types.ts";import type { ReplicaSummary, SourceSummary } from "./summary.ts";
 import { coverageOf, makeSourceSummaries, missingRanges } from "./summary.ts";
 
@@ -81,6 +82,12 @@ export interface Checkpoint {
   readonly tokens: readonly { readonly id: OpId; readonly interest: InterestId }[];
   /** Per-origin ranges of add identities that are permanently dead. */
   readonly dead: readonly { readonly replicaId: ReplicaId; readonly ranges: readonly SeqRange[] }[];
+  /**
+   * Resolved subscription → topic bindings. Only the winning binding per
+   * subscription is needed: a checkpoint is materialized content, and the
+   * selected topic is what every view must agree on.
+   */
+  readonly bindings: readonly BindingValue[];
   readonly sources: readonly CheckpointSource[];
   readonly retirements: readonly { readonly replicaId: ReplicaId; readonly highWater: number }[];
 }
@@ -105,6 +112,8 @@ export class Replica {
   private readonly pendingRetractions = new Map<ReplicaId, Map<number, PendingRetraction>>();
   /** Highest seq accepted from an retired identity. */
   private readonly retired = new Map<ReplicaId, number>();
+  /** Per-subscription last-writer-wins binding register. */
+  private readonly bindings = new Map<SubscriptionId, BindingValue>();
 
   constructor(opts: ReplicaOptions) {
     if (!opts.replicaId) throw new Error("replicaId is required");
@@ -197,6 +206,35 @@ export class Replica {
   }
 
   /**
+   * Rebind the stable `subscription` identity to `interest`.
+   *
+   * Without an explicit `revision`, a causal rebind uses one greater than the
+   * newest revision this replica has *observed* for that subscription. A
+   * rebind issued after observing a newer binding therefore always carries a
+   * strictly higher revision. Callers may pass an explicit higher `revision`
+   * to force a later generation; passing one that does not exceed the observed
+   * revision is rejected so "later" cannot silently lose to "newer".
+   */
+  bind(subscription: SubscriptionId, interest: InterestId, revision?: number): BindOp {
+    const observed = this.bindings.get(subscription)?.revision ?? 0;
+    const nextRevision = revision ?? observed + 1;
+    if (nextRevision <= observed) {
+      throw new Error(
+        `revision ${nextRevision} for subscription ${subscription} must exceed observed ${observed}`,
+      );
+    }
+    const op: BindOp = {
+      kind: "bind",
+      id: { replicaId: this.replicaId, seq: this.takeSeq() },
+      subscription,
+      interest,
+      revision: nextRevision,
+    };
+    this.applyLocal(op);
+    return op;
+  }
+
+  /**
    * Retract every add token this replica has observed for `interest`.
    * Adds not yet observed are untouched, so concurrent adds survive.
    */
@@ -236,8 +274,11 @@ export class Replica {
   }
 
   private shouldRetain(op: Op, outcome: "applied" | "retracted" | "duplicate"): boolean {
-    // Retain retractions (needed to fold later) and effective adds. A dead add
-    // is never re-served, so it is not retained.
+    // Retain retractions (needed to fold later), bindings (a peer may still be
+    // missing the sequence even when the selected topic did not change here,
+    // and a same-revision tie may need this exact evidence), and effective
+    // adds. A dead add is never re-served, so it is not retained.
+    if (op.kind === "bind") return true;
     return outcome === "applied" || (op.kind === "retract" && outcome !== "duplicate");
   }
 
@@ -287,6 +328,21 @@ export class Replica {
       const key = opIdKey(op.id);
       if (this.tokens.has(key)) return "duplicate";
       this.tokens.set(key, { id: op.id, interest: op.interest });
+      return "applied";
+    }
+    if (op.kind === "bind") {
+      const current = this.bindings.get(op.subscription);
+      const candidate: BindingValue = {
+        subscription: op.subscription,
+        interest: op.interest,
+        revision: op.revision,
+        id: op.id,
+      };
+      if (!bindingOutranks(candidate, current)) return "duplicate";
+      // Record even when the selected topic is unchanged: the higher revision
+      // is evidence a later rebind must outrank, and peers may still need it to
+      // break a same-revision tie in our favour.
+      this.bindings.set(op.subscription, candidate);
       return "applied";
     }
     let changed = false;
@@ -393,6 +449,58 @@ export class Replica {
       if (t.interest === interest && !this.isDead(t.id)) return true;
     }
     return false;
+  }
+
+  /**
+   * Topics contributed by *subscriptions* alone: one per subscription, each
+   * resolving to that subscription's currently selected topic. A subscription
+   * can never contribute more than one topic in a view, no matter how many
+   * times or where it was rebound.
+   */
+  subscriptionTopics(): InterestId[] {
+    const out = new Set<InterestId>();
+    for (const b of this.bindings.values()) out.add(b.interest);
+    return [...out].sort();
+  }
+
+  /**
+   * Selected topic for a subscription, or `undefined` when never bound.
+   * Multiple subscriptions may select the same topic; that still counts once.
+   */
+  topicOf(subscription: SubscriptionId): InterestId | undefined {
+    return this.bindings.get(subscription)?.interest;
+  }
+
+  /** The winning binding record for a subscription (diagnostics). */
+  bindingOf(subscription: SubscriptionId): BindingValue | undefined {
+    return this.bindings.get(subscription);
+  }
+
+  /** Every subscription this view has a binding for, sorted. */
+  subscriptions(): SubscriptionId[] {
+    return [...this.bindings.keys()].sort();
+  }
+
+  /**
+   * Full selected view: add-token topics plus one resolved topic per
+   * subscription, deduplicated. This is "topics selected by this view".
+   */
+  selectedTopics(): InterestId[] {
+    const out = new Set<InterestId>(this.interests());
+    for (const b of this.bindings.values()) out.add(b.interest);
+    return [...out].sort();
+  }
+
+  /** True when `interest` is selected by a token or a subscription. */
+  selects(interest: InterestId): boolean {
+    if (this.has(interest)) return true;
+    for (const b of this.bindings.values()) if (b.interest === interest) return true;
+    return false;
+  }
+
+  /** Number of live bindings (one per bound subscription). */
+  bindingCount(): number {
+    return this.bindings.size;
   }
 
   /** Live (non-retracted) membership tokens. */
@@ -523,6 +631,12 @@ export class Replica {
       replicaId: this.replicaId,
       nextSeq: this.nextSeq,
       tokens: [...this.tokens.values()].map((t) => ({ id: t.id, interest: t.interest })),
+      bindings: [...this.bindings.values()].map((b) => ({
+        subscription: b.subscription,
+        interest: b.interest,
+        revision: b.revision,
+        id: b.id,
+      })),
       dead: Array.from(dead.entries()).map(([replicaId, ranges]) => ({
         replicaId,
         ranges: normalizeRanges(ranges),
@@ -558,6 +672,13 @@ export class Replica {
     }
     for (const d of checkpoint.dead) {
       replica.dead.set(d.replicaId, normalizeRanges(d.ranges));
+    }
+    // The checkpoint stores only the resolved winner per subscription. Import
+    // it through the same ordering used by incremental replay, so a checkpoint
+    // and a log replay always select the same topic.
+    for (const b of checkpoint.bindings ?? []) {
+      const current = replica.bindings.get(b.subscription);
+      if (bindingOutranks(b, current)) replica.bindings.set(b.subscription, { ...b });
     }
     for (const s of checkpoint.sources) {
       replica.sources.set(s.replicaId, {

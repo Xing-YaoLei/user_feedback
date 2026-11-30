@@ -13,7 +13,7 @@
 import { Replica } from "./replica.ts";
 import type { Checkpoint, ReclaimResult } from "./replica.ts";
 import type { Op } from "./ops.ts";
-import type { ReplicaId, SeqRange } from "./types.ts";
+import type { InterestId, ReplicaId, SeqRange, SubscriptionId } from "./types.ts";
 import { rangesCover } from "./types.ts";
 import type { ReplicaSummary } from "./summary.ts";
 import { coverageOf } from "./summary.ts";
@@ -284,6 +284,20 @@ export class Cluster {
   }
 
   /**
+   * Topics selected by a replica's view: explicit add-token topics plus the
+   * single resolved topic of every subscription binding. A subscription can
+   * contribute at most one topic here however often it was rebound.
+   */
+  selectedTopicsOf(replicaId: ReplicaId): InterestId[] {
+    return this.get(replicaId).selectedTopics();
+  }
+
+  /** Topic a replica's view selects for a subscription (undefined if unbound). */
+  topicOf(replicaId: ReplicaId, subscription: SubscriptionId): InterestId | undefined {
+    return this.get(replicaId).topicOf(subscription);
+  }
+
+  /**
    * True when a plain increment from `from` would leave `to` unable to catch
    * up, because `to` is behind a reclaimed floor. The caller must bootstrap
    * `to` from a checkpoint instead.
@@ -328,4 +342,18 @@ export function converged(roster: readonly ReplicaId[], replicas: Cluster): bool
   if (ids.length === 0) return true;
   const first = replicas.get(ids[0]).interests().join("\u0000");
   return ids.every((id) => replicas.get(id).interests().join("\u0000") === first);
+}
+
+/**
+ * Convenience: do every listed replica's *selected* views agree, including
+ * subscription bindings (not just add tokens)?
+ */
+export function selectedConverged(
+  roster: readonly ReplicaId[],
+  replicas: Cluster,
+): boolean {
+  const ids = roster.filter((id) => replicas.isActive(id));
+  if (ids.length === 0) return true;
+  const first = replicas.get(ids[0]).selectedTopics().join("\u0000");
+  return ids.every((id) => replicas.get(id).selectedTopics().join("\u0000") === first);
 }

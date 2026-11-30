@@ -181,4 +181,72 @@ for (const id of [EU, US, APAC]) {
 void usAdd2;
 void apacAdd2;
 
+heading("7. Two disconnected regions rebind one subscription; a laggard reintegrates");
+const SUBSCRIPTION = "subscription:analyst-42";
+const OTHER_SUBSCRIPTION = "subscription:analyst-43";
+const TOPIC_OLD = "interest:legacy";
+const TOPIC_EAST = "interest:east";
+const TOPIC_WEST = "interest:west";
+
+// A fresh cluster keeps this narrative independent of the token scenario.
+const rebound = new Cluster([EU, US, APAC]);
+rebound.get(EU).bind(SUBSCRIPTION, TOPIC_OLD);
+// A second subscription keeps the old topic alive by a distinct identity.
+rebound.get(EU).bind(OTHER_SUBSCRIPTION, TOPIC_OLD);
+rebound.exchange(EU, US);
+rebound.exchange(EU, APAC);
+console.log(`  all regions select: [${rebound.get(EU).selectedTopics().join(", ")}]`);
+
+// EU and US are partitioned and each rebinds the same subscription from the
+// same old topic to a *different* new topic, at the same revision.
+const eastBind = rebound.get(EU).bind(SUBSCRIPTION, TOPIC_EAST);
+const westBind = rebound.get(US).bind(SUBSCRIPTION, TOPIC_WEST);
+console.log(
+  `  concurrent rebinds: eu -> ${eastBind.interest} (rev ${eastBind.revision}), ` +
+    `us -> ${westBind.interest} (rev ${westBind.revision})`,
+);
+// They exchange operations; both converge on the replica-id tie-break winner.
+rebound.exchange(EU, US);
+const chosen = rebound.get(EU).topicOf(SUBSCRIPTION)!;
+console.log(`  after exchange both regions select ${chosen} for ${SUBSCRIPTION}`);
+assert.equal(rebound.get(US).topicOf(SUBSCRIPTION), chosen);
+assert.ok(rebound.get(EU).selects(TOPIC_OLD), "old topic still referenced by the other subscription");
+
+// APAC never saw the rebinds. Retire it so reclamation can fold clean history,
+// then translate the now-reclaimable log into compact dead ranges/floors.
+const apacHighWater = rebound.get(APAC).localHighWater();
+rebound.retire(APAC);
+const reGc = rebound.collectGarbage();
+console.log(
+  `  retired laggard apac (hw ${apacHighWater}); reclamation advanced: [${[
+    ...reGc.safe.entries(),
+  ]
+    .map(([k, v]) => `${k}=${v}`)
+    .join(", ")}]`,
+);
+assert.ok(reGc.safe.size >= 1, "reclamation advanced past the retired laggard");
+
+// APAC re-joins under a brand-new identity from a full checkpoint.
+const apac2 = rebound.reviveFromCheckpoint("apac2", EU);
+const apac2Topics = apac2.selectedTopics();
+console.log(`  apac2 from checkpoint selects: [${apac2Topics.join(", ")}]`);
+assert.equal(apac2.topicOf(SUBSCRIPTION), chosen, "checkpoint picks the same winner");
+assert.equal(apac2.topicOf(OTHER_SUBSCRIPTION), TOPIC_OLD, "checkpoint keeps the old topic's other reference");
+
+// Everyone, including the laggard, selects the same new topic.
+rebound.exchange(EU, US);
+rebound.exchange(EU, "apac2");
+rebound.exchange(US, "apac2");
+const views = [EU, US, "apac2"].map((id) => rebound.selectedTopicsOf(id).join(","));
+assert.equal(new Set(views).size, 1, "all three views agree");
+assert.deepEqual(rebound.selectedTopicsOf("apac2"), [TOPIC_OLD, chosen].sort(), "old topic visible only via the other identity");
+
+// Once the last other identity moves away, the old topic disappears.
+rebound.get(EU).bind(OTHER_SUBSCRIPTION, TOPIC_EAST);
+rebound.exchange(EU, US);
+rebound.exchange(EU, "apac2");
+rebound.exchange(US, "apac2");
+assert.ok(!rebound.get("apac2").selects(TOPIC_OLD), "old topic vanishes with its last reference");
+console.log(`  apac2 after the last other identity moves: [${rebound.selectedTopicsOf("apac2").join(", ")}]`);
+
 console.log("\nAll demonstrations passed.");
