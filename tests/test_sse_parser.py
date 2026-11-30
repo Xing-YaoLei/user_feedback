@@ -84,6 +84,17 @@ class TestChunkedParsing(unittest.TestCase):
         msgs = p.feed("id: 5\nevent: t\ndata: a\ndata: b\n\n")
         self.assertEqual(msgs[0].raw, "id: 5\nevent: t\ndata: a\ndata: b")
 
+    def test_topic_field_parsed(self):
+        p = SSEParser()
+        msgs = p.feed("topic: device-alert\nid: a=1,b=0\ndata: x\n\n")
+        self.assertEqual(msgs[0].topic, "device-alert")
+        self.assertEqual(msgs[0].event_id, "a=1,b=0")
+
+    def test_topic_defaults_to_none_for_legacy_streams(self):
+        p = SSEParser()
+        msgs = p.feed("id: 1\ndata: x\n\n")
+        self.assertIsNone(msgs[0].topic)  # 旧的单主题流不携带 topic 行
+
 
 if __name__ == "__main__":
     unittest.main()

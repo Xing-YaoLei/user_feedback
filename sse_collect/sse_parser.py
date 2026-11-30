@@ -5,6 +5,7 @@
 - 多个 data: 字段以 \\n 拼接(多行 data);
 - 以 ":" 开头的行是注释,本服务把它当作心跳(heartbeat)上报;
 - retry: 字段即时生效,更新建议重连间隔;
+- topic: 字段解析为事件所属主题(多主题单流使用,单主题旧流不携带即为 None);
 - id: 含 NUL 字符时按规范忽略;
 - 连接结束时缓冲中未派发完的半个事件一律丢弃,等待重连后由对端重传。
 """
@@ -25,6 +26,7 @@ class SSEMessage:
     data: str = ""
     event_id: str | None = None
     retry: int | None = None
+    topic: str | None = None  # 多主题单流中的事件主题;旧的单主题流为 None
     raw: str = ""  # 原始报文文本(不含派发用的空行),用于原样持久化
 
 
@@ -43,6 +45,7 @@ class SSEParser:
         self._type = ""
         self._id: str | None = None
         self._retry: int | None = None
+        self._topic: str | None = None
         self._raw: list[str] = []
 
     def feed(self, text: str) -> list[SSEMessage]:
@@ -93,6 +96,8 @@ class SSEParser:
             self._data.append(value)
         elif name == "event":
             self._type = value
+        elif name == "topic":
+            self._topic = value
         elif name == "id":
             if "\x00" not in value:  # 规范:含 NUL 的 id 忽略
                 self._id = value
@@ -117,6 +122,7 @@ class SSEParser:
             data=data,
             event_id=self._id,
             retry=self._retry,
+            topic=self._topic,
             raw="\n".join(self._raw),
         )
         self._reset_event()
