@@ -18,6 +18,8 @@ class BrokerConfig:
 @dataclass
 class CollectorConfig:
     topic: str = "telemetry/+/up"
+    # 已生效的初始过滤器组；为空时回退为单元素 (topic,)
+    initial_topics: tuple[str, ...] = ()
     db_path: str = "data/telemetry.db"
     # 有界接收队列容量；满了以后新消息被过载丢弃并计数，绝不阻塞网络线程
     queue_max: int = 256

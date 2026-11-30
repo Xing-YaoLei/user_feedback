@@ -21,6 +21,9 @@ def main() -> None:
     ap.add_argument("--web-host", default="127.0.0.1")
     ap.add_argument("--web-port", type=int, default=8080)
     ap.add_argument("--topic", default="telemetry/+/up")
+    ap.add_argument("--topics", nargs="+", default=None,
+                    help="初始过滤器组（多个）；给定后覆盖 --topic，"
+                         "运行中可通过 POST /api/subscriptions 整体替换")
     args = ap.parse_args()
 
     logging.basicConfig(
@@ -28,9 +31,11 @@ def main() -> None:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
     storage = Storage(args.db)
+    initial_topics = tuple(args.topics) if args.topics else ()
     collector = Collector(
         BrokerConfig(host=args.host, port=args.port),
-        CollectorConfig(topic=args.topic, db_path=args.db,
+        CollectorConfig(topic=args.topic, initial_topics=initial_topics,
+                        db_path=args.db,
                         queue_max=args.queue_max,
                         inject_process_delay=args.slow_processing,
                         web_host=args.web_host, web_port=args.web_port),

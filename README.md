@@ -64,6 +64,37 @@ python3 -m venv .venv
 # 打开 http://127.0.0.1:8091 查看「过载事件」「序号缺口」
 ```
 
+### 运行中替换主题过滤器集合
+
+采集器启动时的过滤器来自 `--topic`（单条）或 `--topics a b c`（多条）；运行中
+可以把**整个过滤器集合**整体换成另一组，无需重启、无需断开连接：
+
+```bash
+# 读取当前已生效组 / 目标组 / 最近一次变更状态
+curl http://127.0.0.1:8080/api/subscriptions
+
+# 整体替换为一组新过滤器（新增项全部经 SUBACK 确认后才切换）
+curl -X POST http://127.0.0.1:8080/api/subscriptions \
+     -H 'Content-Type: application/json' \
+     -d '{"filters": ["telemetry/+/up", "telemetry/dev-A/up", "plant/+/up"]}'
+```
+
+切换语义（实现于 `mqtt_telemetry/subscriptions.py`，可脱离 paho 单独测试）：
+
+- 新增订阅**全部确认后**才启用新组，之后才撤销已移除的过滤器；
+- 切换完成前仍按已生效旧组接收消息，已经进入有界队列的消息继续由工作线程处理；
+- 任一新增订阅被 broker 拒绝 → 放弃本次切换，旧组继续工作，已获准但未生效的
+  新增订阅被撤销（避免只生效一半）；
+- 切换过程中断线 → 本次变更中止，重连后按**当前目标组**重新核对、重新发起；
+- 只有「当前连接代次 + 当前变更请求 + 当前未决报文 ID」的 `SUBACK` 才能推进
+  状态机；旧连接迟到的回执（哪怕报文 ID 相同）一律忽略。
+
+演示（纯本地可控适配器，不需要 broker）：
+
+```bash
+.venv/bin/python scripts/run_subscription_demo.py
+```
+
 ## 4. 报文协议与核心语义
 
 主题：`telemetry/<device_id>/up`，载荷 JSON：
@@ -90,13 +121,13 @@ python3 -m venv .venv
 ## 5. 架构与背压策略
 
 ```
-设备模拟器(s)  --QoS1-->  mosquitto(持久化)  --QoS1, 订阅 telemetry/+/up -->
-  paho 网络线程: 解析 -> 有界 Queue(默认256), 满则过载丢弃并落库
+设备模拟器(s)  --QoS1-->  mosquitto(持久化)  --QoS1, 订阅已生效过滤器组 -->
+  paho 网络线程: 按已生效组过滤 -> 解析 -> 有界 Queue(默认256), 满则过载丢弃并落库
                            |
   db-worker 线程: Storage.ingest() 单连接 + RLock + WAL，全部语义判定与落库
                            |
                     SQLite(data/telemetry.db)
-  http 线程(标准库): 排障面板 / 与 /api/state、/healthz
+  http 线程(标准库): 排障面板 / 与 /api/state、/api/subscriptions、/healthz
 ```
 
 有限缓冲策略的取舍：
@@ -109,22 +140,29 @@ python3 -m venv .venv
 ## 6. 排障面板
 
 `http://127.0.0.1:8080`（2 秒自动刷新）：连接状态/session_present、关键计数卡片、
-设备当前 boot 与最后序号、最近测量（原值与标准值并列、异常解释）、序号缺口、
-过载事件、运行事件流。程序化访问用 `GET /api/state`。
+订阅集合（已生效组/目标组/最近变更状态）、设备当前 boot 与最后序号、
+最近测量（原值与标准值并列、异常解释）、序号缺口、过载事件、运行事件流。
+程序化访问用 `GET /api/state`；订阅集合用 `GET/POST /api/subscriptions`。
 
 ## 7. 测试
 
 ```bash
-.venv/bin/python -m pytest          # 25 个测试，约 15s
+.venv/bin/python -m pytest          # 50 个测试（本机装 mosquitto 时）
 ```
 
 - `tests/test_protocol.py`：报文校验、主题规则、单位换算（无需 broker）；
 - `tests/test_storage.py`：身份去重、重启 seq 重用、retained 快照与转正、
   单位切换原值保留、时钟回拨、缺口、多异常叠加（无需 broker）；
+- `tests/test_subscriptions.py`：订阅切换状态机（可控适配器，无需 broker）：
+  新增全部确认才切换、被拒回退、断线重连核对、代次/报文 ID 复用与旧回执先到；
+- `tests/test_collector_subscriptions.py`：用可控 fake client 驱动 paho 回调，
+  验证接收侧按已生效组过滤、切换后新组生效、已入队消息继续处理；
 - `tests/test_integration.py`：每个用例启动**独立端口的真实 mosquitto**，
   验证重连前后记录身份一致（补投只增 `dup_count`）、重启 seq 重用识别、
-  真实链路上的单位转换、缺口统计、retained 快照、背压过载落库。
-  本机未装 mosquitto 时该文件自动 skip。
+  真实链路上的单位转换、缺口统计、retained 快照、背压过载落库；
+- `tests/test_subscription_integration.py`：真实链路上运行中替换过滤器集合，
+  新增话题开始入账、移除话题不再入账、新组生效前旧组持续可用。
+  本机未装 mosquitto 时后两个文件自动 skip。
 
 ## 8. 目录结构
 
@@ -134,13 +172,15 @@ mqtt_telemetry/
   config.py                   全部可调参数
   protocol.py                 报文解析、身份定义、单位换算
   storage.py                  SQLite 落库与全部语义状态机
-  collector.py                MQTT 采集、有界队列背压、工作线程
+  subscriptions.py            运行期过滤器集合切换状态机（不依赖 paho）
+  collector.py                MQTT 采集、有界队列背压、工作线程、订阅切换入口
   simulator.py                设备模拟器（重启/离线/重发/回拨/换单位/retained）
-  dashboard.py                排障面板（标准库 http.server）
+  dashboard.py                排障面板（标准库 http.server）+ /api/subscriptions
   collector_app.py            采集服务入口
 scripts/start_broker.sh, stop_broker.sh
 scripts/run_demo.py           端到端场景（含断言）
 scripts/run_backpressure_demo.py
+scripts/run_subscription_demo.py  订阅切换时序演示（无 broker）
 tests/                        单元 + 集成测试
 ```
 

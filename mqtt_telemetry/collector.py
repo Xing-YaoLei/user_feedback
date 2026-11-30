@@ -24,6 +24,7 @@ import paho.mqtt.client as mqtt
 from .config import BrokerConfig, CollectorConfig
 from .protocol import Measurement, ProtocolError, parse_payload
 from .storage import Storage
+from .subscriptions import FilterChange, SubscriptionManager
 
 log = logging.getLogger("collector")
 
@@ -34,6 +35,7 @@ class CollectorCounters:
     enqueued: int = 0
     overload_dropped: int = 0
     protocol_errors: int = 0
+    filtered_out: int = 0
     new_measurements: int = 0
     duplicates: int = 0
     snapshots: int = 0
@@ -41,6 +43,7 @@ class CollectorCounters:
     connected: bool = False
     session_present: bool = False
     connect_count: int = 0
+    subscription_switches: int = 0
     recent_events: list = field(default_factory=list)
 
     def note(self, text: str) -> None:
@@ -67,8 +70,35 @@ class Collector:
         self.client.on_connect = self._on_connect
         self.client.on_disconnect = self._on_disconnect
         self.client.on_message = self._on_message
+        self.client.on_subscribe = self._on_subscribe
         # 自动重连退避：1s 起步，上限 15s
         self.client.reconnect_delay_set(min_delay=1, max_delay=15)
+
+        # 订阅集合由 SubscriptionManager 接管：初始组、运行期替换、断线重连核对。
+        initial = tuple(cfg.initial_topics) or (cfg.topic,)
+        self.subscriptions = SubscriptionManager(
+            initial,
+            subscribe=self._send_subscribe,
+            unsubscribe=self._send_unsubscribe,
+        )
+
+    # --------------------------------------------------------- 订阅适配器
+    def _send_subscribe(self, topic_filter: str, qos: int) -> tuple:
+        return self.client.subscribe(topic_filter, qos=qos)
+
+    def _send_unsubscribe(self, topic_filter: str) -> tuple:
+        return self.client.unsubscribe(topic_filter)
+
+    def _on_subscribe(self, client, userdata, mid, reason_codes, properties=None):
+        # paho 的 on_subscribe 只给 mid；回执来自当前连接，故用当前代次。
+        generation = self.subscriptions.generation
+        change = self.subscriptions.handle_suback(generation, mid, reason_codes)
+        if change is not None:
+            self.counters.subscription_switches += 1
+            self.counters.note(
+                f"订阅切换 #{change.request_id} -> {change.state}："
+                f"新增 {list(change.added)} 撤销 {list(change.removed)}"
+            )
 
     # ------------------------------------------------------------- paho 回调
     def _on_connect(self, client, userdata, flags, reason_code, properties=None):
@@ -77,23 +107,35 @@ class Collector:
         # VERSION2 中 flags 是 ConnectFlags，session_present 在其上
         self.counters.session_present = bool(getattr(flags, "session_present", False))
         if reason_code == 0:
-            client.subscribe(self.cfg.topic, qos=1)
+            # 建立新连接代次：恢复已生效组订阅，若目标组不同则重新发起切换。
+            generation = self.subscriptions.on_connect()
             self.counters.note(
                 f"已连接 broker（第 {self.counters.connect_count} 次，"
-                f"session_present={self.counters.session_present}），订阅 {self.cfg.topic} QoS1"
+                f"session_present={self.counters.session_present}），"
+                f"连接代次 {generation}，已生效组 "
+                f"{list(self.subscriptions.effective_filters)} QoS1"
             )
             log.info("connected rc=%s session_present=%s", reason_code,
                      self.counters.session_present)
         else:
+            self.counters.connected = False
             log.error("connect failed rc=%s", reason_code)
 
     def _on_disconnect(self, client, userdata, *args, **kwargs):
         self.counters.connected = False
+        # 中止未完成变更，保留目标组等待重连核对
+        self.subscriptions.on_disconnect()
         self.counters.note("与 broker 断开，paho 将自动退避重连（1~15s）")
         log.warning("disconnected, auto-reconnect scheduled")
 
     def _on_message(self, client, userdata, msg):
         self.counters.received += 1
+        # 切换过渡期：仅按「已生效组」接收。新增但尚未确认的过滤器在
+        # 激活前收到的话题一律不处理，保证切换前仍按旧组语义运行。
+        if not self.subscriptions.accepts(msg.topic):
+            self.counters.filtered_out += 1
+            log.debug("topic %s 不在已生效组，暂不处理", msg.topic)
+            return
         try:
             measurement = parse_payload(msg.topic, msg.payload, msg.retain)
         except ProtocolError as exc:
@@ -161,6 +203,27 @@ class Collector:
                             measurement.identity)
 
     # ------------------------------------------------------------- 生命周期
+    def replace_subscriptions(self, filters) -> FilterChange:
+        """运行中把整个主题过滤器集合替换为 ``filters``。
+
+        返回本次变更请求。新组要等所有新增订阅都收到成功 SUBACK 才生效；
+        在此之前仍按旧组接收，已入队消息继续由工作线程处理。
+        订阅被拒时放弃切换、旧组继续；切换中断线则重连后按目标组重新核对。
+        线程安全，可从任意线程（如 HTTP 面板、信号处理）调用。
+        """
+        change = self.subscriptions.replace(filters)
+        self.counters.note(
+            f"请求替换订阅过滤器（#{change.request_id} status={change.state}）"
+            f"目标 {list(change.target)}"
+        )
+        log.info("replace_subscriptions -> #%d %s target=%s",
+                 change.request_id, change.state, list(change.target))
+        return change
+
+    def current_subscriptions(self) -> dict:
+        """当前订阅集合状态快照（供面板/健康检查读取）。"""
+        return self.subscriptions.snapshot()
+
     def start(self) -> None:
         self._worker.start()
         self.client.connect(self.broker.host, self.broker.port, self.broker.keepalive)

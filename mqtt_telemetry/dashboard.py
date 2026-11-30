@@ -2,7 +2,9 @@
 
 路由：
   /                 单页排障面板（自动刷新）
-  /api/state        全部运行态 JSON（统计/设备/最近测量/缺口/过载/事件流）
+  /api/state        全部运行态 JSON（统计/设备/最近测量/缺口/过载/事件流/订阅集合）
+  /api/subscriptions   GET 读取当前订阅集合与最近变更；POST 运行中替换过滤器集合
+                      请求体：{"filters": ["telemetry/+/up", ...]}（整体替换）
   /healthz          存活探针
 """
 from __future__ import annotations
@@ -60,6 +62,11 @@ PAGE = """<!doctype html>
 <div class="grid" id="stats"></div>
 
 <div class="section">
+  <h2>订阅集合（运行中可整体替换；新增全部确认后才切换）</h2>
+  <div id="subs" class="muted">加载中…</div>
+</div>
+
+<div class="section">
   <h2>设备状态（当前 boot / 最后序号 / 单位 / 设备时钟）</h2>
   <div class="scroll"><table id="devices"></table></div>
 </div>
@@ -105,6 +112,18 @@ async function refresh() {
   ];
   document.getElementById("stats").innerHTML = cards.map(([k,v]) =>
     `<div class="card"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
+
+  const sub = s.subscriptions || {};
+  const chg = sub.change;
+  const badge = st => `<span class="badge ${st==="activated"?"ok":st==="rejected"||st==="failed"?"err":"anomaly"}">${esc(st)}</span>`;
+  document.getElementById("subs").innerHTML =
+    `<div>已生效组：` + (sub.effective||[]).map(f=>`<span class="badge ok">${esc(f)}</span>`).join(" ") +
+    `</div><div style="margin-top:6px">目标组：` + (sub.target||[]).map(f=>`<span class="badge">${esc(f)}</span>`).join(" ") +
+    `</div>` +
+    (chg ? `<div style="margin-top:6px">最近变更 #${chg.request_id}（代次 ${chg.generation}）${badge(chg.state)}` +
+      ` 新增 [${esc((chg.added||[]).join(", "))}] 撤销 [${esc((chg.removed||[]).join(", "))}]` +
+      (chg.pending_mids && chg.pending_mids.length ? ` <span class="muted">待确认 mid: ${esc(chg.pending_mids.join(","))}</span>` : "") +
+      `</div>` : "");
 
   document.getElementById("devices").innerHTML = head(
     ["device","boot_id","last_seq","unit","device_ts","seen","updated"]) +
@@ -174,6 +193,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._send(200, b"ok", "text/plain")
         elif path == "/":
             self._send(200, PAGE.encode(), "text/html; charset=utf-8")
+        elif path == "/api/subscriptions":
+            self._send(200, json.dumps(
+                self.collector.current_subscriptions(), ensure_ascii=False
+            ).encode(), "application/json")
         elif path == "/api/state":
             c = self.collector
             payload = {
@@ -182,6 +205,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 "recent": self.storage.recent_measurements(60),
                 "gaps": self.storage.gaps(),
                 "overloads": self.storage.overloads(),
+                "subscriptions": c.current_subscriptions(),
                 "queue_size": c._queue.qsize(),
                 "queue_max": c.cfg.queue_max,
                 "counters": {
@@ -189,9 +213,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     "enqueued": c.counters.enqueued,
                     "overload_dropped": c.counters.overload_dropped,
                     "protocol_errors": c.counters.protocol_errors,
+                    "filtered_out": c.counters.filtered_out,
                     "new_measurements": c.counters.new_measurements,
                     "duplicates": c.counters.duplicates,
                     "snapshots": c.counters.snapshots,
+                    "subscription_switches": c.counters.subscription_switches,
                     "connected": c.counters.connected,
                     "session_present": c.counters.session_present,
                     "connect_count": c.counters.connect_count,
@@ -202,6 +228,41 @@ class DashboardHandler(BaseHTTPRequestHandler):
                        "application/json")
         else:
             self._send(404, b"not found", "text/plain")
+
+    def do_POST(self):
+        path = self.path.split("?", 1)[0]
+        if path != "/api/subscriptions":
+            self._send(404, b"not found", "text/plain")
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            self._send(400, b"invalid Content-Length", "text/plain")
+            return
+        raw = self.rfile.read(length) if length else b""
+        try:
+            doc = json.loads(raw.decode("utf-8") or "{}")
+            filters = doc["filters"]
+            if isinstance(filters, str) or not isinstance(filters, (list, tuple)):
+                raise ValueError("filters 必须是字符串列表")
+        except (UnicodeDecodeError, json.JSONDecodeError, KeyError,
+                TypeError, ValueError) as exc:
+            self._send(400, json.dumps(
+                {"error": f"请求体非法: {exc}"}, ensure_ascii=False
+            ).encode(), "application/json")
+            return
+        try:
+            change = self.collector.replace_subscriptions(filters)
+        except ValueError as exc:  # 过滤器语法错误
+            self._send(400, json.dumps(
+                {"error": f"过滤器非法: {exc}"}, ensure_ascii=False
+            ).encode(), "application/json")
+            return
+        self._send(202, json.dumps(
+            {"change": change.as_dict(),
+             "effective": list(self.collector.subscriptions.effective_filters),
+             "target": list(self.collector.subscriptions.target_filters)},
+            ensure_ascii=False).encode(), "application/json")
 
 
 def make_server(host: str, port: int, collector: Collector,
