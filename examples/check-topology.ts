@@ -82,7 +82,20 @@ assert.deepEqual(cycle.alternateCycle, {
   exchanges: ['alt-a', 'alt-b', 'alt-a'],
 });
 
-// 5. Route the same message, then add one ordinary binding for it. The very
+// 5. Exchange-to-exchange key rewrite: `raw` reaches rewrite-inlet, the back
+//    edge (r02) turns it into `ready`, and the second visit to rewrite-relay
+//    finds the queue. When the same (exchange, key) pair shows up again (r05
+//    lands on rewrite-inlet with `ready`) traversal ends.
+const rewrite = router.route({ exchange: 'rewrite-inlet', routingKey: 'raw' });
+describe('rewrite-inlet raw (back edge rewrites raw -> ready)', rewrite);
+assert.equal(rewrite.routable, true);
+assert.equal(rewrite.resolvedFrom, 'rewrite-inlet');
+assert.deepEqual(
+  rewrite.targets.map((target) => [target.queue, [...target.bindingPath]]),
+  [['q-ready', ['r01', 'r02', 'r03', 'r04']]],
+);
+
+// 6. Route the same message, then add one ordinary binding for it. The very
 //    next route must go direct and skip the alternate chain entirely.
 console.log('\n--- add one normal binding for orphan.# and re-route ---');
 router.replaceTopology({

@@ -12,7 +12,7 @@ nowhere to deliver.
 ## Quick start
 
 ```bash
-npm test      # 64 real assertions + interleaving/crash scenarios
+npm test      # 80 real assertions + interleaving/crash scenarios
 npm run example   # walks examples/topology.json and prints each route result
 ```
 
@@ -70,19 +70,33 @@ The package entry is `src/index.ts`; the important exports are:
   segment, `#` matches zero or more. A wildcard may not be glued to text
   (`order*` is rejected), and adjacent `#.#` is accepted and behaves like a
   single `#`.
+- **Exchange-to-exchange bindings may rewrite the key.** Set
+  `destinationRoutingKey` (aliases accepted: `rewriteRoutingKey`,
+  `newRoutingKey`, `nextRoutingKey`) to a literal dotted key. The edge is
+  matched with the key the message **arrives** with; only after it matches is
+  the literal key substituted for the destination exchange and for every edge
+  leaving it. Rewrites are literal (no wildcard interpretation, empty string =
+  zero segments) and are rejected on queue destinations, which have no next
+  hop. Two different rewrite fields on one binding is an error.
 
 ## Routing semantics
 
 1. Starting at the publish's entry exchange, walk **all matching ordinary
-   bindings**, following exchange destinations transitively.
+   bindings**, following exchange destinations transitively. Each hop is
+   matched against the key the message carries *at that point*; an
+   exchange-to-exchange binding may replace that key via
+   `destinationRoutingKey` **after** it matches.
 2. Collect **every reachable queue exactly once**. For each queue keep the
    **shortest** binding-id path; equal-length paths are decided by comparing
    binding-id sequences lexicographically.
 3. If that set is non-empty, the publish is routed. **No alternate exchange is
    consulted anywhere** — not the entry's, and not any downstream exchange's.
-4. If the set is empty, jump to the entry exchange's `alternateExchange`, record
-   the hop, and repeat from step 1 with that exchange as the new root. Each
-   further empty result advances along the chain the same way.
+4. If the set is empty, jump to the **current fallback root's**
+   `alternateExchange`, record the hop, and repeat from step 1 with that
+   exchange as the new root. An alternate hop is not a binding, so it never
+   rewrites the key: the walk restarts from the fallback root with the same
+   publish key. Each further empty result advances along the chain the same
+   way.
 5. If a chain step revisits an exchange, the chain is cyclic: return
    `routable: false` with `alternateCycle.exchanges` naming the loop (e.g.
    `['alt-a', 'alt-b', 'alt-a']`). If the chain ends at an exchange with no
@@ -91,12 +105,19 @@ The package entry is `src/index.ts`; the important exports are:
 The result also reports `resolvedFrom` — the exchange whose ordinary bindings
 produced the targets — and `alternates`, the hops actually taken.
 
-### Why cycles and diamonds stay cheap
+### Cycles, keys and diamonds
 
-- The ordinary walk is a breadth-first expansion over **binding hops**. Each
-  exchange is expanded at most once, and only one best prefix is retained per
-  exchange and depth, so total binding evaluations are bounded by the number of
-  bindings. Normal cycles terminate; criss-crossing back edges do not multiply.
+- The ordinary walk is a breadth-first expansion over **binding hops**. Its
+  deduplication state is `(exchange, arriving key)`, not just the exchange: a
+  back edge that rewrites `raw` → `ready` can deliver on its *second* visit to
+  the same exchange, and the walk only stops when the same `(exchange, key)`
+  pair recurs. Every state is expanded at most once; the only keys that can
+  arise are the publish key plus the literal rewrite keys on bindings, so
+  total binding evaluations stay bounded (with no rewrites, by the number of
+  bindings).
+- A queue reached along several branches appears **once**, with its stable
+  shortest binding-id path — a rewrite that merely lengthens a path never
+  wins over a shorter one.
 - Topic matching is a **dynamic program** over `(pattern segment, key segment)`,
   so consecutive `#` segments and overlapping prefixes cannot cause exponential
   backtracking. `test/graph.test.ts` builds deliberately dense cyclic graphs and
@@ -145,7 +166,10 @@ crashes at each step.
 - a **downstream alternate** (`right → shadow-dlx`) that must stay dormant,
 - equal-length tie-break paths and a shorter-path-beats-smaller-id case,
 - a **multi-hop alternate chain** (`chain-a → chain-b → chain-c`) and an
-  **alternate cycle** (`alt-a ↔ alt-b`).
+  **alternate cycle** (`alt-a ↔ alt-b`),
+- a **key-rewrite loop** (`rewrite-inlet → rewrite-relay`, back edge rewrites
+  `raw` → `ready`, second visit hits `q-ready`, then the repeated
+  `(rewrite-inlet, ready)` state ends the walk).
 
 `npm run example` asserts the expected target sets for each, then adds one
 binding and shows the alternate chain stop firing.
@@ -157,12 +181,13 @@ src/
   types.ts       value types, RouteResult, RouterError
   matching.ts    key parsing + DP topic matcher
   topology.ts    validation/compilation, binding-path comparison
-  traversal.ts   ordinary-binding BFS (alternate-blind)
+  traversal.ts   ordinary-binding BFS over (exchange, key) states
   routing.ts     normal-first route with alternate chain
   router.ts      stateful facade, versioning, snapshot capture
   store.ts       atomic, checksummed snapshot persistence
   index.ts       public entry point
 test/            node:test suites (matching, topology, routing, alternates,
-                 graph bounds, versioning/interleaving, store crashes)
+                 key rewrites, graph bounds, versioning/interleaving, store
+                 crashes)
 examples/        runnable topology walkthrough + JSON topology
 ```

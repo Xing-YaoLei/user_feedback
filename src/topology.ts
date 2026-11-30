@@ -6,13 +6,14 @@
  * snapshot, and replacing a topology swaps the reference atomically.
  */
 
-import { parseTopicPattern, validateLiteralKey } from './matching.ts';
+import { parseRoutingKey, parseTopicPattern, validateLiteralKey } from './matching.ts';
 import { RouterError } from './types.ts';
 import type {
   BindingDefinition,
   DestinationKind,
   ExchangeDefinition,
   ExchangeKind,
+  ParsedKey,
   QueueDefinition,
   ResolvedBinding,
   Topology,
@@ -42,6 +43,50 @@ export function compareBindingPaths(a: readonly string[], b: readonly string[]):
     if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
   }
   return 0;
+}
+
+/** Field names accepted for an exchange-to-exchange key rewrite. */
+const DESTINATION_KEY_FIELDS = [
+  'destinationRoutingKey',
+  'rewriteRoutingKey',
+  'newRoutingKey',
+  'nextRoutingKey',
+] as const;
+
+/**
+ * Resolve the optional literal key a binding hands to its destination
+ * exchange. Returns `undefined` when the binding does not rewrite.
+ */
+function resolveDestinationKey(
+  definition: BindingDefinition,
+  destinationKind: DestinationKind,
+): ParsedKey | undefined {
+  const raw = definition as unknown as Record<string, unknown>;
+  let chosen: string | undefined;
+  for (const field of DESTINATION_KEY_FIELDS) {
+    const value = raw[field];
+    if (value === undefined) continue;
+    if (typeof value !== 'string') {
+      fail(`binding "${definition.id}" ${field} must be a string`);
+    }
+    if (chosen !== undefined && chosen !== value) {
+      fail(
+        `binding "${definition.id}" sets conflicting key rewrites ` +
+          `(${String(chosen)} vs ${String(value)})`,
+      );
+    }
+    chosen = value;
+  }
+  if (chosen === undefined) return undefined;
+  if (destinationKind === 'queue') {
+    fail(
+      `binding "${definition.id}" rewrites the routing key but targets queue ` +
+        `"${definition.destination}"; only exchange destinations have a next hop`,
+    );
+  }
+  // A rewrite is a literal key: reject empty segments just like a direct key.
+  const literal = validateLiteralKey(chosen, `binding "${definition.id}" destinationRoutingKey`);
+  return parseRoutingKey(literal);
 }
 
 /**
@@ -152,6 +197,8 @@ export function compileTopology(input: TopologyInput): Topology {
       routingKey = rawKey;
     }
 
+    const destinationKey = resolveDestinationKey(definition, destinationKind);
+
     const resolvedBinding: ResolvedBinding = {
       id: definition.id,
       source: definition.source,
@@ -159,6 +206,7 @@ export function compileTopology(input: TopologyInput): Topology {
       destinationKind,
       routingKey,
       ...(pattern ? { pattern } : {}),
+      ...(destinationKey ? { destinationKey } : {}),
     };
     resolved.push(Object.freeze(resolvedBinding));
   }

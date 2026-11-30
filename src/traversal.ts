@@ -7,16 +7,31 @@
  * The traversal records, per reachable queue, the shortest binding-id path.
  * Ties in length are resolved by comparing the id sequences lexicographically.
  *
+ * Exchange-to-exchange bindings may **rewrite the routing key** for the next
+ * hop: the edge is matched with the key the message arrives with, and only
+ * after it matches is the binding's literal `destinationKey` substituted for
+ * the destination exchange (see `ResolvedBinding.destinationKey`). Bindings
+ * without a rewrite pass the arriving key through unchanged.
+ *
+ * Because two arrivals at the same exchange can carry different keys — and a
+ * different key can select a different set of outgoing bindings — the walk is
+ * stateful per **`(exchange, key)`** pair, not per exchange. Revisiting an
+ * exchange with a *new* key is therefore allowed (that is how a back edge can
+ * turn `raw` into `ready` and let the second visit reach a queue), while
+ * revisiting the *same* `(exchange, key)` pair terminates the walk.
+ *
  * The traversal is deliberately *alternate-blind*: it never consults the
  * alternate exchange of a downstream exchange. Only the top-level route()
  * loop may follow an alternate, and only when this entire normal result is
  * empty.
  *
- * Complexity: the walk is breadth-first in binding hops. Each exchange is
- * expanded at most once, and only one best prefix is retained per exchange
- * (and per depth). Normal cycles therefore terminate, and repeated or
+ * Complexity: the walk is breadth-first in binding hops. Each `(exchange, key)`
+ * state is expanded at most once. The only keys that can ever arise are the
+ * publish key plus the literal rewrite keys stored on bindings, so the state
+ * space is bounded by `exchanges × (rewrite keys + 1)`; with no rewrites it is
+ * exactly the exchange count. Normal cycles therefore terminate, and
  * criss-crossing bindings cannot expand into an exponential number of paths:
- * total binding evaluations are bounded by the number of bindings.
+ * total binding evaluations are bounded by `states × bindings per state`.
  */
 
 import { topicMatches } from './matching.ts';
@@ -25,9 +40,12 @@ import { RouterError } from './types.ts';
 import type { ExchangeKind, ParsedKey, ResolvedBinding, Topology } from './types.ts';
 
 export interface TraversalStats {
-  /** Exchanges expanded; each at most once, so `<= exchange count`. */
+  /**
+   * `(exchange, key)` states expanded; each at most once. With no key
+   * rewrites this is `<= exchange count`.
+   */
   readonly exchangesExpanded: number;
-  /** Matching-key binding evaluations; bounded by topology size. */
+  /** Matching-key binding evaluations; bounded by states × outgoing edges. */
   readonly bindingsEvaluated: number;
 }
 
@@ -61,6 +79,31 @@ export function bindingMatches(
   return false;
 }
 
+/** One frontier entry: arriving at `exchange` with `key`, via `path`. */
+interface FrontierEntry {
+  readonly exchange: string;
+  readonly key: ParsedKey;
+  readonly path: readonly string[];
+}
+
+/**
+ * Best path per arrival state within one depth. Outer key: exchange name;
+ * inner key: the arriving key's raw string (keys are independent states).
+ */
+type StateCandidates = Map<string, Map<string, FrontierEntry>>;
+
+function keepBestState(candidates: StateCandidates, entry: FrontierEntry): void {
+  let byKey = candidates.get(entry.exchange);
+  if (!byKey) {
+    byKey = new Map();
+    candidates.set(entry.exchange, byKey);
+  }
+  const current = byKey.get(entry.key.raw);
+  if (current === undefined || compareBindingPaths(entry.path, current.path) < 0) {
+    byKey.set(entry.key.raw, entry);
+  }
+}
+
 /**
  * Traverse normal bindings from `entry` and collect reachable queues.
  *
@@ -77,21 +120,32 @@ export function traverseNormal(
   }
 
   const queues = new Map<string, readonly string[]>();
-  // Exchanges already expanded or queued for expansion.
-  const reachedExchanges = new Set<string>([entry]);
+  // Arrival states already expanded or queued for expansion: exchange -> keys.
+  const reachedStates = new Map<string, Set<string>>();
+  const markReached = (exchange: string, rawKey: string): void => {
+    let keys = reachedStates.get(exchange);
+    if (!keys) {
+      keys = new Set();
+      reachedStates.set(exchange, keys);
+    }
+    keys.add(rawKey);
+  };
+  const isReached = (exchange: string, rawKey: string): boolean =>
+    reachedStates.get(exchange)?.has(rawKey) ?? false;
+  markReached(entry, key.raw);
 
-  // Frontier: exchange name -> best path that reaches it at this depth.
-  let frontier = new Map<string, readonly string[]>([[entry, Object.freeze([])]]);
+  // Frontier: the (exchange, key) states to expand at this depth.
+  let frontier: FrontierEntry[] = [{ exchange: entry, key, path: Object.freeze([]) }];
   let exchangesExpanded = 0;
   let bindingsEvaluated = 0;
 
-  while (frontier.size > 0) {
+  while (frontier.length > 0) {
     // Queues discovered at this depth. Keep one best path per queue.
     const queueCandidates = new Map<string, readonly string[]>();
-    // Exchanges discovered at this depth, before dropping already-reached ones.
-    const exchangeCandidates = new Map<string, readonly string[]>();
+    // Exchange states discovered at this depth, before dropping reached ones.
+    const exchangeCandidates: StateCandidates = new Map();
 
-    for (const [exchangeName, basePath] of frontier) {
+    for (const { exchange: exchangeName, key: arrivingKey, path: basePath } of frontier) {
       const source = topology.exchanges.get(exchangeName);
       if (!source) continue;
       exchangesExpanded++;
@@ -99,12 +153,15 @@ export function traverseNormal(
       if (!outgoing) continue;
       for (const binding of outgoing) {
         bindingsEvaluated++;
-        if (!bindingMatches(binding, source.kind, key)) continue;
+        // The edge is matched against the key the message arrived with ...
+        if (!bindingMatches(binding, source.kind, arrivingKey)) continue;
         const path = Object.freeze([...basePath, binding.id]);
         if (binding.destinationKind === 'queue') {
           keepBest(queueCandidates, binding.destination, path);
         } else {
-          keepBest(exchangeCandidates, binding.destination, path);
+          // ... and only then is the key (possibly) rewritten for the next hop.
+          const nextKey = binding.destinationKey ?? arrivingKey;
+          keepBestState(exchangeCandidates, { exchange: binding.destination, key: nextKey, path });
         }
       }
     }
@@ -115,14 +172,17 @@ export function traverseNormal(
       if (!queues.has(queueName)) queues.set(queueName, path);
     }
 
-    // Advance to not-yet-reached exchanges. Marking them reached here is what
-    // makes normal cycles terminate instead of expanding paths forever.
-    const next = new Map<string, readonly string[]>();
-    for (const [exchangeName, path] of exchangeCandidates) {
-      if (reachedExchanges.has(exchangeName)) continue;
-      keepBest(next, exchangeName, path);
+    // Advance to not-yet-reached (exchange, key) states. Marking them reached
+    // here is what makes normal cycles — including a rewritten key circling
+    // back to an exchange it already reached with that key — terminate.
+    const next: FrontierEntry[] = [];
+    for (const byKey of exchangeCandidates.values()) {
+      for (const candidate of byKey.values()) {
+        if (isReached(candidate.exchange, candidate.key.raw)) continue;
+        markReached(candidate.exchange, candidate.key.raw);
+        next.push(candidate);
+      }
     }
-    for (const exchangeName of next.keys()) reachedExchanges.add(exchangeName);
     frontier = next;
   }
 

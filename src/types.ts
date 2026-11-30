@@ -46,6 +46,20 @@ export interface BindingDefinition {
    *   more segments (default `''`, the zero-segment pattern).
    */
   readonly routingKey?: string;
+  /**
+   * Replacement routing key handed to the next hop of an
+   * **exchange-to-exchange** binding.
+   *
+   * The edge is matched with the key the message arrives with; only after it
+   * matches is this literal key substituted for the destination exchange (and
+   * for every edge leaving it). It is a literal key — no topic wildcards are
+   * interpreted here — and may be the empty string (zero segments).
+   *
+   * Rejected for queue destinations, because there is no next hop to rewrite
+   * for. `rewriteRoutingKey` / `newRoutingKey` / `nextRoutingKey` are accepted
+   * as compatibility aliases; setting two different values is an error.
+   */
+  readonly destinationRoutingKey?: string;
 }
 
 export interface TopologyInput {
@@ -77,6 +91,12 @@ export interface ResolvedBinding {
   readonly routingKey: string;
   /** Present only when the source exchange is a `topic` exchange. */
   readonly pattern?: ParsedPattern;
+  /**
+   * Literal key handed to the destination exchange after this edge matches.
+   * Present only on exchange-to-exchange bindings that rewrite the key. The
+   * parsed form is precomputed so routing never re-parses per publish.
+   */
+  readonly destinationKey?: ParsedKey;
 }
 
 /**

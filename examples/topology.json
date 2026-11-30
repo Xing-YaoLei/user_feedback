@@ -14,7 +14,9 @@
     { "name": "chain-c", "kind": "fanout" },
     { "name": "alt-a", "kind": "fanout", "alternateExchange": "alt-b" },
     { "name": "alt-b", "kind": "fanout", "alternateExchange": "alt-a" },
-    { "name": "dead-end", "kind": "direct" }
+    { "name": "dead-end", "kind": "direct" },
+    { "name": "rewrite-inlet", "kind": "direct" },
+    { "name": "rewrite-relay", "kind": "direct" }
   ],
   "queues": [
     { "name": "q-left" },
@@ -22,7 +24,8 @@
     { "name": "q-dead" },
     { "name": "q-shadow" },
     { "name": "q-chain" },
-    { "name": "q-orphan" }
+    { "name": "q-orphan" },
+    { "name": "q-ready" }
   ],
   "bindings": [
     { "id": "b01", "source": "ingress", "destination": "split", "destinationKind": "exchange", "routingKey": "order.#" },
@@ -37,6 +40,11 @@
     { "id": "b00", "source": "cycle-b", "destination": "q-left", "destinationKind": "queue" },
     { "id": "b10", "source": "shadow-dlx", "destination": "q-shadow", "destinationKind": "queue" },
     { "id": "b11", "source": "dlx-entry", "destination": "q-dead", "destinationKind": "queue" },
-    { "id": "b12", "source": "chain-c", "destination": "q-chain", "destinationKind": "queue" }
+    { "id": "b12", "source": "chain-c", "destination": "q-chain", "destinationKind": "queue" },
+    { "id": "r01", "source": "rewrite-inlet", "destination": "rewrite-relay", "destinationKind": "exchange", "routingKey": "raw" },
+    { "id": "r02", "source": "rewrite-relay", "destination": "rewrite-inlet", "destinationKind": "exchange", "routingKey": "raw", "destinationRoutingKey": "ready" },
+    { "id": "r03", "source": "rewrite-inlet", "destination": "rewrite-relay", "destinationKind": "exchange", "routingKey": "ready" },
+    { "id": "r04", "source": "rewrite-relay", "destination": "q-ready", "destinationKind": "queue", "routingKey": "ready" },
+    { "id": "r05", "source": "rewrite-relay", "destination": "rewrite-inlet", "destinationKind": "exchange", "routingKey": "ready" }
   ]
 }

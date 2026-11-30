@@ -74,12 +74,16 @@ export function canonicalTopology(input: TopologyInput): string {
 }
 
 function canonicalBinding(binding: BindingDefinition): Record<string, unknown> {
+  const raw = binding as unknown as Record<string, unknown>;
+  const rewrite =
+    raw.destinationRoutingKey ?? raw.rewriteRoutingKey ?? raw.newRoutingKey ?? raw.nextRoutingKey;
   return {
     id: binding.id,
     source: binding.source,
     destination: binding.destination,
     ...(binding.destinationKind === undefined ? {} : { destinationKind: binding.destinationKind }),
     ...(binding.routingKey === undefined ? {} : { routingKey: binding.routingKey }),
+    ...(typeof rewrite === 'string' ? { destinationRoutingKey: rewrite } : {}),
   };
 }
 
