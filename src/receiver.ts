@@ -4,6 +4,8 @@ import type {
   DataPacket,
   DatagramNetwork,
   EndpointId,
+  FragmentPacket,
+  FragmentRef,
   NackPacket,
   Packet,
   RandomSource,
@@ -14,7 +16,7 @@ import type {
 import { missingWithin, normalizeRanges, rangesOverlap, SeqIntervalSet } from './ranges.ts';
 
 export interface ResyncRequest {
-  readonly reason: 'window-lost';
+  readonly reason: 'window-lost' | 'reassembly-overflow';
   readonly sourceId: SourceId;
   readonly generation: number;
   /** The sequence the receiver was waiting for when it fell out of the window. */
@@ -51,6 +53,15 @@ export interface ReceiverOptions {
   generation?: number;
   /** Maximum number of out-of-order sequence numbers buffered (receive cache). */
   maxBufferedSeqs?: number;
+  /**
+   * Reassembly budget: maximum total bytes a single fragmented message may
+   * occupy while being reassembled. A message that exceeds it can never be
+   * delivered; the receiver reports the break through `onResyncRequired` with
+   * reason `'reassembly-overflow'`.
+   */
+  maxReassemblyBytes?: number;
+  /** Maximum fragment references carried by one NACK packet. */
+  maxNackFragments?: number;
   /** Maximum out-of-order ranges requested in one NACK packet (feedback backlog). */
   maxNackRanges?: number;
   /** Maximum concurrent gap entries that may be requested in one evaluation. */
@@ -91,6 +102,20 @@ export interface ReceiverStats {
   readonly feedbackBacklogDeferred: number;
   readonly resyncSignals: number;
   readonly awaitingResync: boolean;
+  /** Fragment packets accepted for the current generation. */
+  readonly fragmentsReceived: number;
+  /** Repeated fragments discarded without costing extra reassembly memory. */
+  readonly duplicateFragments: number;
+  /** Messages fully reassembled from their fragments. */
+  readonly reassembledMessages: number;
+  /** Messages dropped because they exceeded the reassembly budget. */
+  readonly reassemblyOverflows: number;
+  /** Messages currently held part-by-part. */
+  readonly partialMessages: number;
+  /** Fragments currently stored across all partial messages. */
+  readonly partialFragments: number;
+  /** Fragment references emitted inside NACK packets. */
+  readonly nackFragmentsSent: number;
 }
 
 interface GapEntry {
@@ -108,6 +133,14 @@ interface PeerNackRecord {
   at: number;
 }
 
+/** Reassembly state for one fragmented message, keyed by fragment index so a
+ * repeated fragment never occupies a second slot. */
+interface PartialMessage {
+  fragCount: number;
+  received: Map<number, Uint8Array>;
+  bytes: number;
+}
+
 interface ResolvedOptions {
   sourceId: SourceId;
   receiverId: EndpointId;
@@ -115,6 +148,8 @@ interface ResolvedOptions {
   clock: Clock;
   random: RandomSource;
   maxBufferedSeqs: number;
+  maxReassemblyBytes: number;
+  maxNackFragments: number;
   maxNackRanges: number;
   maxPendingFeedbackRanges: number;
   initialNackDelayMs: number;
@@ -142,6 +177,11 @@ const gapKey = (entry: GapEntry): string => `${entry.start}-${entry.end}`;
  * stops pretending the stream is continuous and reports an explicit resync
  * request with the lowest still-repairable sequence; the caller chooses a new
  * start point via `resync`.
+ *
+ * Oversized byte payloads arrive as fragments that are reassembled per
+ * sequence; a partially received message is repaired by asking only for its
+ * missing fragments, and a message that exceeds the reassembly budget is
+ * reported as a resync break point (`reason: 'reassembly-overflow'`).
  */
 export class MulticastReceiver {
   private readonly options: ResolvedOptions;
@@ -152,6 +192,11 @@ export class MulticastReceiver {
   private floorObserved = 1;
   private readonly buffer = new Map<number, unknown>();
   private readonly bufferedSet = new SeqIntervalSet();
+  private readonly partials = new Map<number, PartialMessage>();
+  /** Sequences whose fragmented message exceeded the reassembly budget. */
+  private readonly oversized = new Set<number>();
+  /** Sequence blocking delivery while an overflow resync is outstanding. */
+  private overflowBlock: number | null = null;
   private entries = new Map<string, GapEntry>();
   private readonly peerNacks: PeerNackRecord[] = [];
   private timer: number | null = null;
@@ -174,6 +219,11 @@ export class MulticastReceiver {
     peerNacksObserved: 0,
     feedbackBacklogDeferred: 0,
     resyncSignals: 0,
+    fragmentsReceived: 0,
+    duplicateFragments: 0,
+    reassembledMessages: 0,
+    reassemblyOverflows: 0,
+    nackFragmentsSent: 0,
   };
 
   constructor(options: ReceiverOptions) {
@@ -196,6 +246,8 @@ export class MulticastReceiver {
       clock: options.clock,
       random: options.random ?? defaultRandom,
       maxBufferedSeqs: positive(options.maxBufferedSeqs ?? 512, 'maxBufferedSeqs'),
+      maxReassemblyBytes: positive(options.maxReassemblyBytes ?? 1_048_576, 'maxReassemblyBytes'),
+      maxNackFragments: positive(options.maxNackFragments ?? 64, 'maxNackFragments'),
       maxNackRanges: positive(options.maxNackRanges ?? 16, 'maxNackRanges'),
       maxPendingFeedbackRanges: positive(
         options.maxPendingFeedbackRanges ?? 32,
@@ -233,12 +285,16 @@ export class MulticastReceiver {
   }
 
   get stats(): ReceiverStats {
+    let partialFragments = 0;
+    for (const partial of this.partials.values()) partialFragments += partial.received.size;
     return {
       generation: this.generation,
       nextExpected: this.nextExpected,
       upperBoundObserved: this.upperObserved,
       floorObserved: this.floorObserved,
       buffered: this.buffer.size,
+      partialMessages: this.partials.size,
+      partialFragments,
       awaitingResync: this.awaitingResync,
       ...this.counters,
     };
@@ -275,9 +331,22 @@ export class MulticastReceiver {
           `(next expected is ${this.nextExpected})`,
       );
     }
+    if (this.oversized.has(startAt)) {
+      throw new Error(
+        `MulticastReceiver.resync: startAt ${startAt} is a message that exceeded the reassembly ` +
+          'budget; choose a start point beyond it',
+      );
+    }
     this.nextExpected = startAt;
     this.awaitingResync = false;
     this.resyncRequestValue = null;
+    this.overflowBlock = null;
+    for (const seq of [...this.oversized]) {
+      if (seq < startAt) this.oversized.delete(seq);
+    }
+    for (const seq of [...this.partials.keys()]) {
+      if (seq < startAt) this.partials.delete(seq);
+    }
     for (const seq of [...this.buffer.keys()]) {
       if (seq < startAt) this.dropBuffered(seq);
     }
@@ -297,6 +366,9 @@ export class MulticastReceiver {
       case 'repair':
         this.handlePayload(packet, from);
         return;
+      case 'fragment':
+        this.handleFragment(packet);
+        return;
       case 'announce':
         this.handleAnnounce(packet);
         return;
@@ -313,6 +385,9 @@ export class MulticastReceiver {
     const seq = packet.seq;
     if (!Number.isInteger(seq) || seq < 1) return;
     this.upperObserved = Math.max(this.upperObserved, seq);
+    // A whole payload supersedes any fragment-reassembly state for its sequence.
+    this.partials.delete(seq);
+    this.oversized.delete(seq);
 
     if (this.awaitingResync) {
       if (seq >= this.floorObserved) this.bufferFuture(seq, packet.payload);
@@ -332,6 +407,91 @@ export class MulticastReceiver {
     }
 
     if (this.bufferFuture(seq, packet.payload)) this.evaluate();
+  }
+
+  /**
+   * Accept one fragment of a split message. Fragments are reassembled per
+   * (generation, seq); each fragment index is stored at most once, so a
+   * repeated fragment costs no extra memory. Once every piece is present the
+   * reassembled bytes rejoin the normal ordered-delivery path: a completed
+   * later message waits behind an incomplete earlier one.
+   */
+  private handleFragment(packet: FragmentPacket): void {
+    if (!this.ensureGeneration(packet.generation)) return;
+    this.counters.fragmentsReceived += 1;
+    if (packet.repair) this.counters.repairsReceived += 1;
+
+    const { seq, fragIndex, fragCount, data } = packet;
+    if (!Number.isInteger(seq) || seq < 1) return;
+    if (!Number.isInteger(fragCount) || fragCount < 1) return;
+    if (!Number.isInteger(fragIndex) || fragIndex < 0 || fragIndex >= fragCount) return;
+    this.upperObserved = Math.max(this.upperObserved, seq);
+
+    // Known to exceed the reassembly budget: wait for the caller's resync
+    // instead of accumulating pieces that can never be delivered.
+    if (this.oversized.has(seq)) return;
+    if (seq < this.nextExpected) {
+      this.counters.duplicates += 1;
+      return;
+    }
+    if (this.bufferedSet.has(seq)) {
+      this.counters.duplicates += 1;
+      return;
+    }
+    if (this.awaitingResync && seq < this.floorObserved) return;
+
+    let partial = this.partials.get(seq);
+    if (partial !== undefined && partial.fragCount !== fragCount) return;
+    if (partial === undefined) {
+      if (this.partials.size >= this.options.maxBufferedSeqs) {
+        // Same policy as the reorder cache: keep pieces closer to the gap.
+        let farthest = -1;
+        for (const key of this.partials.keys()) if (key > farthest) farthest = key;
+        if (farthest === -1 || seq > farthest) {
+          this.counters.bufferOverflowDrops += 1;
+          return;
+        }
+        this.partials.delete(farthest);
+        this.counters.bufferOverflowDrops += 1;
+      }
+      partial = { fragCount, received: new Map(), bytes: 0 };
+      this.partials.set(seq, partial);
+    }
+    if (partial.received.has(fragIndex)) {
+      this.counters.duplicateFragments += 1;
+      return;
+    }
+    if (partial.bytes + data.byteLength > this.options.maxReassemblyBytes) {
+      // This message can never fit the reassembly budget. Drop what has been
+      // gathered and report the break through the resync mechanism.
+      this.partials.delete(seq);
+      this.oversized.add(seq);
+      this.counters.reassemblyOverflows += 1;
+      this.evaluate();
+      return;
+    }
+    partial.received.set(fragIndex, data);
+    partial.bytes += data.byteLength;
+    if (partial.received.size < fragCount) {
+      this.evaluate();
+      return;
+    }
+
+    this.partials.delete(seq);
+    const payload = joinFragments(partial);
+    this.counters.reassembledMessages += 1;
+    if (this.awaitingResync) {
+      this.bufferFuture(seq, payload);
+      return;
+    }
+    if (seq === this.nextExpected) {
+      this.deliver(seq, payload);
+      this.nextExpected += 1;
+      this.drainBuffered();
+      this.evaluate();
+      return;
+    }
+    if (this.bufferFuture(seq, payload)) this.evaluate();
   }
 
   /** Buffer a sequence ahead of `nextExpected`; returns true if newly stored. */
@@ -372,7 +532,12 @@ export class MulticastReceiver {
     if (packet.receiverId === this.options.receiverId) return;
     const now = this.options.clock.now();
     this.counters.peerNacksObserved += 1;
-    const ranges = normalizeRanges(packet.ranges);
+    // A peer asking for fragments of a sequence is fetching that sequence;
+    // suppress our own overlapping request for it just like a ranged request.
+    const ranges = normalizeRanges([
+      ...packet.ranges,
+      ...(packet.fragments ?? []).map((ref) => ({ start: ref.seq, end: ref.seq })),
+    ]);
     if (ranges.length === 0) return;
     this.peerNacks.push({ receiverId: packet.receiverId, ranges, at: now });
     this.prunePeerNacks(now);
@@ -420,6 +585,9 @@ export class MulticastReceiver {
     this.floorObserved = 1;
     this.buffer.clear();
     this.bufferedSet.clear();
+    this.partials.clear();
+    this.oversized.clear();
+    this.overflowBlock = null;
     this.entries.clear();
     this.peerNacks.length = 0;
     this.awaitingResync = false;
@@ -475,6 +643,14 @@ export class MulticastReceiver {
     if (this.generation === null) return;
 
     if (this.awaitingResync) {
+      if (this.overflowBlock !== null && this.nextExpected <= this.overflowBlock) {
+        // Blocked on a message that exceeds the reassembly budget: refresh the
+        // reported break point and wait for the caller's resync.
+        this.updateResyncRequest([{ start: this.overflowBlock, end: this.overflowBlock }]);
+        this.cancelTimer();
+        return;
+      }
+      this.overflowBlock = null;
       if (this.nextExpected < this.floorObserved) {
         // Still stuck: refresh the reported boundary, request nothing.
         this.updateResyncRequest(this.missingBelowWindow());
@@ -493,8 +669,15 @@ export class MulticastReceiver {
       return;
     }
 
-    const missing = normalizeRanges(
-      missingWithin(this.bufferRanges(), this.nextExpected, this.upperObserved),
+    if (this.oversized.has(this.nextExpected)) {
+      this.issueOverflowResync(this.nextExpected);
+      return;
+    }
+
+    const missing = this.subtractOversized(
+      normalizeRanges(
+        missingWithin(this.bufferRanges(), this.nextExpected, this.upperObserved),
+      ),
     );
     if (missing.length === 0) {
       this.entries.clear();
@@ -639,24 +822,43 @@ export class MulticastReceiver {
     }
 
     const ranges: Range[] = [];
+    const fragmentRefs: FragmentRef[] = [];
+    const fragmentDeferred = new Set<GapEntry>();
     let groupStart: { groupIndex: number; from: number; to: number } | null = null;
     const flushGroup = (): void => {
       if (groupStart !== null) ranges.push({ start: groupStart.from, end: groupStart.to });
       groupStart = null;
     };
     for (const { entry, groupIndex } of capped) {
-      if (groupStart === null || groupStart.groupIndex !== groupIndex) {
-        flushGroup();
-        groupStart = { groupIndex, from: entry.start, to: entry.end };
-      } else if (entry.start <= groupStart.to + 1) {
-        groupStart.to = Math.max(groupStart.to, entry.end);
+      // A partially received message is not re-requested as a whole: its
+      // sequence is pulled out of the range and only its missing fragments
+      // are asked for.
+      const pieces = this.decomposeEntry(entry);
+      for (const range of pieces.ranges) {
+        if (groupStart === null || groupStart.groupIndex !== groupIndex) {
+          flushGroup();
+          groupStart = { groupIndex, from: range.start, to: range.end };
+        } else if (range.start <= groupStart.to + 1) {
+          groupStart.to = Math.max(groupStart.to, range.end);
+        } else {
+          flushGroup();
+          groupStart = { groupIndex, from: range.start, to: range.end };
+        }
+      }
+      const room = this.options.maxNackFragments - fragmentRefs.length;
+      if (pieces.refs.length <= room) {
+        fragmentRefs.push(...pieces.refs);
       } else {
-        flushGroup();
-        groupStart = { groupIndex, from: entry.start, to: entry.end };
+        if (room > 0) fragmentRefs.push(...pieces.refs.slice(0, room));
+        // The rest of the pieces are deferred to the next tick rather than
+        // overflowing the per-packet fragment budget.
+        entry.nextAt = now + 1;
+        fragmentDeferred.add(entry);
+        this.counters.feedbackBacklogDeferred += 1;
       }
     }
     flushGroup();
-    if (ranges.length === 0) return;
+    if (ranges.length === 0 && fragmentRefs.length === 0) return;
 
     const packet: NackPacket = {
       kind: 'nack',
@@ -664,14 +866,17 @@ export class MulticastReceiver {
       generation: this.generation ?? 0,
       receiverId: this.options.receiverId,
       ranges,
+      ...(fragmentRefs.length > 0 ? { fragments: fragmentRefs } : {}),
       floor: this.floorObserved,
       upperBound: this.upperObserved,
     };
     this.counters.nacksSent += 1;
     this.counters.nackRangesSent += ranges.length;
+    this.counters.nackFragmentsSent += fragmentRefs.length;
 
     const base = this.options.repairWaitMs;
     for (const { entry } of capped) {
+      if (fragmentDeferred.has(entry)) continue;
       if (entry.attempts > 0) this.counters.nackRetries += 1;
       entry.attempts += 1;
       entry.lastSentAt = now;
@@ -685,6 +890,73 @@ export class MulticastReceiver {
     }
 
     this.options.network.broadcast(this.options.receiverId, packet);
+  }
+
+  /**
+   * Split a gap entry into whole-sequence ranges and fragment references for
+   * the sequences already held as partial messages.
+   */
+  private decomposeEntry(entry: GapEntry): { ranges: Range[]; refs: FragmentRef[] } {
+    let hasPartial = false;
+    for (const seq of this.partials.keys()) {
+      if (seq >= entry.start && seq <= entry.end) {
+        hasPartial = true;
+        break;
+      }
+    }
+    if (!hasPartial) return { ranges: [{ start: entry.start, end: entry.end }], refs: [] };
+    const ranges: Range[] = [];
+    const refs: FragmentRef[] = [];
+    let cursor = entry.start;
+    for (const [seq, partial] of [...this.partials.entries()].sort((a, b) => a[0] - b[0])) {
+      if (seq < entry.start || seq > entry.end) continue;
+      if (seq > cursor) ranges.push({ start: cursor, end: seq - 1 });
+      for (let fragIndex = 0; fragIndex < partial.fragCount; fragIndex++) {
+        if (!partial.received.has(fragIndex)) refs.push({ seq, fragIndex });
+      }
+      cursor = seq + 1;
+    }
+    if (cursor <= entry.end) ranges.push({ start: cursor, end: entry.end });
+    return { ranges, refs };
+  }
+
+  /**
+   * Remove sequences known to exceed the reassembly budget from the
+   * requestable set: re-requesting their fragments can never succeed.
+   */
+  private subtractOversized(ranges: Range[]): Range[] {
+    if (this.oversized.size === 0) return ranges;
+    const blocking = [...this.oversized].sort((a, b) => a - b);
+    const out: Range[] = [];
+    for (const range of ranges) {
+      let cursor = range.start;
+      for (const seq of blocking) {
+        if (seq < range.start || seq > range.end) continue;
+        if (seq > cursor) out.push({ start: cursor, end: seq - 1 });
+        cursor = seq + 1;
+      }
+      if (cursor <= range.end) out.push({ start: cursor, end: range.end });
+    }
+    return out;
+  }
+
+  private issueOverflowResync(seq: number): void {
+    this.awaitingResync = true;
+    this.overflowBlock = seq;
+    this.entries.clear();
+    this.cancelTimer();
+    this.counters.resyncSignals += 1;
+    this.resyncRequestValue = {
+      reason: 'reassembly-overflow',
+      sourceId: this.options.sourceId,
+      generation: this.generation ?? 0,
+      nextExpected: seq,
+      missing: [{ start: seq, end: seq }],
+      lowestAvailable: this.floorObserved,
+      upperBound: this.upperObserved,
+      buffered: this.bufferedAboveFloor(),
+    };
+    this.options.onResyncRequired?.(this.resyncRequestValue);
   }
 
   private issueResync(): void {
@@ -762,6 +1034,18 @@ function positive(value: number, name: string): number {
     throw new Error(`MulticastReceiver: ${name} must be a positive integer`);
   }
   return value;
+}
+
+/** Concatenate a complete set of fragments back into the original bytes. */
+function joinFragments(partial: PartialMessage): Uint8Array {
+  const out = new Uint8Array(partial.bytes);
+  let offset = 0;
+  for (let fragIndex = 0; fragIndex < partial.fragCount; fragIndex++) {
+    const chunk = partial.received.get(fragIndex)!;
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
 }
 
 function nonNegative(value: number, name: string): number {

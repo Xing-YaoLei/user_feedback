@@ -33,19 +33,24 @@ the workspace.
 
 ```
 src/
-  types.ts      wire packet shapes (data / repair / announce / nack) and the
-                injectable Clock, DatagramNetwork and RandomSource interfaces
+  types.ts      wire packet shapes (data / repair / fragment / announce /
+                nack) and the injectable Clock, DatagramNetwork and
+                RandomSource interfaces
   clock.ts      systemClock (production) and ManualClock (deterministic tests)
   ranges.ts     range algebra: normalize, complement, interval sets, coalescing
-  source.ts     MulticastSource: sequencing, repair window, announcements
-  receiver.ts   MulticastReceiver: dedupe, bounded reorder cache, merged NACKs,
-                peer suppression, backoff retry, resync reporting
+  source.ts     MulticastSource: sequencing, payload fragmentation, repair
+                window, announcements
+  receiver.ts   MulticastReceiver: dedupe, bounded reorder cache, fragment
+                reassembly, merged NACKs, peer suppression, backoff retry,
+                resync reporting
   network.ts    InMemoryNetwork: datagram adapter with scripted drop/duplicate/
                 delay/jitter per direction
   random.ts     seeded PRNG so simulations are reproducible
   index.ts      public entry point
 test/
   basic.test.ts        delivery, dedupe, ordering, NACK merging
+  fragmentation.test.ts fragmented sends, fragment-level repair, duplicate
+                       fragments, reassembly budget resync
   protocol.test.ts     source/receiver protocol rules, unicast repair mode
   limits.test.ts       cache and feedback bounds, suppression boundaries
   determinism.test.ts  seeded reproducibility, repair budget, injected RNG
@@ -75,6 +80,7 @@ const source = new MulticastSource({
   clock,
   repairWindowSize: 256,     // retained packets available for repair
   announceIntervalMs: 250,   // periodic upper-bound / floor announcement
+  maxPayloadBytes: 1200,     // optional: fragment larger Uint8Array payloads
 });
 
 const receiver = new MulticastReceiver({
@@ -108,7 +114,9 @@ interface DatagramNetwork {
 Encode packets however you like (JSON, MessagePack, raw bytes). `broadcast` is
 the multicast channel used for data, repairs, announcements and NACK feedback;
 `unicast` is available for point-to-point repair delivery
-(`repairMode: 'unicast'`).
+(`repairMode: 'unicast'`). Note that `fragment` packets carry their chunk as a
+`Uint8Array` in `data`, so a JSON-only adapter must encode that field (e.g.
+base64) when fragmentation is enabled.
 
 ## Protocol behaviour
 
@@ -128,6 +136,22 @@ of a burst, where no later packet arrives to reveal the gap.
 **NACK merging.** Missing sequence numbers are coalesced into ranges; adjacent
 or overlapping ranges are merged before being requested. A receiver requests
 ranges only from `nextExpected` up to the highest sequence it has observed.
+
+**Fragmentation.** A `Uint8Array` payload larger than the source's
+`maxPayloadBytes` travels as several `fragment` packets that share the
+message's `seq` and carry `generation`, a 0-based `fragIndex` and the
+message's `fragCount`. The receiver reassembles per sequence; each fragment
+index is stored at most once, so a retransmitted fragment costs no extra
+reassembly memory. A partially received message is repaired by listing only
+its missing pieces in the NACK's `fragments` field — the whole sequence is
+never re-requested. A completed later message waits behind an incomplete
+earlier one and is delivered in sequence order. Reassembly is bounded by
+`maxReassemblyBytes` per message (and partial messages count against the
+bounded receive cache); a message that exceeds the budget can never be
+delivered, so the receiver reports it through the resync mechanism with
+`reason: 'reassembly-overflow'` and the offending sequence as the break point.
+Fragment references per NACK are capped by `maxNackFragments`; overflow is
+deferred to the next tick.
 
 **Peer suppression.** NACKs travel on the multicast channel, so receivers see
 each other's requests. Observing a peer NACK that overlaps a local gap defers
@@ -155,7 +179,7 @@ The receiver stops requesting and delivering, raises `onResyncRequired` with:
 
 | field | meaning |
 | --- | --- |
-| `reason` | `'window-lost'` |
+| `reason` | `'window-lost'` or `'reassembly-overflow'` |
 | `nextExpected` | sequence the receiver was waiting for |
 | `missing` | unrecoverable ranges below the floor |
 | `lowestAvailable` | oldest sequence the source can still repair |
@@ -173,6 +197,14 @@ start points outside those bounds.
 `npm test` covers, with real assertions:
 
 - clean delivery, out-of-order buffering, duplicate suppression, NACK merging;
+- fragmented sends: a three-fragment message with the middle fragment dropped
+  and the first fragment retransmitted is repaired by requesting only the
+  missing fragment, the duplicate fragment costs no extra reassembly memory,
+  and a following small message that arrived first is delivered after the
+  repaired message, each exactly once and in order;
+- reassembly budget overflow reported as a resync break point, and a partial
+  message falling out of the repair window reported through the existing
+  window-lost resync;
 - stale-generation data and NACKs, restart numbering, foreign-source NACKs;
 - tail loss discovered purely from the announcement;
 - resync boundary reporting, floor enforcement, and resumption from the

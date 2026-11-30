@@ -32,6 +32,35 @@ export interface RepairPacket {
 }
 
 /**
+ * One fragment of a byte payload that exceeded the source's per-packet
+ * payload limit. All fragments of one logical message share the message's
+ * `seq`; `fragIndex` (0-based) plus `fragCount` identify the piece inside the
+ * message, so a receiver can reassemble and can ask for exactly the pieces it
+ * is missing. `data` is a binary chunk — a datagram adapter must carry
+ * `Uint8Array` (or encode it) rather than plain JSON.
+ */
+export interface FragmentPacket {
+  readonly kind: 'fragment';
+  readonly sourceId: SourceId;
+  readonly generation: number;
+  /** Logical message sequence number this fragment belongs to. */
+  readonly seq: number;
+  /** 0-based position of this fragment inside the message. */
+  readonly fragIndex: number;
+  /** Total number of fragments the message was split into. */
+  readonly fragCount: number;
+  readonly data: Uint8Array;
+  /** True when emitted in answer to a NACK rather than as the original send. */
+  readonly repair: boolean;
+}
+
+/** Reference to one missing fragment inside a partially received message. */
+export interface FragmentRef {
+  readonly seq: number;
+  readonly fragIndex: number;
+}
+
+/**
  * Periodic source announcement. `upperBound` is the highest sequence number
  * ever emitted for this generation, `floor` is the oldest sequence number
  * still held in the repair window. A receiver whose next expected sequence is
@@ -56,13 +85,19 @@ export interface NackPacket {
   readonly generation: number;
   readonly receiverId: EndpointId;
   readonly ranges: readonly Range[];
+  /**
+   * Missing fragments of partially received messages. A receiver that already
+   * holds some fragments of a message asks only for the pieces it lacks
+   * instead of re-requesting the whole sequence number.
+   */
+  readonly fragments?: readonly FragmentRef[];
   /** Source repair floor as observed by the receiver when the NACK was made. */
   readonly floor: number;
   /** Highest sequence the receiver had observed when the NACK was made. */
   readonly upperBound: number;
 }
 
-export type Packet = DataPacket | RepairPacket | AnnouncePacket | NackPacket;
+export type Packet = DataPacket | RepairPacket | FragmentPacket | AnnouncePacket | NackPacket;
 
 export type PacketHandler = (packet: Packet, from: EndpointId) => void;
 

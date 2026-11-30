@@ -4,6 +4,7 @@ import type {
   DataPacket,
   DatagramNetwork,
   EndpointId,
+  FragmentPacket,
   NackPacket,
   Packet,
   RandomSource,
@@ -20,6 +21,12 @@ export interface SourceOptions {
   random?: RandomSource;
   /** How many most recent data packets are retained for repair. */
   repairWindowSize?: number;
+  /**
+   * Maximum payload bytes carried by a single datagram. `Uint8Array` payloads
+   * larger than this are split into fragment packets that share one logical
+   * sequence number. Unset (or smaller payloads) means no fragmentation.
+   */
+  maxPayloadBytes?: number;
   /** Periodic announcement cadence; `0` disables the periodic timer. */
   announceIntervalMs?: number;
   /** Repairs are multicast by default so every receiver missing the gap benefits. */
@@ -43,6 +50,8 @@ export interface SourceStats {
   readonly announcesSent: number;
   readonly staleNacksIgnored: number;
   readonly foreignPacketsIgnored: number;
+  /** Original (non-repair) fragment packets emitted for oversized payloads. */
+  readonly fragmentsSent: number;
 }
 
 interface ResolvedSourceOptions {
@@ -50,10 +59,16 @@ interface ResolvedSourceOptions {
   network: DatagramNetwork;
   clock: Clock;
   repairWindowSize: number;
+  maxPayloadBytes: number | null;
   announceIntervalMs: number;
   repairMode: 'multicast' | 'unicast';
   maxRepairsPerRequest: number;
 }
+
+/** Retained message in the repair window: whole payload or its fragments. */
+type BufferedMessage =
+  | { readonly fragmented: false; readonly payload: unknown }
+  | { readonly fragmented: true; readonly fragments: readonly Uint8Array[] };
 
 /**
  * Single sending source for a NACK-based reliable multicast session.
@@ -62,12 +77,16 @@ interface ResolvedSourceOptions {
  * `repairWindowSize` payloads, answers NACKs for anything still retained, and
  * periodically announces the highest sequence sent plus the oldest sequence it
  * can still repair. NACKs for a previous generation are ignored.
+ *
+ * `Uint8Array` payloads larger than `maxPayloadBytes` are split into fragment
+ * packets that share the message's sequence number; fragment-level NACKs are
+ * answered with exactly the requested pieces.
  */
 export class MulticastSource {
   private readonly options: ResolvedSourceOptions;
   private generation: number;
   private seq = 0;
-  private readonly buffer = new Map<number, unknown>();
+  private readonly buffer = new Map<number, BufferedMessage>();
   private readonly counters = {
     published: 0,
     repairsSent: 0,
@@ -77,6 +96,7 @@ export class MulticastSource {
     announcesSent: 0,
     staleNacksIgnored: 0,
     foreignPacketsIgnored: 0,
+    fragmentsSent: 0,
   };
   private announceTimer: number | null = null;
   private unsubscribe: (() => void) | null = null;
@@ -92,6 +112,13 @@ export class MulticastSource {
     if (announceInterval < 0 || !Number.isFinite(announceInterval)) {
       throw new Error('MulticastSource: announceIntervalMs must be >= 0');
     }
+    const maxPayloadBytes = options.maxPayloadBytes ?? null;
+    if (
+      maxPayloadBytes !== null &&
+      (!Number.isInteger(maxPayloadBytes) || maxPayloadBytes < 1)
+    ) {
+      throw new Error('MulticastSource: maxPayloadBytes must be a positive integer');
+    }
     this.generation = options.generation ?? 1;
     if (!Number.isInteger(this.generation) || this.generation < 1) {
       throw new Error('MulticastSource: generation must be a positive integer');
@@ -101,6 +128,7 @@ export class MulticastSource {
       network: options.network,
       clock: options.clock,
       repairWindowSize: windowSize,
+      maxPayloadBytes,
       announceIntervalMs: announceInterval,
       repairMode: options.repairMode ?? 'multicast',
       maxRepairsPerRequest: options.maxRepairsPerRequest ?? 512,
@@ -154,15 +182,14 @@ export class MulticastSource {
     this.unsubscribe = null;
   }
 
-  /** Publish one payload and return the emitted data packet. */
+  /**
+   * Publish one payload and return the logical data packet (its sequence
+   * number and payload). A `Uint8Array` payload larger than `maxPayloadBytes`
+   * is fragmented on the wire: every fragment carries the returned packet's
+   * `seq`, its own `fragIndex` and the message's `fragCount`.
+   */
   publish(payload: unknown): DataPacket {
     this.seq += 1;
-    this.buffer.set(this.seq, payload);
-    while (this.buffer.size > this.options.repairWindowSize) {
-      const oldest = this.buffer.keys().next();
-      if (oldest.done === true) break;
-      this.buffer.delete(oldest.value);
-    }
     const packet: DataPacket = {
       kind: 'data',
       sourceId: this.sourceId,
@@ -170,9 +197,48 @@ export class MulticastSource {
       seq: this.seq,
       payload,
     };
+    const maxPayloadBytes = this.options.maxPayloadBytes;
+    if (
+      maxPayloadBytes !== null &&
+      payload instanceof Uint8Array &&
+      payload.byteLength > maxPayloadBytes
+    ) {
+      const fragments: Uint8Array[] = [];
+      for (let offset = 0; offset < payload.byteLength; offset += maxPayloadBytes) {
+        fragments.push(payload.slice(offset, offset + maxPayloadBytes));
+      }
+      this.buffer.set(this.seq, { fragmented: true, fragments });
+      this.trimBuffer();
+      for (let fragIndex = 0; fragIndex < fragments.length; fragIndex++) {
+        const fragment: FragmentPacket = {
+          kind: 'fragment',
+          sourceId: this.sourceId,
+          generation: this.generation,
+          seq: this.seq,
+          fragIndex,
+          fragCount: fragments.length,
+          data: fragments[fragIndex]!,
+          repair: false,
+        };
+        this.counters.fragmentsSent += 1;
+        this.options.network.broadcast(this.sourceId, fragment);
+      }
+      this.counters.published += 1;
+      return packet;
+    }
+    this.buffer.set(this.seq, { fragmented: false, payload });
+    this.trimBuffer();
     this.counters.published += 1;
     this.options.network.broadcast(this.sourceId, packet);
     return packet;
+  }
+
+  private trimBuffer(): void {
+    while (this.buffer.size > this.options.repairWindowSize) {
+      const oldest = this.buffer.keys().next();
+      if (oldest.done === true) break;
+      this.buffer.delete(oldest.value);
+    }
   }
 
   /**
@@ -245,14 +311,63 @@ export class MulticastSource {
           deferred += end - seq + 1;
           break;
         }
-        const payload = this.buffer.get(seq);
-        if (payload === undefined) {
+        const message = this.buffer.get(seq);
+        if (message === undefined) {
           unavailable += 1;
           continue;
         }
-        this.sendRepair(seq, payload, from);
-        budget -= 1;
+        if (!message.fragmented) {
+          this.sendRepair(seq, message.payload, from);
+          budget -= 1;
+          continue;
+        }
+        const fragments = message.fragments;
+        if (budget < fragments.length) {
+          // A fragmented message repairs as one packet per fragment; count the
+          // unsent pieces plus one per remaining sequence as deferred.
+          deferred += fragments.length + (end - seq);
+          break;
+        }
+        for (let fragIndex = 0; fragIndex < fragments.length; fragIndex++) {
+          this.sendFragmentRepair(seq, fragIndex, fragments.length, fragments[fragIndex]!, from);
+        }
+        budget -= fragments.length;
       }
+    }
+
+    // Fragment-level requests: the receiver already holds part of the message
+    // and asks only for the pieces it is missing.
+    for (const ref of nack.fragments ?? []) {
+      if (!Number.isInteger(ref.seq) || !Number.isInteger(ref.fragIndex) || ref.fragIndex < 0) {
+        continue;
+      }
+      if (ref.seq < floor || ref.seq > upper) {
+        if (ref.seq < floor) unavailable += 1;
+        continue;
+      }
+      const message = this.buffer.get(ref.seq);
+      if (message === undefined) {
+        unavailable += 1;
+        continue;
+      }
+      if (budget <= 0) {
+        deferred += 1;
+        continue;
+      }
+      if (!message.fragmented) {
+        // The message was never fragmented here; the whole payload satisfies
+        // the request.
+        this.sendRepair(ref.seq, message.payload, from);
+        budget -= 1;
+        continue;
+      }
+      const data = message.fragments[ref.fragIndex];
+      if (data === undefined) {
+        unavailable += 1;
+        continue;
+      }
+      this.sendFragmentRepair(ref.seq, ref.fragIndex, message.fragments.length, data, from);
+      budget -= 1;
     }
 
     this.counters.unavailableRepairs += unavailable;
@@ -280,6 +395,31 @@ export class MulticastSource {
       generation: this.generation,
       seq,
       payload,
+    };
+    this.counters.repairsSent += 1;
+    if (this.options.repairMode === 'unicast') {
+      this.options.network.unicast(this.sourceId, requester, packet);
+    } else {
+      this.options.network.broadcast(this.sourceId, packet);
+    }
+  }
+
+  private sendFragmentRepair(
+    seq: number,
+    fragIndex: number,
+    fragCount: number,
+    data: Uint8Array,
+    requester: EndpointId,
+  ): void {
+    const packet: FragmentPacket = {
+      kind: 'fragment',
+      sourceId: this.sourceId,
+      generation: this.generation,
+      seq,
+      fragIndex,
+      fragCount,
+      data,
+      repair: true,
     };
     this.counters.repairsSent += 1;
     if (this.options.repairMode === 'unicast') {

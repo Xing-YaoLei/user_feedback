@@ -161,12 +161,15 @@ export class Simulation {
       onResyncRequired: (request) => {
         // Choose a start point the receiver can satisfy immediately: the
         // lowest repair floor, moved up to the first already-buffered range
-        // when the floor itself is not buffered.
+        // when the floor itself is not buffered. An overflowed message can
+        // never be delivered, so resume strictly beyond it.
         const firstBuffered = request.buffered.find((range) => range.end >= request.lowestAvailable);
         const chosen =
-          firstBuffered === undefined
-            ? request.lowestAvailable
-            : Math.max(request.lowestAvailable, firstBuffered.start);
+          request.reason === 'reassembly-overflow'
+            ? Math.max(request.lowestAvailable, request.nextExpected + 1)
+            : firstBuffered === undefined
+              ? request.lowestAvailable
+              : Math.max(request.lowestAvailable, firstBuffered.start);
         record.resyncs.push({ at: this.clock.now(), request, startAt: 0 });
         receiverOptions.onResyncRequired?.(request);
         if (!autoResync) return;
