@@ -4,7 +4,7 @@
  */
 
 import { after } from 'node:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ClusterNode, bootstrapConfigFor, nodeDataDir } from '../src/cluster.ts';
@@ -12,6 +12,7 @@ import { kvStateMachine } from '../src/kv.ts';
 import type { KvState } from '../src/kv.ts';
 import { Network } from '../src/network.ts';
 import { RaftNode } from '../src/raft.ts';
+import type { RaftNodeOptions } from '../src/raft.ts';
 import { Scheduler } from '../src/scheduler.ts';
 import { RaftError } from '../src/types.ts';
 import type { LogEntry, NodeId, RaftConfig } from '../src/types.ts';
@@ -35,7 +36,11 @@ after(() => {
 
 export function makeHarness(
   ids: NodeId[],
-  opts: { seed?: number; chaos?: ConstructorParameters<typeof Network>[1] } = {},
+  opts: {
+    seed?: number;
+    chaos?: ConstructorParameters<typeof Network>[1];
+    nodeOptions?: RaftNodeOptions;
+  } = {},
 ): Harness {
   const baseDir = mkdtempSync(
     join(tmpdir(), `raft-test-${process.pid}-${counter++}-`),
@@ -54,6 +59,7 @@ export function makeHarness(
         network,
         nodeDataDir(baseDir, id),
         config,
+        opts.nodeOptions ?? {},
       ),
     );
   }
@@ -77,6 +83,7 @@ export function makeHarness(
 export function addNode(
   h: Harness,
   id: NodeId,
+  options: RaftNodeOptions = {},
 ): ClusterNode<KvState> {
   const node = new ClusterNode(
     id,
@@ -85,9 +92,34 @@ export function addNode(
     h.network,
     nodeDataDir(h.baseDir, id),
     h.config,
+    options,
   );
   h.nodes.set(id, node);
   return node;
+}
+
+/** Raw durable snapshot record for one node, as written to snapshot.json. */
+export interface RawSnapshot {
+  commitIndex: number;
+  lastApplied: number;
+  appliedState: KvState;
+  lastIncludedIndex?: number;
+  lastIncludedTerm?: number;
+  config?: RaftConfig;
+  boundaryState?: KvState;
+}
+
+export function readSnapshotFile(h: Harness, id: NodeId): RawSnapshot {
+  return JSON.parse(
+    readFileSync(join(nodeDataDir(h.baseDir, id), 'snapshot.json'), 'utf8'),
+  ) as RawSnapshot;
+}
+
+/** Raw durable log record for one node, as written to log.json. */
+export function readLogFile(h: Harness, id: NodeId): LogEntry[] {
+  return JSON.parse(
+    readFileSync(join(nodeDataDir(h.baseDir, id), 'log.json'), 'utf8'),
+  ) as LogEntry[];
 }
 
 export function leader(h: Harness): RaftNode<KvState> | undefined {

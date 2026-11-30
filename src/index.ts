@@ -13,6 +13,8 @@ export {
   PersistentStore,
   type PersistedState,
   type SnapshotData,
+  type ResolvedSnapshot,
+  type AppliedCheckpoint,
 } from './persistence.ts';
 export {
   ClusterNode,
@@ -31,6 +33,8 @@ export {
   quorumSize,
   sameVoters,
   type Command,
+  type InstallSnapshotRequest,
+  type InstallSnapshotResponse,
   type LogEntry,
   type NodeId,
   type RaftConfig,

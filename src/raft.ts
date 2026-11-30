@@ -7,13 +7,14 @@
  *   - node restart from a per-node durable directory
  *   - linearizable reads via the ReadIndex/quorum-confirmation protocol (§6.4)
  *   - online membership replacement with joint consensus C_old,new (§6)
+ *   - log compaction and InstallSnapshot catch-up for lagging followers (§7)
  *
  * All time and message delivery come from the injected Scheduler/Network,
  * making every run deterministic and reproducible from a seed.
  */
 
 import type { Network } from './network.ts';
-import type { PersistentStore } from './persistence.ts';
+import type { PersistentStore, ResolvedSnapshot } from './persistence.ts';
 import type { Scheduler, TimerHandle } from './scheduler.ts';
 import {
   quorumSize,
@@ -24,6 +25,8 @@ import type {
   AppendEntriesRequest,
   AppendEntriesResponse,
   Command,
+  InstallSnapshotRequest,
+  InstallSnapshotResponse,
   LogEntry,
   NodeId,
   RaftConfig,
@@ -40,6 +43,15 @@ export interface RaftNodeOptions {
   electionMaxMs?: number;
   /** Default deadline for client operations, in virtual milliseconds. */
   clientTimeoutMs?: number;
+  /**
+   * Compact the applied log prefix once this many *trailing* entries remain
+   * behind the applied index. The default keeps a generous window so ordinary
+   * runs retain their full history; callers that want aggressive compaction
+   * (or tests) can lower it, or call `compactLog()` directly.
+   */
+  snapshotTrailingEntries?: number;
+  /** Disable automatic compaction (manual `compactLog()` still works). */
+  autoCompact?: boolean;
 }
 
 export interface ChangeConfigOptions {
@@ -109,6 +121,9 @@ export class RaftNode<S> {
   private readWaiters: ReadWaiter[] = [];
   private configWaiters = new Map<number, ConfigWaiter>();
 
+  /** Observability: how many snapshots this node has installed from a leader. */
+  private snapshotsInstalled = 0;
+
   private electionTimer: TimerHandle | undefined;
   private heartbeatTimer: TimerHandle | undefined;
   private stopped = false;
@@ -132,6 +147,8 @@ export class RaftNode<S> {
       electionMinMs: options.electionMinMs ?? 150,
       electionMaxMs: options.electionMaxMs ?? 300,
       clientTimeoutMs: options.clientTimeoutMs ?? 2000,
+      snapshotTrailingEntries: options.snapshotTrailingEntries ?? 1024,
+      autoCompact: options.autoCompact ?? true,
     };
 
     // Reload durable state.
@@ -144,7 +161,9 @@ export class RaftNode<S> {
     this.lastApplied = snap.lastApplied;
     this.appliedState = snap.appliedState;
 
-    // Replay any committed entries not covered by the durable snapshot.
+    // A compacted log begins at the snapshot boundary: older entries were
+    // already applied into `appliedState` before they were discarded, so they
+    // are not replayed. Replay whatever committed suffix survives on disk.
     for (const entry of this.log) {
       if (entry.index > this.lastApplied && entry.index <= this.commitIndex) {
         this.applyEntry(entry);
@@ -203,8 +222,39 @@ export class RaftNode<S> {
     return this.log;
   }
 
+  /** Index of the last log entry covered by the node's durable snapshot. */
+  getSnapshotIndex(): number {
+    return this.store.snapshotBoundary();
+  }
+
+  /**
+   * Number of snapshots this node has installed from a leader since it was
+   * constructed. Resets on restart, like all volatile counters.
+   */
+  getSnapshotsInstalled(): number {
+    return this.snapshotsInstalled;
+  }
+
+  /** Lowest log index still present locally (the snapshot boundary). */
+  getFirstLogIndex(): number {
+    return this.store.firstIndex();
+  }
+
   isMemberOf(config: RaftConfig): boolean {
     return config.voters.includes(this.id);
+  }
+
+  /**
+   * Force compaction of the applied log prefix, keeping `trailingEntries`
+   * entries behind the applied index. Returns true when the boundary moved.
+   *
+   * Safe to call at any time; the node refuses to discard anything it has not
+   * yet applied, and a snapshot always carries the configuration and state
+   * machine value in force at the new boundary.
+   */
+  compactLog(trailingEntries = this.opts.snapshotTrailingEntries): boolean {
+    if (this.stopped) return false;
+    return this.maybeCompact(trailingEntries, true);
   }
 
   /* ============================================================== */
@@ -561,6 +611,12 @@ export class RaftNode<S> {
       case 'AppendEntriesResp':
         this.handleAppendEntriesResp(message);
         break;
+      case 'InstallSnapshot':
+        this.handleInstallSnapshot(message);
+        break;
+      case 'InstallSnapshotResp':
+        this.handleInstallSnapshotResp(message);
+        break;
     }
   }
 
@@ -630,9 +686,20 @@ export class RaftNode<S> {
   }
 
   private sendAppendEntriesTo(peer: NodeId, barrier: number): void {
-    const next = this.nextIndex.get(peer) ?? this.lastLogIndex() + 1;
+    let next = this.nextIndex.get(peer) ?? this.lastLogIndex() + 1;
+    // The peer needs an entry the leader has already compacted: transfer the
+    // snapshot instead of an append it could never match.
+    if (next <= this.store.firstIndex() && this.store.snapshotBoundary() > 0) {
+      this.sendSnapshotTo(peer);
+      return;
+    }
+    if (next > this.lastLogIndex() + 1) next = this.lastLogIndex() + 1;
     const prev = this.store.entryAt(next - 1);
-    if (!prev) return;
+    if (!prev) {
+      // The leader compacted past what this peer asked for.
+      if (this.store.snapshotBoundary() > 0) this.sendSnapshotTo(peer);
+      return;
+    }
     const entries = this.log.filter((e) => e.index >= next);
     const req: AppendEntriesRequest = {
       type: 'AppendEntries',
@@ -650,6 +717,133 @@ export class RaftNode<S> {
     this.send(peer, req);
   }
 
+  /* -------------------------------------------------------------- */
+  /* InstallSnapshot (leader side)                                  */
+  /* -------------------------------------------------------------- */
+
+  private sendSnapshotTo(peer: NodeId): void {
+    const snap = this.store.resolvedSnapshot();
+    // Only a compacted snapshot (boundary > 0) carries information a lagging
+    // follower lacks; an uncompacted node has nothing better than its log.
+    if (snap.lastIncludedIndex <= 0) return;
+    const req: InstallSnapshotRequest = {
+      type: 'InstallSnapshot',
+      term: this.currentTerm,
+      leaderId: this.id,
+      lastIncludedIndex: snap.lastIncludedIndex,
+      lastIncludedTerm: snap.lastIncludedTerm,
+      config: snap.config,
+      appliedState: snap.appliedState,
+      commitIndex: this.commitIndex,
+    };
+    this.send(peer, req);
+  }
+
+  private handleInstallSnapshot(req: InstallSnapshotRequest): void {
+    if (req.term < this.currentTerm) {
+      this.replyInstallSnapshot(req, false, this.lastLogIndex());
+      return;
+    }
+    if (req.term > this.currentTerm) this.becomeFollower(req.term);
+    if (this.role !== 'follower') this.becomeFollower(req.term);
+    else this.resetElectionTimer();
+
+    // A node that has already applied beyond the snapshot's boundary refuses
+    // the older snapshot: its state machine is ahead and adopting the snapshot
+    // would move it backwards. It reports its own progress so the leader can
+    // continue with ordinary appends from there.
+    if (req.lastIncludedIndex < this.lastApplied) {
+      this.replyInstallSnapshot(req, false, this.lastApplied, 'stale');
+      return;
+    }
+    // Same boundary already applied: state machines agree (committed entries
+    // are unique). Still adopt the boundary so this node can match subsequent
+    // appends without holding the (now compacted) prefix, unless it has
+    // already compacted at least this far on its own.
+    if (req.lastIncludedIndex === this.lastApplied) {
+      if (this.store.snapshotBoundary() < req.lastIncludedIndex) {
+        this.installSnapshotState(req);
+        this.snapshotsInstalled += 1;
+      } else {
+        this.commitIndex = Math.max(this.commitIndex, req.lastIncludedIndex);
+      }
+      this.replyInstallSnapshot(req, true, this.lastApplied);
+      return;
+    }
+
+    this.installSnapshotState(req);
+    this.snapshotsInstalled += 1;
+    this.replyInstallSnapshot(req, true, this.lastApplied);
+  }
+
+  /** Adopt the leader's snapshot: state machine, boundary, config and log. */
+  private installSnapshotState(req: InstallSnapshotRequest): void {
+    this.store.installSnapshot({
+      lastIncludedIndex: req.lastIncludedIndex,
+      lastIncludedTerm: req.lastIncludedTerm,
+      config: req.config,
+      appliedState: req.appliedState as S,
+      commitIndex: req.commitIndex,
+    });
+    this.log = [...this.store.getLog()];
+    // The durable checkpoint already caps commitIndex at the surviving log end;
+    // mirror it (never beyond a contained entry) so the in-memory commit point
+    // stays consistent with what this node can actually verify.
+    const durableCommit = this.store.loadSnapshot().commitIndex;
+    this.commitIndex = Math.min(
+      Math.max(this.commitIndex, durableCommit),
+      this.lastLogIndex(),
+    );
+    this.lastApplied = req.lastIncludedIndex;
+    this.appliedState = req.appliedState as S;
+    // The boundary entry carries the snapshot config; a retained suffix may
+    // hold a newer configuration, so re-derive from the surviving log.
+    this.config = this.latestConfigAt(this.log.length - 1) ?? req.config;
+    this.resetElectionTimer();
+    // A retained suffix may already be committed per the leader's snapshot.
+    this.advanceApplied();
+    this.resolveWrites();
+    this.resolveConfigWaiters();
+  }
+
+  private replyInstallSnapshot(
+    req: InstallSnapshotRequest,
+    success: boolean,
+    matchIndex: number,
+    reason?: 'stale',
+  ): void {
+    const resp: InstallSnapshotResponse = {
+      type: 'InstallSnapshotResp',
+      term: this.currentTerm,
+      followerId: this.id,
+      success,
+      matchIndex,
+      reason,
+    };
+    this.send(req.leaderId, resp);
+  }
+
+  private handleInstallSnapshotResp(resp: InstallSnapshotResponse): void {
+    if (resp.term > this.currentTerm) {
+      this.becomeFollower(resp.term);
+      return;
+    }
+    if (this.role !== 'leader' || resp.term !== this.currentTerm) return;
+    const peer = resp.followerId;
+
+    // The peer is at or ahead of our snapshot boundary. Record that progress
+    // so commit accounting and subsequent appends use the right base.
+    const matched = Math.max(this.matchIndex.get(peer) ?? 0, resp.matchIndex);
+    this.matchIndex.set(peer, matched);
+    this.nextIndex.set(peer, Math.max(this.nextIndex.get(peer) ?? 1, matched + 1));
+    this.advanceCommitIndex();
+    // If it still cannot accept ordinary appends from `nextIndex`, the append
+    // path re-sends the snapshot; otherwise replication continues normally.
+    if ((this.nextIndex.get(peer) ?? 0) <= this.lastLogIndex()) {
+      this.sendAppendEntriesTo(peer, this.commitIndex);
+    }
+  }
+
   private handleAppendEntries(req: AppendEntriesRequest): void {
     if (req.term < this.currentTerm) {
       this.replyAppendEntries(req, false, this.lastLogIndex());
@@ -665,6 +859,22 @@ export class RaftNode<S> {
       this.resetElectionTimer();
     }
 
+    const first = this.store.firstIndex();
+    // A request whose anchor sits below the local snapshot boundary cannot be
+    // matched by log inspection. Report the boundary so the leader resumes at
+    // an index this follower can still verify (its sentinel entry).
+    if (req.prevLogIndex < first) {
+      const resp: AppendEntriesResponse = {
+        type: 'AppendEntriesResp',
+        term: this.currentTerm,
+        followerId: this.id,
+        success: false,
+        matchIndex: this.lastLogIndex(),
+        snapshotIndex: first,
+      };
+      this.send(req.leaderId, resp);
+      return;
+    }
     const prev = this.store.entryAt(req.prevLogIndex);
     if (!prev || prev.term !== req.prevLogTerm) {
       const hint = prev
@@ -674,6 +884,9 @@ export class RaftNode<S> {
       return;
     }
 
+    // Re-appending entries that are already present is a no-op inside the
+    // store (identical term/config entries are kept), and entries can never
+    // fall at or below the sentinel because prevLogIndex >= firstIndex here.
     if (req.entries.length > 0) {
       this.store.appendEntries(req.entries[0].index, req.entries);
       this.log = [...this.store.getLog()];
@@ -717,8 +930,11 @@ export class RaftNode<S> {
     const peer = resp.followerId;
 
     if (resp.success) {
+      // A follower may hold an uncommitted tail beyond the leader's log; its
+      // reported match can never exceed what the leader itself has.
+      const reported = Math.min(resp.matchIndex, this.lastLogIndex());
       const previousMatch = this.matchIndex.get(peer) ?? 0;
-      this.matchIndex.set(peer, Math.max(previousMatch, resp.matchIndex));
+      this.matchIndex.set(peer, Math.max(previousMatch, reported));
       this.nextIndex.set(peer, (this.matchIndex.get(peer) ?? 0) + 1);
 
       if (resp.barrierRound && resp.barrierRound === this.barrierRound) {
@@ -734,6 +950,18 @@ export class RaftNode<S> {
         this.sendAppendEntriesTo(peer, this.commitIndex);
       }
     } else {
+      // The follower's log begins at a compacted boundary the leader can still
+      // anchor: resume right after it (its sentinel term must match by log
+      // matching). If the leader compacted that anchor away, send a snapshot.
+      if (resp.snapshotIndex !== undefined && resp.snapshotIndex > 0) {
+        if (this.store.entryAt(resp.snapshotIndex)) {
+          this.nextIndex.set(peer, resp.snapshotIndex + 1);
+          this.sendAppendEntriesTo(peer, this.commitIndex);
+        } else {
+          this.sendSnapshotTo(peer);
+        }
+        return;
+      }
       // Backtrack and retry (conflict-term optimization is not required).
       const backtrack = Math.max(
         1,
@@ -781,7 +1009,7 @@ export class RaftNode<S> {
       }
     }
     if (changed) {
-      this.store.saveSnapshot({
+      this.store.saveApplied({
         commitIndex: this.commitIndex,
         lastApplied: this.lastApplied,
         appliedState: this.appliedState,
@@ -789,7 +1017,77 @@ export class RaftNode<S> {
       this.resolveWrites();
       this.resolveConfigWaiters();
       this.processBarrierAcks();
+      this.maybeCompact(this.opts.snapshotTrailingEntries);
     }
+  }
+
+  /**
+   * Trim the applied log prefix into a durable snapshot once it exceeds the
+   * trailing window. Records the boundary entry's term and the configuration
+   * active there (joint configs included) so the snapshot alone can restore a
+   * lagging follower.
+   */
+  private maybeCompact(trailingEntries: number, force = false): boolean {
+    if (!this.opts.autoCompact && !force) return false;
+    const trailing = Math.max(0, trailingEntries);
+    // Automatic compaction runs in chunks rather than on every apply: wait
+    // until twice the trailing window has accumulated, then trim back down to
+    // it. This amortises the rewrite cost while bounding log growth. A manual
+    // `compactLog()` bypasses the gate and trims immediately.
+    if (
+      !force &&
+      this.lastApplied - this.store.snapshotBoundary() <= trailing * 2
+    ) {
+      return false;
+    }
+    const boundary = this.lastApplied - trailing;
+    if (boundary <= this.store.snapshotBoundary()) return false;
+    const entry = this.store.entryAt(boundary);
+    if (!entry) return false;
+    // A configuration entry at the boundary must carry its exact config; for
+    // ordinary entries the configuration in force is the latest one at/below
+    // the boundary.
+    const config = entry.config ?? this.latestConfigAtIndex(boundary);
+    if (!config) return false;
+
+    // Capture the state machine value at the boundary. The node keeps only the
+    // newest applied state, so an older boundary is rebuilt by replaying the
+    // surviving log forward to it.
+    const boundaryState = this.stateAt(boundary);
+    this.store.compactTo(boundary, entry.term, config, boundaryState);
+    // The in-memory log must mirror the durable trimming.
+    this.log = [...this.store.getLog()];
+    return true;
+  }
+
+  /**
+   * State machine value after applying through `index`.
+   *
+   * The node keeps only the newest applied state, so an older boundary value
+   * is rebuilt by replaying the surviving log from the current compaction
+   * boundary forward. Index bounds are clamped to what is still available.
+   */
+  private stateAt(index: number): S {
+    if (index >= this.lastApplied) return this.appliedState;
+    const startBoundary = this.store.snapshotBoundary();
+    const base = this.store.resolvedSnapshot();
+    let state = base.appliedState;
+    let applied = startBoundary;
+    for (const entry of this.log) {
+      if (entry.index <= applied) continue;
+      if (entry.index > index) break;
+      state = this.reduceEntry(state, entry);
+      applied = entry.index;
+    }
+    return state;
+  }
+
+  private reduceEntry(state: S, entry: LogEntry): S {
+    const command = entry.command as { type?: string } | null;
+    if (command && (command.type === '__noop__' || command.type === '__config__')) {
+      return state;
+    }
+    return this.sm.reduce(state, entry.command, entry.index, entry.term);
   }
 
   private applyEntry(entry: LogEntry): void {
@@ -976,6 +1274,15 @@ export class RaftNode<S> {
       if (entry?.config) return entry.config;
     }
     return undefined;
+  }
+
+  /** Latest configuration carried by an entry with index <= `index`. */
+  private latestConfigAtIndex(index: number): RaftConfig | undefined {
+    for (let i = this.log.length - 1; i >= 0; i--) {
+      const entry = this.log[i];
+      if (entry.index <= index && entry.config) return entry.config;
+    }
+    return this.config;
   }
 
   /**

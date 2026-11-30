@@ -88,13 +88,54 @@ export interface AppendEntriesResponse {
   readBarrier?: number;
   /** Echoes the confirmation round this response acknowledges. */
   barrierRound?: number;
+  /**
+   * Set on failure when the follower cannot match `prevLogIndex` because it has
+   * already compacted its log through this index. The leader resumes from
+   * `snapshotIndex + 1` (or sends a snapshot if it has compacted further).
+   */
+  snapshotIndex?: number;
+}
+
+/**
+ * Full state transfer used when the leader has discarded the log prefix a
+ * follower needs. The snapshot is self-describing: it fixes the last included
+ * entry (index + term, which keeps log matching intact), the membership
+ * configuration that was active there — joint configurations included — and
+ * the state machine value produced by applying through that entry.
+ */
+export interface InstallSnapshotRequest {
+  type: 'InstallSnapshot';
+  term: number;
+  leaderId: NodeId;
+  /** Last log entry whose effects are contained in `appliedState`. */
+  lastIncludedIndex: number;
+  lastIncludedTerm: number;
+  /** Configuration in force at `lastIncludedIndex` (may carry `joint`). */
+  config: RaftConfig;
+  /** State machine value after applying every entry through lastIncludedIndex. */
+  appliedState: unknown;
+  /** Leader commit index when the snapshot was taken. */
+  commitIndex: number;
+}
+
+export interface InstallSnapshotResponse {
+  type: 'InstallSnapshotResp';
+  term: number;
+  followerId: NodeId;
+  success: boolean;
+  /** Snapshot boundary the follower holds after the exchange (install or reject). */
+  matchIndex: number;
+  /** `stale` when the follower had already applied through a later entry. */
+  reason?: 'stale';
 }
 
 export type RaftMessage =
   | RequestVoteRequest
   | RequestVoteResponse
   | AppendEntriesRequest
-  | AppendEntriesResponse;
+  | AppendEntriesResponse
+  | InstallSnapshotRequest
+  | InstallSnapshotResponse;
 
 /* ------------------------------------------------------------------ */
 /* Errors                                                              */
