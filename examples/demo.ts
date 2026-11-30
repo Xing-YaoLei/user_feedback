@@ -41,8 +41,26 @@ async function main(): Promise<void> {
   transport.emitAck('ch-2', 1, false);
   await h4.settled;
 
+  // 同一标识重开：ch-1 关闭后可重开为新代次，序号重新从 1 开始；
+  // keepCurrentOpen 让 ch-2 保持开放（一条连接上的多条通道并行）。
+  tracker.openChannel('ch-1', { keepCurrentOpen: true });
+  const h5 = transport.publish({ messageId: 'order-42', routingKey: 'd' }, { channelId: 'ch-2' });
+
+  // 连接关闭前的跨通道批量等待：登记时固定各通道当前代次未终结的发布。
+  const drain = transport.waitForChannelSettlements(['ch-1', 'ch-2']);
+  // 登记后继续发布不进入本批次。
+  const h6 = transport.publish({ messageId: 'order-42', routingKey: 'e' });
+  transport.emitAck('ch-2', 2, false);
+  const batches = await drain;
+  console.log(
+    'drained batches:',
+    batches.map((b) => `${b.channelId}#${b.generation} -> ${b.settlements.map((s) => s.terminalStatus)}`),
+  );
+  transport.emitAck('ch-1', 1, false); // h6 在重开后的 ch-1 新代次上独立终结
+  await h6.settled;
+
   console.log('all records for messageId order-42:', tracker.getRecordsByMessageId('order-42').length);
-  console.log('old channel diagnostics:', tracker.getChannelDiagnostics('ch-1'));
+  console.log('old channel diagnostics:', tracker.getChannelDiagnostics('ch-1', 1));
 }
 
 main().catch((err: unknown) => {

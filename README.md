@@ -39,12 +39,19 @@ node examples/demo.ts
    新通道是新代次（generation 递增）并从 1 重新编号。旧通道的迟到事件
    （ack/nack/return/accepted/重复 close）只进入原通道诊断（`lateEvents`），
    不改动任何账目；无法关联的事件进入 `ignoredEvents`；未知通道事件进入 `orphan:<id>` 诊断。
-6. **背压**：未终结发布（prepared + pending）占用容量，达到 `maxUnconfirmed` 时
+6. **多通道并行与同标识重开**：`openChannel` 默认自动关闭当前开放通道；
+   传 `{ keepCurrentOpen: true }` 可让多条通道并行开放（对应一条连接上的多条 AMQP 通道）。
+   同一标识的通道关闭后可重开：重开是新代次、序号重新从 1 开始，
+   旧代次的账目与诊断保留可查（`getChannelDiagnostics(channelId, generation)`）。
+7. **跨通道批量等待**：`waitForChannelSettlements(channelIds)` 在登记时固定各通道
+   当前代次中已 prepare 且尚未终结的发布，全部终结后按通道逐条返回结算；
+   登记后的新发布、重开后的新代次发布都不进入结束条件。适合连接关闭前的排水。
+8. **背压**：未终结发布（prepared + pending）占用容量，达到 `maxUnconfirmed` 时
    `preparePublish` 在接纳新发布前抛 `BackpressureError`；终结即释放名额。
-7. **等待可取消**：`waitForSettlement(publishId, abortSignal)` 可被 `AbortSignal` 取消，
-   取消只移除等待者，发布账目保留、继续占用容量，终结仍只通知一次。
-8. **账目保留**：终结后的记录仍可通过 `getRecord` / `getRecordsByMessageId` /
-   `getAllRecords` 查询，退回事实与断线后的不确定状态在诊断中始终可见。
+9. **等待可取消**：`waitForSettlement(publishId, abortSignal)` 与批量等待都可被
+   `AbortSignal` 取消，取消只移除等待者，发布账目保留、继续占用容量，终结仍只通知一次。
+10. **账目保留**：终结后的记录仍可通过 `getRecord` / `getRecordsByMessageId` /
+    `getAllRecords` 查询，退回事实与断线后的不确定状态在诊断中始终可见。
 
 ## 模块入口
 
@@ -55,7 +62,7 @@ node examples/demo.ts
 | `src/adapter.ts` | `InMemoryTransportAdapter`：把普通发送调用翻译成跟踪器事件（含两阶段 `prepare`/`accept`） |
 | `src/index.ts` | 统一导出入口 |
 | `examples/demo.ts` | 可运行示例 |
-| `test/*.test.ts` | 32 个测试，覆盖全部规则与交错/崩溃场景 |
+| `test/*.test.ts` | 41 个测试，覆盖全部规则与交错/崩溃场景 |
 
 ## 快速上手
 
@@ -93,13 +100,23 @@ transport.accept(handle);
 transport.emitChannelClosed({ channelId: 'ch-1', replyCode: 320, replyText: 'forced' });
 // 未终结发布 -> channel-closed-indeterminate
 tracker.openChannel('ch-2'); // generation 2，序号重新从 1 开始
+tracker.openChannel('ch-1', { keepCurrentOpen: true }); // 同标识重开为新代次，ch-2 保持开放
+```
+
+连接关闭前的跨通道批量等待：
+
+```ts
+// 登记时固定 ch-1、ch-2 当前代次未终结的发布；登记后的新发布不影响结束条件
+const batches = await transport.waitForChannelSettlements(['ch-1', 'ch-2']);
+// batches: [{ channelId, generation, settlements: Settlement[] }]
 ```
 
 ## 查询与诊断 API 摘要
 
 - `getRecord(publishId)` / `getRecordsByMessageId(messageId)` / `getAllRecords()`
-- `getChannelDiagnostics(channelId)` / `getAllChannelDiagnostics()`：`lateEvents`、`ignoredEvents`
-- `waitForSettlement(publishId, signal?)`、`onTerminal(fn)`、`onReturn(fn)`
+- `getChannelDiagnostics(channelId, generation?)` / `getAllChannelDiagnostics()`：`lateEvents`、`ignoredEvents`；重开前的历史代次按 generation 可查
+- `waitForSettlement(publishId, signal?)`、`waitForChannelSettlements(channelIds, signal?)`、`onTerminal(fn)`、`onReturn(fn)`
+- `openChannel(channelId, { keepCurrentOpen? })`：默认关闭当前开放通道；同标识关闭后可重开为新代次
 - 只读指标：`unconfirmedCount`、`maxUnconfirmed`、`currentChannelId`、`currentGeneration`
 
 ## 测试覆盖场景
@@ -109,4 +126,7 @@ tracker.openChannel('ch-2'); // generation 2，序号重新从 1 开始
 - multiple 范围确认、`multiple=0` 全量（含 prepared）、乱序单条、范围重叠/重复确认只终结一次
 - 容量背压、等待取消不释放名额、终结释放名额
 - 通道关闭不确定终结、新代次重新编号、旧通道迟到事件进诊断、未知通道孤儿诊断
+- 多通道并行开放（keepCurrentOpen）、同标识关闭后重开（新代次、序号复用、历史代次诊断可查）
+- 跨通道批量等待：登记时固定未终结发布、登记后新发布不进入结束条件、
+  关闭重开后旧批次与另一通道一起结算、空批次立即返回、取消与 dispose
 - 端到端：发送→退回→范围 ack→崩溃→新通道重发；乱序确认与 `multiple=0` 交错

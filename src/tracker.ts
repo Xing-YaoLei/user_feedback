@@ -9,6 +9,7 @@ import type {
   AcceptedEvent,
   ChannelClosedEvent,
   ChannelDiagnostics,
+  ChannelSettlementBatch,
   ConfirmEvent,
   DiagnosticEvent,
   DiagnosticKind,
@@ -30,6 +31,14 @@ export interface ConfirmTrackerOptions {
   now?: () => number;
   /** 注入内部发布标识生成器，测试用。 */
   generateId?: () => string;
+}
+
+export interface OpenChannelOptions {
+  /**
+   * 为 true 时不自动关闭当前仍开放的通道，允许多条通道并行开放
+   * （对应一条连接上的多条 AMQP 通道）。缺省为 false，保持既有行为。
+   */
+  keepCurrentOpen?: boolean;
 }
 
 interface MutableRecord {
@@ -83,6 +92,11 @@ export interface ReturnListener {
  * - 每条发布只终结一次，终结通知只发一次；账目保留到通道/跟踪器生命周期结束。
  * - 通道关闭使未终结发布进入不确定状态；新通道是新代次并重新编号；
  *   旧通道的迟到事件只进入原通道诊断，不改动账目。
+ * - 同一标识的通道关闭后可重开：重开是新代次、序号重新从 1 开始，
+ *   旧代次的账目与诊断保留可查；openChannel 默认自动关闭当前开放通道，
+ *   传 keepCurrentOpen 可让多条通道并行开放。
+ * - waitForChannelSettlements 在登记时固定各通道当前代次未终结的发布，
+ *   全部终结后按通道逐条返回结算；登记后的新发布不影响结束条件。
  * - 等待者可取消，取消不影响账目与容量占用；容量满时在接纳前背压。
  */
 export class ConfirmTracker {
@@ -90,7 +104,12 @@ export class ConfirmTracker {
   readonly #now: () => number;
   readonly #generateId: () => string;
 
+  /** 每个通道标识当前的通道状态（开放，或关闭后尚未被同标识重开）。 */
   #channels = new Map<string, ChannelState>();
+  /** 有史以来创建的全部通道代次（含孤儿诊断容器），按创建顺序。 */
+  #allStates: ChannelState[] = [];
+  /** 代次计数器：每开放一代（含同标识重开）递增。 */
+  #generationCounter = 0;
   #currentChannel: ChannelState | null = null;
 
   #recordsById = new Map<string, MutableRecord>();
@@ -118,20 +137,24 @@ export class ConfirmTracker {
   // ---------------------------------------------------------------- 通道管理
 
   /**
-   * 开放新一代通道并重新编号。旧通道若仍开放会先按通道关闭处理，
-   * 其未终结发布进入不确定状态。
+   * 开放新一代通道并重新编号。默认先把仍开放的当前通道按通道关闭处理，
+   * 其未终结发布进入不确定状态；传 { keepCurrentOpen: true } 可让当前通道
+   * 保持开放，实现多通道并行。同一标识在关闭后可重开：重开是新代次、
+   * 序号重新从 1 开始，旧代次账目与诊断保留在档案中可查。
    */
-  openChannel(channelId: string): void {
+  openChannel(channelId: string, options: OpenChannelOptions = {}): void {
     if (this.#disposed) {
       throw new Error('ConfirmTracker has been disposed');
     }
-    if (this.#channels.has(channelId)) {
+    const existing = this.#channels.get(channelId);
+    if (existing?.open) {
       throw new Error(`Channel ${channelId} already exists`);
     }
-    if (this.#currentChannel?.open) {
+    if (!options.keepCurrentOpen && this.#currentChannel?.open) {
       this.closeChannel({ channelId: this.#currentChannel.channelId });
     }
-    const generation = this.#channels.size + 1;
+    // 同标识重开：已关闭的旧代次保留在 #allStates 档案中，新代次取代它成为当前状态。
+    const generation = ++this.#generationCounter;
     const state: ChannelState = {
       channelId,
       generation,
@@ -142,6 +165,7 @@ export class ConfirmTracker {
       ignoredEvents: [],
     };
     this.#channels.set(channelId, state);
+    this.#allStates.push(state);
     this.#currentChannel = state;
   }
 
@@ -536,6 +560,58 @@ export class ConfirmTracker {
     });
   }
 
+  /**
+   * 一次跨通道等待：登记时固定各指定通道当前代次中已 prepare 且尚未终结的发布，
+   * 等到这批发布全部终结后，按通道逐条返回结算（确认/退回事实/关闭时的不确定，
+   * 规则与 waitForSettlement 相同）。
+   *
+   * - 等待开始后继续发布、或通道以同一标识重开后的新代次发布，都不进入结束条件。
+   * - 已终结的发布不进入批次；未终结发布为空的通道立即得到空批次。
+   * - AbortSignal 只取消等待者，不影响任何发布账目与容量占用。
+   */
+  waitForChannelSettlements(
+    channelIds: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<ChannelSettlementBatch[]> {
+    if (this.#disposed) {
+      return Promise.reject(new Error('ConfirmTracker has been disposed'));
+    }
+    // 登记时固定：逐通道快照当前代次的未终结发布（pending 集合只含未终结记录）。
+    const batches: { channelId: string; generation: number; publishIds: string[] }[] = [];
+    const seen = new Set<string>();
+    for (const channelId of channelIds) {
+      if (seen.has(channelId)) {
+        continue;
+      }
+      seen.add(channelId);
+      const state = this.#channels.get(channelId);
+      if (!state) {
+        return Promise.reject(new ChannelNotOpenError(channelId));
+      }
+      batches.push({
+        channelId,
+        generation: state.generation,
+        publishIds: [...state.pending].map((record) => record.publishId),
+      });
+    }
+
+    if (signal?.aborted) {
+      return Promise.reject(
+        new WaitCancelledError(`channels:${[...seen].join(',')}`),
+      );
+    }
+
+    return Promise.all(
+      batches.map(async (batch) => ({
+        channelId: batch.channelId,
+        generation: batch.generation,
+        settlements: await Promise.all(
+          batch.publishIds.map((publishId) => this.waitForSettlement(publishId, signal)),
+        ),
+      })),
+    );
+  }
+
   /** 订阅终结通知；返回取消订阅函数。每条发布至多触发一次。 */
   onTerminal(listener: TerminalListener): () => void {
     this.#terminalListeners.add(listener);
@@ -577,32 +653,24 @@ export class ConfirmTracker {
     return this.#maxUnconfirmed;
   }
 
-  /** 通道诊断视图；旧通道的迟到事件与开放通道的无效事件分别列出。 */
-  getChannelDiagnostics(channelId: string): ChannelDiagnostics | null {
-    const state = this.#channels.get(channelId);
-    if (!state) {
-      return null;
+  /**
+   * 通道诊断视图；旧通道的迟到事件与开放通道的无效事件分别列出。
+   * 同标识重开后默认返回当前代次；传 generation 可查历史代次。
+   */
+  getChannelDiagnostics(channelId: string, generation?: number): ChannelDiagnostics | null {
+    if (generation === undefined) {
+      const state = this.#channels.get(channelId);
+      return state ? this.#diagnosticsView(state) : null;
     }
-    return {
-      channelId: state.channelId,
-      generation: state.generation,
-      open: state.open,
-      lastDeliverySeq: state.lastDeliverySeq,
-      lateEvents: [...state.lateEvents],
-      ignoredEvents: [...state.ignoredEvents],
-    };
+    const state = this.#allStates.find(
+      (candidate) => candidate.channelId === channelId && candidate.generation === generation,
+    );
+    return state ? this.#diagnosticsView(state) : null;
   }
 
-  /** 全部通道诊断。 */
+  /** 全部通道诊断（含同标识重开前的历史代次），按创建顺序。 */
   getAllChannelDiagnostics(): ChannelDiagnostics[] {
-    return [...this.#channels.values()].map((state) => ({
-      channelId: state.channelId,
-      generation: state.generation,
-      open: state.open,
-      lastDeliverySeq: state.lastDeliverySeq,
-      lateEvents: [...state.lateEvents],
-      ignoredEvents: [...state.ignoredEvents],
-    }));
+    return this.#allStates.map((state) => this.#diagnosticsView(state));
   }
 
   // ---------------------------------------------------------------- 生命周期
@@ -657,6 +725,17 @@ export class ConfirmTracker {
     };
   }
 
+  #diagnosticsView(state: ChannelState): ChannelDiagnostics {
+    return {
+      channelId: state.channelId,
+      generation: state.generation,
+      open: state.open,
+      lastDeliverySeq: state.lastDeliverySeq,
+      lateEvents: [...state.lateEvents],
+      ignoredEvents: [...state.ignoredEvents],
+    };
+  }
+
   #pushDiagnostic(
     state: ChannelState,
     kind: DiagnosticKind,
@@ -700,6 +779,7 @@ export class ConfirmTracker {
         ignoredEvents: [],
       };
       this.#channels.set(syntheticKey, state);
+      this.#allStates.push(state);
     }
     this.#pushDiagnostic(state, kind, payload, reason);
   }

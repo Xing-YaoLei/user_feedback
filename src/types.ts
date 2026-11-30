@@ -123,6 +123,21 @@ export interface Settlement {
   settledAt: number;
 }
 
+/**
+ * 一次跨通道等待（waitForChannelSettlements）按通道返回的结算批次。
+ *
+ * 批次在登记时固定：只含该通道当前代次中已 prepare 且尚未终结的发布；
+ * 登记之后的新发布、以及同标识重开后的新代次发布，都不进入本批次的结束条件。
+ */
+export interface ChannelSettlementBatch {
+  /** 通道标识。 */
+  readonly channelId: string;
+  /** 登记时该通道的代次。 */
+  readonly generation: number;
+  /** 登记时选中的发布逐条结算结果，按登记（创建）顺序。 */
+  readonly settlements: Settlement[];
+}
+
 /** 进入通道诊断的异常/迟到事件分类。 */
 export type DiagnosticKind =
   | 'late-accepted'

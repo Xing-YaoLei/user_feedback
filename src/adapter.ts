@@ -2,6 +2,7 @@ import { ConfirmTracker } from './tracker.ts';
 import type {
   AcceptedEvent,
   ChannelClosedEvent,
+  ChannelSettlementBatch,
   PreparePublishInput,
   ReturnEvent,
   Settlement,
@@ -116,5 +117,16 @@ export class InMemoryTransportAdapter {
   /** 模拟通道关闭。 */
   emitChannelClosed(event: ChannelClosedEvent): void {
     this.#tracker.closeChannel(event);
+  }
+
+  /**
+   * 连接关闭前的跨通道批量等待：登记时固定各通道当前代次未终结的发布，
+   * 全部终结后按通道逐条返回结算。语义见 ConfirmTracker.waitForChannelSettlements。
+   */
+  waitForChannelSettlements(
+    channelIds: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<ChannelSettlementBatch[]> {
+    return this.#tracker.waitForChannelSettlements(channelIds, signal);
   }
 }
