@@ -1,0 +1,16 @@
+{
+  "name": "user_feedback",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Content-routing event bus with expression matching and field-scoped indices",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --test --test-reporter=spec test/"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
