@@ -2,7 +2,8 @@
 
 Node.js + TypeScript 实现的分布式快照协调层:在乱序、重复、可延迟的传输上,
 为固定名单的节点集群提供多轮并发的一致全局快照(Chandy-Lamport / Lai-Yang 风格)。
-成功结果包含各节点的本地截面,以及截面之间每条通道的在途消息。
+成功结果包含各节点的本地截面,以及截面之间每条通道的在途消息;
+并支持从一份完整结果恢复整个固定名单(崩溃重建)。
 
 ## 运行与测试
 
@@ -16,10 +17,11 @@ npm test   # node --test tests/,断言失败时非零退出
 
 ## 目录结构
 
-- `src/snapshot.ts` — 核心模块:`SnapshotNode`、线上消息类型、快照结果类型(模块入口为 `src/index.ts`)
-- `src/harness.ts` — 本地合成传输适配器:在途队列支持乱序/重复/延迟投递,并收集发送/接收/记录轨迹
+- `src/snapshot.ts` — 核心模块:`SnapshotNode`、线上消息类型、快照结果类型、恢复入口(模块入口为 `src/index.ts`)
+- `src/harness.ts` — 本地合成传输适配器:在途队列支持乱序/重复/延迟投递、传输代次切换与在途消息补投,并收集发送/接收/记录轨迹
 - `tests/verify.ts` — 轨迹复验器:用发送/接收轨迹独立复验成功切面与通道记录
-- `tests/snapshot.test.ts` — 场景测试(见下)
+- `tests/snapshot.test.ts` — 快照场景测试
+- `tests/restore.test.ts` — 崩溃重建/恢复场景测试
 
 ## 设计要点
 
@@ -39,6 +41,26 @@ npm test   # node --test tests/,断言失败时非零退出
   其他轮次与业务投递继续推进;轮次结束后通道载荷与轮次标记即被回收,
   后续业务消息不再携带已结束轮次的标记。
 
+## 崩溃重建与恢复
+
+`SnapshotResult` 带齐恢复所需的全部信息:各节点截面 `states`、每通道在途消息,
+以及每条通道的**序号边界** `ChannelRecord.nextSeq`(发送方截面前对该邻居的累计发送计数)。
+
+- **传输代次(generation)**:`Transport.generation` 标识当前连接代次,所有线上消息带 `gen` 戳。
+  重建时适配器 `bumpGeneration()` 切换代次并清退旧连接队列;恢复出的节点只接受同代次消息,
+  旧连接上的任何迟到包(业务或控制消息)都在 `receive` 入口被丢弃,产生 `stale-generation` 事件。
+- **两步恢复(严格有序)**:
+  1. `SnapshotNode.restore()` 按快照名单构造新节点,先调用调用方提供的 `restoreState` 回调
+     恢复业务状态;回调返回截面中已吸收的 `(from, seq)`,据此重建去重集合。
+     同时按出通道 `nextSeq` 续接每对端发送计数与本地序号,后续发送从边界之后继续分配序号;
+     按入通道 `nextSeq` 建立边界,使恢复后新开的轮次把历史序号补分类为“已吸收”,
+     通道完成证明与对端的新计数对齐。
+  2. 适配器 `replayInTransit(result)` 把每条通道的在途消息按 `seq` 原序(升序)重打当代次后补投;
+     节点侧仍按 `(from, seq)` 去重,补投重复不会产生第二次业务效果。
+- **只生效一次**:已进入截面的消息靠重建的去重集合 + 代次双重防护;在途补投消息靠
+  `(from, seq)` 去重;旧连接迟到包(含截面后消息)靠代次拦截。恢复后同一通道可继续收发新消息,
+  并能再次发起并完成快照。
+
 ## 主要 API
 
 ```ts
@@ -52,13 +74,23 @@ const node = new SnapshotNode({
 });
 
 node.sendBusiness(to, payload);   // 业务发送(自动携带轮次标记)
-node.receive(msg);                // 传输适配器投递入口
+node.receive(msg);                // 传输适配器投递入口(代次不符的旧包直接丢弃)
 node.startRound(roundId);         // 以本节点为发起者开始一轮快照
 node.cancelRound(roundId);        // 取消单轮
 node.setAuthorityEpoch(epoch);    // 权威代次变更,使代次不符的活动轮次失败
+
+// 从完整快照恢复单个节点(在 transport 切换到新代次后调用)
+const restored = SnapshotNode.restore({
+  id, result, transport,
+  captureState, onBusiness,
+  restoreState: (id, snapshotState) => { ...; return absorbedList; }, // 先恢复状态,返回已吸收 (from, seq)
+});
+harness.bumpGeneration();         // 传输适配器切换代次并清退旧连接队列
+harness.replayInTransit(result);  // 按通道原序补投快照在途消息(重打当代次)
 ```
 
-成功结果 `SnapshotResult`:`states`(各节点本地截面)+ `channels`(键 `from->to` 的在途消息记录)。
+成功结果 `SnapshotResult`:`states`(各节点本地截面)+ `channels`(键 `from->to` 的在途消息记录,
+每条含序号边界 `nextSeq`)。
 
 ## 测试场景
 
@@ -71,3 +103,9 @@ node.setAuthorityEpoch(epoch);    // 权威代次变更,使代次不符的活动
 4. **权威节点代次变更**:活动轮次明确失败、过期公告被拒绝,新代次下可重新快照成功。
 5. **重复投递只生效一次**:业务回调与回复均不重复执行。
 6. **无业务流量**:快照照常完成,通道记录为空。
+7. **崩溃重建(两节点)**:一条已进入截面的消息与一条需要补投的在途消息,在重建后又从旧连接到达,
+   各自只产生一次效果;旧连接业务/控制迟到包被新代次拦截;补投在新代次内重复不二次生效;
+   同一通道恢复后可继续接收新消息(序号从边界续接),并能再次完成快照。
+8. **崩溃重建(三节点全名单)**:多通道在途消息按原序补投,序号边界逐通道续接;
+   恢复后新消息序号正确、新快照成功。
+9. **恢复入参校验**:节点不在快照名单、快照缺该节点截面时明确报错。
