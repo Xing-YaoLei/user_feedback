@@ -102,11 +102,21 @@ export type TypeDescription =
  * The description attached to every selectable field. `baseCost` is the fixed
  * per-selection charge; `type` says whether sub-selections are priced once
  * (`object`) or once per list element (`list`).
+ *
+ * `service` optionally names the downstream service that owns and serves the
+ * field. When present, every worst-case read of the field is also booked
+ * against that service in addition to the request-wide total. Fields without
+ * an owner remain in the unattributed bucket.
  */
 export interface FieldDescription {
   /** Non-negative integer; use a `bigint` when it exceeds the safe range. */
   readonly baseCost: number | bigint;
   readonly type: TypeDescription;
+  /**
+   * Optional owning downstream service. Must be a non-empty string when
+   * supplied; per-service budgets are keyed by this name.
+   */
+  readonly service?: string;
 }
 
 /** A map from service field name to its description. */
@@ -126,6 +136,14 @@ export interface AdmissionRequest {
    * Accepts an exact `bigint` or a non-negative safe-integer `number`.
    */
   readonly maxCost?: number | bigint;
+  /**
+   * Optional per-downstream-service worst-case budgets, keyed by the
+   * `service` names declared on the field descriptions. Each value accepts an
+   * exact `bigint` or a non-negative safe-integer `number`, exactly like
+   * `maxCost`. A request may supply this with or without `maxCost`; callers
+   * that only supply `maxCost` keep using the original entry point unchanged.
+   */
+  readonly serviceBudgets?: Readonly<Record<string, number | bigint>>;
 }
 
 /**
@@ -221,6 +239,20 @@ export interface CostStep {
   readonly exact: boolean;
   /** Whether this node is referenced by more than one parent. */
   readonly shared: boolean;
+  /**
+   * Number of distinct parent edges reaching this node in the merged DAG
+   * (1 for an unshared node). Same-object merging keeps this at 1, so a
+   * shared fragment hit that merged with a direct selection is still a
+   * single edge here.
+   */
+  readonly occurrences: number;
+  /**
+   * Worst-case number of times this exact selection item is read across the
+   * expanded response tree: the sum of every enclosing list-length multiplier
+   * along every occurrence path. A merged (single-edge) item counts once;
+   * an item reused under distinct lists counts once per weighted occurrence.
+   */
+  readonly occurrenceWeightExact: string;
   /** The list-length parameter used by this node, when `kind` is `list`. */
   readonly parameter?: ParameterUse;
   /** Worst-case number of response selections rooted here, saturated. */
@@ -244,6 +276,64 @@ export interface CostChain {
   readonly stepIds: readonly string[];
 }
 
+/**
+ * One selection item's contribution to a single downstream service's
+ * worst-case read cost. Every entry uses the same list lengths and exact
+ * integer rules as the request-wide total.
+ */
+export interface ServiceCostItem {
+  /** Id of the `CostStep` that owns the field. */
+  readonly stepId: string;
+  /** Response-key path of the first occurrence. */
+  readonly path: string;
+  /** Service field name. */
+  readonly field: string;
+  /** Response key (alias or field). */
+  readonly responseKey: string;
+  /** Fragments that directly introduced this node (deduplicated, sorted). */
+  readonly sourceFragments: readonly string[];
+  /** Fixed per-read charge of the field, exact. */
+  readonly baseCostExact: string;
+  /** Worst-case number of reads of this item, exact. */
+  readonly occurrenceWeightExact: string;
+  /** Exact contribution: `baseCost × occurrenceWeight`. */
+  readonly contributionExact: string;
+}
+
+/** The worst-case cost booked against one downstream service. */
+export interface ServiceCost {
+  /** Owning service name, matching a field description's `service`. */
+  readonly service: string;
+  /** Exact worst-case cost attributed to this service. */
+  readonly totalExact: string;
+  /** Saturated display form of `totalExact`. */
+  readonly total: number;
+  /** Whether `total` is exactly representable. */
+  readonly exact: boolean;
+  /**
+   * Every selection item owned by the service, in decomposition step order.
+   * Items whose item-level contribution is zero (a zero base cost, or a path
+   * under a zero-length list) are retained so the list reconciles completely.
+   */
+  readonly items: readonly ServiceCostItem[];
+}
+
+/** Cost of fields that declare no owning service. */
+export interface UnattributedServiceCost {
+  readonly totalExact: string;
+  readonly total: number;
+  readonly exact: boolean;
+  readonly items: readonly ServiceCostItem[];
+}
+
+/** Per-service worst-case accounting derived from the merged execution DAG. */
+export interface ServiceCostBreakdown {
+  /** Services with at least one owned selection item, sorted by name. */
+  readonly services: readonly ServiceCost[];
+  /** Cost of fields without an owning `service`. */
+  readonly unattributed: UnattributedServiceCost;
+}
+
 /** The machine-checkable cost decomposition. */
 export interface CostBreakdown {
   /** Id of the synthetic root step. */
@@ -264,6 +354,11 @@ export interface CostBreakdown {
   readonly expandedSelections: number;
   /** Exact worst-case number of response selections. */
   readonly expandedSelectionsExact: string;
+  /**
+   * Per-downstream-service worst-case accounting. Always present; when no
+   * field declares an owner, every item lands in `serviceCosts.unattributed`.
+   */
+  readonly serviceCosts: ServiceCostBreakdown;
 }
 
 /** Why an admission was rejected. */
@@ -277,7 +372,9 @@ export type RejectionCode =
   | 'MISSING_LIST_LENGTH'
   | 'LIST_LENGTH_OUT_OF_RANGE'
   | 'INVALID_BUDGET'
-  | 'COST_EXCEEDED';
+  | 'INVALID_SERVICE_BUDGET'
+  | 'COST_EXCEEDED'
+  | 'SERVICE_BUDGET_EXCEEDED';
 
 /** A structured rejection carrying machine-consumable detail. */
 export interface Rejection {
@@ -306,6 +403,24 @@ export interface Rejection {
    * Length factors keep the actual argument name/value and fragment source.
    */
   readonly multiplierPath?: CostChain;
+  /**
+   * For `SERVICE_BUDGET_EXCEEDED`: the downstream service whose worst-case
+   * cost ran past its own budget.
+   */
+  readonly service?: string;
+  /**
+   * For `SERVICE_BUDGET_EXCEEDED`: the exact worst-case cost booked against
+   * the service, and the per-service budget it exceeded.
+   */
+  readonly serviceCostExact?: string;
+  readonly serviceBudget?: number | bigint;
+  readonly serviceBudgetExact?: string;
+  /**
+   * For `SERVICE_BUDGET_EXCEEDED`: the selection item that contributed most to
+   * the overrun (largest exact item contribution), so the rejection points at
+   * the concrete field read that pushed the service over its limit.
+   */
+  readonly serviceItem?: ServiceCostItem;
 }
 
 /** The admission outcome: admitted with a decomposition, or rejected. */

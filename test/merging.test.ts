@@ -179,8 +179,9 @@ test('equal-looking values of different types do not merge', () => {
 
 test('a direct selection and a fragment spread of the same field merge', () => {
   const fields = baseFields();
-  // user base 1 + x(2) + y(3) = 6 whether the direct selection comes first or
-  // the fragment does: identity-based merging is order-independent.
+  // user base 1 + name 2 (merged, charged once) + bio 3 = 6 whether the direct
+  // selection comes first or the fragment does: identity-based merging is
+  // order-independent.
   for (const children of [
     [{ field: 'name' }, { fragment: 'F' }],
     [{ fragment: 'F' }, { field: 'name' }],
@@ -190,7 +191,7 @@ test('a direct selection and a fragment spread of the same field merge', () => {
       fragments: [{ name: 'F', children: [{ field: 'name' }, { field: 'bio' }] }],
       fields,
     });
-    assert.equal(result.breakdown.totalExact, '7'); // 1 + name 2 + bio 3 + ... wait
+    assert.equal(result.breakdown.totalExact, '6');
     expectAuditable(result.breakdown);
   }
 });

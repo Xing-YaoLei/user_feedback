@@ -17,6 +17,8 @@ import type {
   AdmissionResult,
   CostBreakdown,
   Rejection,
+  ServiceCost,
+  ServiceCostItem,
   VariableBindings,
 } from './types.ts';
 import { AdmissionError } from './errors.ts';
@@ -24,10 +26,9 @@ import { planSelection } from './planner.ts';
 import { computeCost } from './cost.ts';
 import { parseBudget } from './numeric.ts';
 
-export { auditBreakdown } from './cost.ts';
+export { auditBreakdown, auditServiceCosts } from './cost.ts';
 export type { AuditResult } from './cost.ts';
 export type * from './types.ts';
-
 
 function rejectionResult(rejection: Rejection, breakdown?: CostBreakdown): AdmissionResult {
   return breakdown === undefined
@@ -48,7 +49,7 @@ function asError(error: unknown): AdmissionError {
  * Admit or reject a query by its upper-bound cost.
  *
  * Pipeline:
- * 1. Interpret the optional budget (rejectING invalid budgets).
+ * 1. Interpret the optional budget (rejecting invalid budgets).
  * 2. Plan the selection: fragment expansion (shared, cycle-checked), condition
  *    filtering, and same-object merging. Unknown fragments, cycles, response-key
  *    conflicts, and unknown fields are rejected here.
@@ -56,6 +57,8 @@ function asError(error: unknown): AdmissionError {
  *    are rejected here with their actual parameters.
  * 4. Compare the exact total to the budget; on excess, reject with the
  *    dominant multiplier chain and the parameters/fragments behind it.
+ * 5. Compare each service's exact worst-case cost to its optional per-service
+ *    budget; on excess, reject naming the service and its largest item.
  */
 export function admit(request: AdmissionRequest): AdmissionResult {
   if (request === null || typeof request !== 'object') {
@@ -91,6 +94,17 @@ export function admit(request: AdmissionRequest): AdmissionResult {
       }, maxCost: request.maxCost };
     }
     budget = parsed.budget;
+  }
+
+  // Per-service budgets are interpreted up front for the same reason: an
+  // invalid per-service number must reject, never be silently dropped.
+  let serviceBudgets: ReadonlyMap<string, bigint> | undefined;
+  if (request.serviceBudgets !== undefined) {
+    const parsedBudgets = parseServiceBudgets(request.serviceBudgets);
+    if (!parsedBudgets.ok) {
+      return { admitted: false, rejection: parsedBudgets.rejection };
+    }
+    serviceBudgets = parsedBudgets.budgets;
   }
 
   const variables: VariableBindings = request.variables ?? {};
@@ -150,7 +164,140 @@ export function admit(request: AdmissionRequest): AdmissionResult {
     }
   }
 
+  // 5. Per-service budget comparison. The request-wide total may fit while one
+  // downstream alone reads too much; each service is checked independently on
+  // the same exact integer rules. Services are visited in sorted order so the
+  // first reported overrun is deterministic.
+  if (serviceBudgets !== undefined) {
+    const serviceRejection = checkServiceBudgets({
+      breakdown,
+      serviceBudgets,
+      rawServiceBudgets: request.serviceBudgets ?? {},
+    });
+    if (serviceRejection !== undefined) {
+      return {
+        admitted: false,
+        breakdown,
+        maxCost: request.maxCost,
+        rejection: serviceRejection,
+      };
+    }
+  }
+
   return { admitted: true, breakdown, maxCost: request.maxCost };
+}
+
+/**
+ * Interpret the per-service budget map. Keys must name non-empty services and
+ * values must be non-negative safe integers or bigints, mirroring
+ * `parseBudget` for the request-wide budget.
+ */
+function parseServiceBudgets(
+  raw: Readonly<Record<string, number | bigint>>,
+):
+  | { readonly ok: true; readonly budgets: ReadonlyMap<string, bigint> }
+  | { readonly ok: false; readonly rejection: Rejection } {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {
+      ok: false,
+      rejection: {
+        code: 'INVALID_SERVICE_BUDGET',
+        message: 'serviceBudgets must be an object keyed by service name',
+      },
+    };
+  }
+  const budgets = new Map<string, bigint>();
+  for (const service of Object.keys(raw).sort()) {
+    if (service.length === 0) {
+      return {
+        ok: false,
+        rejection: {
+          code: 'INVALID_SERVICE_BUDGET',
+          message: 'a service budget must be keyed by a non-empty service name',
+          service: '',
+        },
+      };
+    }
+    const parsed = parseBudget(raw[service]);
+    if (!parsed.ok) {
+      return {
+        ok: false,
+        rejection: {
+          code: 'INVALID_SERVICE_BUDGET',
+          message: `service budget for "${service}" is invalid: ${parsed.message}`,
+          service,
+          serviceBudget: raw[service],
+          serviceBudgetExact:
+            typeof raw[service] === 'bigint'
+              ? raw[service].toString(10)
+              : String(raw[service]),
+        },
+      };
+    }
+    budgets.set(service, parsed.budget);
+  }
+  return { ok: true, budgets };
+}
+
+/**
+ * Compare every declared per-service budget against the worst-case cost
+ * booked for that service. Returns a structured rejection for the first
+ * (alphabetically first) service over its limit, naming the service and the
+ * single selection item that contributed most to the overrun.
+ */
+function checkServiceBudgets(args: {
+  readonly breakdown: CostBreakdown;
+  readonly serviceBudgets: ReadonlyMap<string, bigint>;
+  readonly rawServiceBudgets: Readonly<Record<string, number | bigint>>;
+}): Rejection | undefined {
+  const byService = new Map<string, ServiceCost>();
+  for (const service of args.breakdown.serviceCosts.services) {
+    byService.set(service.service, service);
+  }
+
+  for (const service of [...args.serviceBudgets.keys()].sort()) {
+    const limit = args.serviceBudgets.get(service)!;
+    const accounted = byService.get(service);
+    const costExact = accounted === undefined ? '0' : accounted.totalExact;
+    const cost = BigInt(costExact);
+    if (cost <= limit) continue;
+
+    // The selection item that pushed the service over its limit: the largest
+    // exact item contribution, with the step order breaking ties.
+    const dominantItem = pickDominantItem(accounted?.items ?? []);
+    const itemLabel =
+      dominantItem === undefined
+        ? 'no attributed selection item'
+        : `selection item "${dominantItem.path}" (field "${dominantItem.field}", ` +
+          `contribution ${dominantItem.contributionExact})`;
+
+    return {
+      code: 'SERVICE_BUDGET_EXCEEDED',
+      message:
+        `service "${service}" worst-case cost ${costExact} exceeds its admitted ` +
+        `budget ${limit.toString(10)}; driven by ${itemLabel}`,
+      service,
+      serviceCostExact: costExact,
+      serviceBudget: args.rawServiceBudgets[service],
+      serviceBudgetExact: limit.toString(10),
+      serviceItem: dominantItem,
+      parameters: args.breakdown.parameters,
+      sourceFragments:
+        dominantItem === undefined ? [] : [...dominantItem.sourceFragments],
+    };
+  }
+  return undefined;
+}
+
+/** The largest-contributing item of a service, step order breaking ties. */
+function pickDominantItem(items: readonly ServiceCostItem[]): ServiceCostItem | undefined {
+  let best: ServiceCostItem | undefined;
+  for (const item of items) {
+    if (best === undefined || BigInt(item.contributionExact) > BigInt(best.contributionExact)) {
+      best = item;
+    }
+  }
+  return best;
 }
 
 /** Collect defined strings in first-seen order. */

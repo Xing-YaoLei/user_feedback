@@ -26,6 +26,13 @@ and fragment sources that drove the decision.
 - **Exact beyond `2^53`.** All arithmetic is exact `bigint`. Totals larger than
   `Number.MAX_SAFE_INTEGER` remain accurately comparable; the public surfaces
   also expose exact decimal strings (`*Exact`).
+- **Per-service budgets alongside the total.** A field may declare its owning
+  downstream `service`; a request may then cap each service's worst-case reads
+  independently of the overall `maxCost`. Per-service costs are folded over
+  the same merged execution DAG with the same list lengths and exact integer
+  rules, so a shared fragment that merges with a direct hit counts once and
+  reuse under distinct lists is weighted per occurrence. The service totals
+  plus the unattributed total always re-derive the request-wide total.
 - **Conditions bind first.** `include` / `skip` are evaluated after variables
   bind. A suppressed node contributes no cost, no argument error, and no
   fragment expansion.
@@ -92,11 +99,16 @@ A `SelectionNode` is a structured selection tree. It may carry:
 
 An `AdmissionRequest` also supplies `fragments` (named selection sets),
 `variables` (bound literal values), `fields` (the service field map with
-`baseCost` and `type`), and an optional `maxCost` (a `number` or `bigint`).
+`baseCost` and `type`), an optional `maxCost` (a `number` or `bigint`), and an
+optional `serviceBudgets` map (service name to a `number` or `bigint` budget).
+Callers that only supply `maxCost` use the original entry point unchanged.
 
 `FieldDescription.type` is one of `scalar`, `object`, or `list`. A list declares
 `of` (an object element type), `lengthArgument`, optional `defaultLength`, and
-the inclusive `minLength` / `maxLength` range.
+the inclusive `minLength` / `maxLength` range. An optional `service` string on
+the field description names the downstream service that owns the field; fields
+without one stay in the unattributed bucket and never count toward a service
+budget.
 
 ## Result model
 
@@ -118,22 +130,54 @@ the inclusive `minLength` / `maxLength` range.
 - `breakdown.dominant` — the multiplier chain that drives the total.
 - Rejections carry a `code` (`UNKNOWN_FRAGMENT`, `FRAGMENT_CYCLE`,
   `DUPLICATE_RESPONSE_KEY_CONFLICT`, `MISSING_LIST_LENGTH`,
-  `LIST_LENGTH_OUT_OF_RANGE`, `COST_EXCEEDED`, …), plus the path, the offending
+  `LIST_LENGTH_OUT_OF_RANGE`, `INVALID_BUDGET`, `INVALID_SERVICE_BUDGET`,
+  `COST_EXCEEDED`, `SERVICE_BUDGET_EXCEEDED`, …), plus the path, the offending
   parameters, and — for `COST_EXCEEDED` — the exact total, the budget, and the
-  multiplier path with fragment provenance.
+  multiplier path with fragment provenance. A `SERVICE_BUDGET_EXCEEDED`
+  rejection names the over-limit `service`, its exact worst-case cost and
+  budget, and the single `serviceItem` (path, field, exact contribution) that
+  contributed most to the overrun.
+- `breakdown.serviceCosts` — per-service worst-case accounting. Each service
+  entry lists its contributing selection items with `baseCostExact`,
+  `occurrenceWeightExact`, and `contributionExact`, plus an exact `totalExact`.
+  Fields without an owner appear under `serviceCosts.unattributed`. Each
+  `CostStep` also carries `occurrences` (incoming DAG edges) and
+  `occurrenceWeightExact` (worst-case reads across the expanded response tree).
 
 ### Auditing a decomposition
 
 `auditBreakdown(breakdown)` independently re-derives every step subtotal and
 the total from the decomposition alone, proving the numbers reconstruct
-exactly.
+exactly. `auditServiceCosts(breakdown)` does the same for the per-service
+accounting: it re-walks the step DAG to rebuild the occurrence weights, checks
+every item's `base × weight` contribution and each service total, and verifies
+that the service buckets plus the unattributed bucket re-derive the request
+total.
 
 ```ts
-import { admit, auditBreakdown } from './src/index.ts';
+import { admit, auditBreakdown, auditServiceCosts } from './src/index.ts';
 const result = admit(request);
 if (result.breakdown) {
   const audit = auditBreakdown(result.breakdown); // { ok, problems }
+  const serviceAudit = auditServiceCosts(result.breakdown);
 }
+```
+
+### Per-service budgets in practice
+
+```ts
+const result = admit({
+  selection,
+  fields,
+  maxCost: 100,                                // overall gate, optional
+  serviceBudgets: { profile: 50, media: 20 }, // per-service gates, optional
+});
+// When the total fits but media alone exceeds 20, the result is
+// { admitted: false, rejection: {
+//     code: 'SERVICE_BUDGET_EXCEEDED',
+//     service: 'media', serviceCostExact: '30', serviceBudgetExact: '20',
+//     serviceItem: { path: 'viewer.friends.avatar', field: 'avatar',
+//                    occurrenceWeightExact: '4', contributionExact: '24' } } }
 ```
 
 ## Layout
@@ -160,6 +204,10 @@ covers:
 - `conditions` — `include`/`skip` after binding, including inside fragments.
 - `fragments` — reuse accounting, unknown names, direct/indirect cycles.
 - `rejections` — unknown fields, length gaps/ranges, budgets, provenance.
+- `service-budgets` — field ownership, per-service worst-case accounting over
+  the merged DAG, merge-once and weighted-reuse rules, exact reconciliation,
+  the total-ok/one-service-over rejection, invalid budgets, interleaving, and
+  oversized exact totals.
 - `decomposition` — reconstruction, determinism, deep nesting, interleaving.
 - `extreme-reuse` — 40-layer fan-out rejected instantly with its multiplier
   path; exact expansion counts far beyond `2^53`.
