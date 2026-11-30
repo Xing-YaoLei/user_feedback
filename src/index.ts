@@ -123,6 +123,8 @@ export {
 } from './errors.ts';
 export {
   encodeBudget,
+  isProtocolId,
+  normalizeProtocolCandidates,
   parseProtocolABudget,
   parseProtocolBBudget,
   toWireString,

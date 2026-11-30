@@ -32,13 +32,19 @@ contract at four points:
 2. **Child deadline is the earlier requirement.**
    `child.deadline = min(parent.deadline, now + child.budget)`. A child can ask
    for a tighter deadline, never a looser one.
-3. **Budget is computed at dequeue.** The transport adapter calls `dispatch()`
-   when the call truly leaves the queue. Remaining time is sampled from the
-   absolute deadline at that instant, and only then is the wire value encoded.
+3. **Budget is computed at dequeue, from ordered candidates.** The transport
+   adapter calls `dispatch()` when the call truly leaves the queue. Remaining
+   time is sampled from the absolute deadline at that instant, and only then is
+   the wire value encoded. A call may carry an **ordered candidate list** such
+   as `['A', 'B']`; the transport may change that list while the call is still
+   queued, and at dequeue the dispatcher sends the **first candidate that can
+   encode a positive budget**. A candidate that cannot represent the remaining
+   amount (protocol A below 1ms) is skipped rather than rounded up.
 4. **Round inward only.** Both encoders pick the largest representable value
    that does **not** exceed the true remaining nanoseconds. A positive budget
    too small for the protocol is an explicit failure, never `0` (which means
-   "no deadline" / infinite wait on the wire).
+   "no deadline" / infinite wait on the wire). An encoded budget is therefore
+   never longer than the real remainder.
 
 ## Layout
 
@@ -56,6 +62,7 @@ test/
   protocol.test.ts     encoders, decoders, rounding, boundaries
   scope.test.ts        propagation, isolation, cancellation, cleanup
   adapter.test.ts      dequeue-time budget, late notifications, siblings
+  candidates.test.ts   ordered candidate protocols, 700µs fallback, updates
   lifecycle.test.ts    queue-wait semantics, no-deadline, withCall
   timers.test.ts       wall-clock timer arming, early fire, cleanup
   integration.test.ts  the interleaved scenario below
@@ -86,6 +93,35 @@ const outcome = dispatcher.dispatch(call);
 // outcome.wire === '1000000n'  (encoded from the 1ms that is actually left)
 // outcome.budget.encodedNanos <= outcome.remainingNanos  always
 ```
+
+### Ordered candidate protocols
+
+A call can declare more than one acceptable encoding, in preference order. The
+dispatcher sends the first candidate that can encode a positive budget from the
+remaining time at dequeue:
+
+```ts
+const call = dispatcher.submit({ parent: root, protocols: ['A', 'B'] });
+
+clock.advance(1_999_300_000n);              // only 700µs left
+
+// A's floor is 1ms, so A is skipped; B sends the exact remainder.
+const outcome = dispatcher.dispatch(call);
+// outcome.protocol === 'B'
+// outcome.wire === '700000n'
+```
+
+The transport may revise the candidates while the call is still queued, because
+it may only learn late which encoding the peer accepts:
+
+```ts
+call.updateProtocols(['A', 'B']);           // no-op once the call is settled
+```
+
+If every candidate is exhausted the call reports `insufficient` and nothing is
+sent. An ended scope (expired or cancelled) still ends the call before any
+candidate is considered, and a duplicate dequeue notification returns the same
+settled decision.
 
 `withCall` runs a body inside its own scope (via `AsyncLocalStorage`), which is
 how concurrent roots stay isolated:
@@ -169,11 +205,20 @@ One test sets up four sibling calls under a common parent:
 Throughout, every sent outcome satisfies `encodedNanos ≤ remainingNanos`, and
 each sibling keeps its own deadline and end state.
 
+`test/candidates.test.ts` covers the ordered-candidate path directly: a call
+that prefers A is held until **700µs** remain, finds that A cannot encode it,
+and sends `700000n` on B; the same 700µs hold on a call whose parent is
+cancelled sends nothing at all.
+
 ## Design notes
 
 - **Exact integers only.** Durations, deadlines and remaining time are `bigint`
   nanoseconds. `number` budgets are rejected rather than coerced, so a float
   can never enter the deadline arithmetic.
+- **Candidates, not a single protocol.** `submit({ protocol })` is shorthand for
+  a one-element list. `submit({ protocols: [...] })` prefers the first entry and
+  falls back in order; `call.updateProtocols()` revises the list while the call
+  is queued and is a no-op once it has settled.
 - **One clock per tree.** A child must use the same monotonic clock object as
   its parent; otherwise construction throws.
 - **Timers are advisory.** With the system clock, the dispatcher arms

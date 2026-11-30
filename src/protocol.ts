@@ -19,6 +19,35 @@ import {
 
 export type ProtocolId = 'A' | 'B';
 
+/** True when `value` names a protocol this package can encode for. */
+export function isProtocolId(value: unknown): value is ProtocolId {
+  return value === 'A' || value === 'B';
+}
+
+/**
+ * Validate and canonicalise an ordered candidate-protocol list.
+ *
+ * The order is significant: at dequeue the dispatcher tries each protocol from
+ * first to last and sends the first one that can encode a positive budget. The
+ * returned list is de-duplicated (keeping the earliest position) and frozen so
+ * that a caller cannot mutate a call's candidates behind the dispatcher's back.
+ */
+export function normalizeProtocolCandidates(
+  candidates: readonly ProtocolId[],
+): readonly ProtocolId[] {
+  if (!Array.isArray(candidates) || candidates.length === 0) {
+    throw new TypeError('At least one candidate protocol is required');
+  }
+  const ordered: ProtocolId[] = [];
+  for (const candidate of candidates) {
+    if (!isProtocolId(candidate)) {
+      throw new TypeError(`Unknown protocol candidate: ${String(candidate)}`);
+    }
+    if (!ordered.includes(candidate)) ordered.push(candidate);
+  }
+  return Object.freeze(ordered);
+}
+
 export interface ProtocolABudget {
   readonly protocol: 'A';
   /** Whole milliseconds, never above 2^31 - 1. */

@@ -32,12 +32,22 @@ const slow = dispatcher.submit({ parent: root, protocol: 'A', label: 'slow' });
 clock.advance(10_000_000_000n);
 const fast = dispatcher.submit({ parent: root, protocol: 'B', budget: '10S', label: 'fast' });
 const doomed = dispatcher.submit({ parent: root, protocol: 'B', budget: '5S', label: 'doomed' });
+const flexible = dispatcher.submit({
+  parent: root,
+  protocols: ['A', 'B'],
+  budget: 9_999_700_000n,
+  label: 'flexible',
+});
 
 // 3. The transport leaves them in the queue for a while. `fast` asked for 10s
-//    but only 1ms remains when it is dequeued.
+//    but only 1ms remains when it is dequeued. `flexible` is held down to 700µs,
+//    below protocol A's 1ms floor, so it falls back to protocol B. Its
+//    candidates are revised while queued, as a late capability change would.
 clock.advance(9_999_000_000n);
 console.log(`after queue hold, root remaining: ${root.remainingNanos()}ns`);
 console.log(`fast remaining at dequeue:        ${fast.scope.remainingNanos()}ns`);
+console.log(`flexible remaining at dequeue:    ${flexible.scope.remainingNanos()}ns`);
+flexible.updateProtocols(['A', 'B']);
 
 // 4. Only now, at actual dequeue, is each outgoing budget computed.
 const fastOutcome = dispatcher.dispatch(fast);
@@ -45,6 +55,13 @@ console.log(`fast  -> ${fastOutcome.status} ${fastOutcome.status === 'sent' ? fa
 
 const slowOutcome = dispatcher.dispatch(slow);
 console.log(`slow  -> ${slowOutcome.status} ${slowOutcome.status === 'sent' ? slowOutcome.wire : ''}`);
+
+const flexibleOutcome = dispatcher.dispatch(flexible);
+console.log(
+  `flexible -> ${flexibleOutcome.status} ` +
+    `${flexibleOutcome.status === 'sent' ? `${flexibleOutcome.protocol}:${flexibleOutcome.wire}` : ''} ` +
+    `(exact remainder ${flexibleOutcome.status === 'sent' ? flexibleOutcome.remainingNanos : 'n/a'}ns)`,
+);
 
 // 5. Siblings are independent: cancelling one leaves the others alone.
 doomed.scope.cancel();

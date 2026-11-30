@@ -11,6 +11,15 @@
  * Calls whose scope ended (cancelled, expired, completed) are never sent, no
  * matter how late the dequeue notification arrives, and a late notification
  * never revives a scope.
+ *
+ * A call may carry an *ordered* list of candidate protocols (e.g. `['A', 'B']`)
+ * rather than exactly one. The transport may change that list while the call
+ * is still queued, because it may only learn at the last moment which encoding
+ * the peer will accept. At dequeue the dispatcher samples the clock once and
+ * walks the candidates in order, sending the first one that can encode a
+ * positive budget from the *actual* remaining time. A candidate that cannot
+ * represent the remaining budget (protocol A below 1ms) is skipped, never
+ * rounded up to that protocol's minimum and never emitted as `0`.
  */
 
 import { systemMonotonicClock, type MonotonicClock } from './clock.ts';
@@ -19,7 +28,7 @@ import {
   InsufficientBudgetError,
   type ScopeEndEvent,
 } from './errors.ts';
-import { encodeBudget, toWireString, type EncodedBudget, type ProtocolId } from './protocol.ts';
+import { encodeBudget, normalizeProtocolCandidates, toWireString, type EncodedBudget, type ProtocolId } from './protocol.ts';
 import type { RelativeBudget } from './time.ts';
 import type { Scope } from './scope.ts';
 
@@ -35,6 +44,7 @@ export type CallStatus =
 export interface SentOutcome {
   readonly status: 'sent';
   readonly callId: string;
+  /** The candidate protocol that actually encoded the budget. */
   readonly protocol: ProtocolId;
   /** Wire representation, e.g. `"250"` (A) or `"250m"` (B). */
   readonly wire: string;
@@ -46,6 +56,7 @@ export interface SentOutcome {
 export interface UnsentOutcome {
   readonly status: 'expired' | 'cancelled' | 'completed' | 'insufficient' | 'no-deadline';
   readonly callId: string;
+  /** The call's primary (first) candidate protocol. */
   readonly protocol: ProtocolId;
   readonly remainingNanos: bigint | null;
   readonly dispatchedAtNanos: bigint;
@@ -61,14 +72,27 @@ export type { ScopeEndEvent };
 export interface QueuedCallSpec {
   /** The call's own scope; its deadline is already min(parent, own). */
   readonly scope: Scope;
-  readonly protocol: ProtocolId;
+  /**
+   * Ordered candidate protocols. At dequeue the dispatcher sends the first
+   * one that can encode a positive budget from the actual remaining time.
+   * Exactly one of `protocol` and `protocols` must be supplied.
+   */
+  readonly protocol?: ProtocolId;
+  readonly protocols?: readonly ProtocolId[];
   readonly payload?: unknown;
   readonly label?: string;
 }
 
 export interface SubmitSpec {
   readonly parent: Scope;
-  readonly protocol: ProtocolId;
+  /**
+   * Ordered candidate protocols, most preferred first. A call that can use
+   * either encoding passes `['A', 'B']`; if A cannot represent the remaining
+   * budget at dequeue (below 1ms), B is sent instead. Exactly one of
+   * `protocol` and `protocols` must be supplied.
+   */
+  readonly protocol?: ProtocolId;
+  readonly protocols?: readonly ProtocolId[];
   /**
    * The deadline this call itself requires. `null`/omitted means it only
    * inherits the parent's deadline.
@@ -100,11 +124,11 @@ const MAX_TIMER_MILLISECONDS = 2_147_483_647n;
 export class QueuedCall {
   readonly id: string;
   readonly scope: Scope;
-  readonly protocol: ProtocolId;
   readonly payload: unknown;
   readonly label: string | null;
   readonly enqueuedAtNanos: bigint;
 
+  #candidates: readonly ProtocolId[];
   #status: CallStatus = 'queued';
   #outcome: DispatchOutcome | null = null;
   #timer: unknown = undefined;
@@ -112,7 +136,7 @@ export class QueuedCall {
   constructor(id: string, spec: QueuedCallSpec, enqueuedAtNanos: bigint) {
     this.id = id;
     this.scope = spec.scope;
-    this.protocol = spec.protocol;
+    this.#candidates = resolveCandidates(spec.protocol, spec.protocols);
     this.payload = spec.payload;
     this.label = spec.label ?? null;
     this.enqueuedAtNanos = enqueuedAtNanos;
@@ -122,9 +146,39 @@ export class QueuedCall {
     return this.#status;
   }
 
+  /** The call's primary (first) candidate protocol. */
+  get protocol(): ProtocolId {
+    return this.#candidates[0];
+  }
+
   /** The settled outcome, once dispatched or released. */
   get outcome(): DispatchOutcome | null {
     return this.#outcome;
+  }
+
+  /** The ordered candidate protocols in effect right now. */
+  get protocols(): readonly ProtocolId[] {
+    return this.#candidates;
+  }
+
+  /**
+   * Replace the ordered candidate protocols while the call is still queued.
+   *
+   * The transport calls this when it only learns late (e.g. after a handshake
+   * or capability change) which encoding the peer accepts. The order is tried
+   * at dequeue exactly as given. Once the call has been settled the wire budget
+   * has already gone out, so a late update is a no-op: it leaves the settled
+   * outcome and end state untouched (matching the general rule that late
+   * notifications never revive or rewrite a call). The candidates in effect
+   * are still returned.
+   */
+  updateProtocols(protocols: readonly ProtocolId[]): readonly ProtocolId[] {
+    const next = normalizeProtocolCandidates(protocols);
+    if (this.#status !== 'queued') {
+      return this.#candidates;
+    }
+    this.#candidates = next;
+    return next;
   }
 
   /** @internal Settles the call; a settled outcome is never replaced. */
@@ -181,6 +235,9 @@ export class DeadlineDispatcher {
 
   /** Create a child scope for the call and place it on the queue. */
   submit(spec: SubmitSpec): QueuedCall {
+    // Validate the candidates before opening a child scope, so a malformed
+    // spec cannot leave an unqueued child attached to the parent tree.
+    const candidates = resolveCandidates(spec.protocol, spec.protocols);
     const child = spec.parent.createChild({
       budget: spec.budget ?? null,
       deadline: spec.deadline ?? null,
@@ -188,7 +245,7 @@ export class DeadlineDispatcher {
     });
     return this.enqueue({
       scope: child,
-      protocol: spec.protocol,
+      protocols: candidates,
       payload: spec.payload,
       label: spec.label,
     });
@@ -255,38 +312,53 @@ export class DeadlineDispatcher {
       });
     }
 
-    let budget: EncodedBudget;
-    try {
-      budget = encodeBudget(remaining, call.protocol);
-    } catch (error) {
-      if (error instanceof InsufficientBudgetError) {
-        return this.#settleUnsent(call, {
-          status: 'insufficient',
-          callId: call.id,
-          protocol: call.protocol,
-          remainingNanos: remaining,
-          dispatchedAtNanos: now,
-          endState: call.scope.endState,
-          minimumNanos: error.minimumNanos,
-        });
+    // Walk the candidate protocols in order and send the first one that can
+    // represent this exact remaining amount. A candidate that cannot is
+    // skipped, not rounded up: the wire value always stays within the real
+    // remainder, and a sub-millisecond budget is never turned into `0`.
+    let budget: EncodedBudget | null = null;
+    let chosenProtocol: ProtocolId = call.protocol;
+    let firstInsufficiency: InsufficientBudgetError | null = null;
+
+    for (const candidate of call.protocols) {
+      let attempt: EncodedBudget;
+      try {
+        attempt = encodeBudget(remaining, candidate);
+      } catch (error) {
+        if (error instanceof InsufficientBudgetError) {
+          if (firstInsufficiency === null) firstInsufficiency = error;
+          continue;
+        }
+        if (error instanceof ExpiredBudgetError) {
+          // `remaining > 0` was established above, so this is unreachable for
+          // every protocol; treat it defensively as a skip.
+          continue;
+        }
+        throw error;
       }
-      if (error instanceof ExpiredBudgetError) {
-        return this.#settleUnsent(call, {
-          status: 'expired',
-          callId: call.id,
-          protocol: call.protocol,
-          remainingNanos: remaining,
-          dispatchedAtNanos: now,
-          endState: call.scope.endState,
-        });
-      }
-      throw error;
+      budget = attempt;
+      chosenProtocol = candidate;
+      break;
+    }
+
+    if (budget === null) {
+      // No candidate could encode a positive budget: report the most-preferred
+      // candidate's shortfall so callers see the binding minimum.
+      return this.#settleUnsent(call, {
+        status: 'insufficient',
+        callId: call.id,
+        protocol: call.protocol,
+        remainingNanos: remaining,
+        dispatchedAtNanos: now,
+        endState: call.scope.endState,
+        minimumNanos: firstInsufficiency?.minimumNanos ?? 0n,
+      });
     }
 
     // Defence in depth: rounding must never grow the budget.
     if (budget.encodedNanos > remaining) {
       throw new Error(
-        `Internal invariant violated: protocol ${call.protocol} encoded ${budget.encodedNanos}ns ` +
+        `Internal invariant violated: protocol ${chosenProtocol} encoded ${budget.encodedNanos}ns ` +
           `from only ${remaining}ns remaining`,
       );
     }
@@ -297,7 +369,7 @@ export class DeadlineDispatcher {
     const outcome: SentOutcome = {
       status: 'sent',
       callId: call.id,
-      protocol: call.protocol,
+      protocol: chosenProtocol,
       wire: toWireString(budget),
       budget,
       remainingNanos: remaining,
@@ -402,4 +474,24 @@ export class DeadlineDispatcher {
       this.#clearTimer(handle);
     }
   }
+}
+
+/**
+ * Resolve the ordered candidate list for a new call.
+ *
+ * Exactly one of a single `protocol` or an ordered `protocols` list must be
+ * supplied. A single protocol is treated as a one-element candidate list, so
+ * the rest of the dispatcher has only one code path.
+ */
+function resolveCandidates(
+  protocol: ProtocolId | undefined,
+  protocols: readonly ProtocolId[] | undefined,
+): readonly ProtocolId[] {
+  if ((protocol === undefined) === (protocols === undefined)) {
+    throw new TypeError('Pass exactly one of `protocol` or `protocols`');
+  }
+  if (protocols !== undefined) {
+    return normalizeProtocolCandidates(protocols);
+  }
+  return normalizeProtocolCandidates([protocol as ProtocolId]);
 }
