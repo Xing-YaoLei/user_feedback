@@ -1,0 +1,23 @@
+[project]
+name = "config-pack-loader"
+version = "1.0.0"
+description = "Content-addressed dictionary block loading planner for config-client upgrades under a finite loading capacity (CODE-238)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Feedback Studio" }]
+keywords = ["config", "resource-pack", "content-addressed", "planner", "unittest"]
+dependencies = []
+
+[project.urls]
+"Verification command" = "python3 -B -m unittest discover -s tests -v"
+
+[tool.setuptools]
+packages = ["config_pack_loader"]
+
+# 本地验证入口（无需安装本包，在项目根目录执行）：
+#   python3 -B -m unittest discover -s tests -v
+# 交互演示：
+#   python3 -B -m config_pack_loader
+# 快速上手脚本：
+#   python3 -B quickstart.py
