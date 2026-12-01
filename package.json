@@ -1,0 +1,27 @@
+{
+  "name": "directory-projection",
+  "version": "1.0.0",
+  "description": "Capability-aware projection of a service discovery directory, with incremental subscriber delivery.",
+  "type": "commonjs",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "files": [
+    "src"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "keywords": [
+    "service-discovery",
+    "projection",
+    "relay",
+    "capabilities"
+  ],
+  "license": "MIT",
+  "private": true
+}
