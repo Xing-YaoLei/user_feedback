@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 本次运行产生的本地数据（全部保留在工作区内）
+.runtime/
+tests/_tmp/
+tests/tmp*/
+
+# macOS
+.DS_Store

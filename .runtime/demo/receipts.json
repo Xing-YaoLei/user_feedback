@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "receipts": [
+    {
+      "receipt_id": "RCPT-REQ-DEMO-0001",
+      "request_id": "REQ-DEMO-0001",
+      "publish_id": "PUB-ORDER-223",
+      "record_id": "dr-notify-001",
+      "failure_id": "flt-notify-001",
+      "subscription_id": "sub-notify-001",
+      "original_queue_alias": "queue.notify.main",
+      "resolved_queue_alias": "queue.notify.v2",
+      "target_queue": "q.notify.v2",
+      "status": "dispatched",
+      "created_at": "2026-12-02T10:00:00+00:00",
+      "dispatched_at": "2026-12-02T10:00:00+00:00",
+      "broker_message_id": "broker-msg-0001",
+      "redelivery_message_id": "rdm-112a68a929fb",
+      "actor": "oncall-zhangsan",
+      "note": "DOWNSTREAM_TIMEOUT 根因已修复，值班只补投通知分支",
+      "error": ""
+    }
+  ]
+}
