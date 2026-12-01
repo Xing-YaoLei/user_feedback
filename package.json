@@ -1,0 +1,30 @@
+{
+  "name": "pro239-config-provenance",
+  "version": "1.0.0",
+  "description": "逐层配置编译 + 带声明文件位置溯源的校验模块（CODE-239：把校验错误定位到原编辑处）",
+  "keywords": [
+    "config",
+    "layers",
+    "compilation",
+    "validation",
+    "provenance",
+    "error-location",
+    "nodejs"
+  ],
+  "license": "MIT",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./package.json": "./package.json"
+  },
+  "type": "commonjs",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test test/",
+    "demo": "node examples/demo.js",
+    "check": "node examples/demo.js --check"
+  },
+  "private": true
+}
