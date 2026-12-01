@@ -1,0 +1,30 @@
+{
+  "name": "feedback-message-broker",
+  "version": "1.0.0",
+  "description": "In-memory publish/subscribe message broker with cutoff-scoped, per-subscription backlog clearing (CODE-211)",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./clock": "./src/clock.js",
+    "./errors": "./src/errors.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "demo": "node examples/usage.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "message-broker",
+    "pub-sub",
+    "queue",
+    "backlog",
+    "clear",
+    "idempotent",
+    "lease"
+  ],
+  "license": "MIT",
+  "private": true
+}
