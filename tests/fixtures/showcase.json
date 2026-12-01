@@ -1,0 +1,25 @@
+{
+  "fields": [
+    {"name": "greeting", "visible_to": ["public"],
+     "expression": {"const": "welcome"}},
+    {"name": "audience_flag", "visible_to": ["admin"],
+     "expression": {"const": true}},
+    {"name": "restricted_a", "visible_to": ["public"],
+     "expression": {"const": "restricted-a"}},
+    {"name": "restricted_b", "visible_to": ["public"],
+     "expression": {"const": "restricted-b"}},
+    {"name": "choice", "visible_to": ["public"],
+     "expression": {"select": {
+        "condition": {"ref": "audience_flag"},
+        "if_true": {"ref": "restricted_a"},
+        "if_false": {"ref": "restricted_b"}}}},
+    {"name": "internal_token", "visible_to": ["admin"],
+     "expression": {"const": "tok-9c1"}},
+    {"name": "summary", "visible_to": ["public"],
+     "expression": {"concat": [
+        {"const": "token="},
+        {"ref": "internal_token"}]}},
+    {"name": "unrelated", "visible_to": ["public"],
+     "expression": {"const": "plain-text"}}
+  ]
+}
