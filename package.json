@@ -1,0 +1,17 @@
+{
+  "name": "cross-zone-endpoint-resolver",
+  "version": "1.0.0",
+  "description": "跨区服务目录端点解析器：相同网段按所属区解释，基于有方向、带成本的转接关系选择最低成本往返路由",
+  "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}
