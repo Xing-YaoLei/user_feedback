@@ -1,0 +1,30 @@
+{
+  "name": "payload-delivery",
+  "version": "1.0.0",
+  "description": "Header-first message delivery: one shared body per message, chunked reads gated by expiring per-subscription claims.",
+  "type": "commonjs",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "files": [
+    "src"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test",
+    "test:watch": "node --test --watch",
+    "demo": "node examples/demo.js"
+  },
+  "keywords": [
+    "broker",
+    "delivery",
+    "streaming",
+    "claims",
+    "reference-counting"
+  ],
+  "license": "MIT",
+  "private": true
+}
