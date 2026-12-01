@@ -1,0 +1,32 @@
+{
+  "name": "code-235-config-package",
+  "version": "1.0.0",
+  "description": "CODE-235 配置包发布、读取与回退：引用链版本钉定、逐值来源解释、按曾发布的确切内容回退、引用环/过保留期回收链路拦截",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./cli": "./src/cli.js"
+  },
+  "bin": {
+    "confpkg": "./bin/confpkg.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "demo": "node examples/walkthrough.js",
+    "start": "node bin/confpkg.js"
+  },
+  "keywords": [
+    "config",
+    "configuration",
+    "rollback",
+    "provenance",
+    "fragment",
+    "reference-chain",
+    "code-235"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.19.0"
+  }
+}
