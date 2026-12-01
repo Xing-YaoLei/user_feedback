@@ -1,0 +1,15 @@
+{
+  "allowed_values": {
+    "service_port": [8080, 8081],
+    "admin_port": [8080, 8081]
+  },
+  "initial": {"service_port": 8080, "admin_port": 8081},
+  "target": {"service_port": 8081, "admin_port": 8080},
+  "constraints": [
+    {
+      "type": "neq",
+      "left": "service_port",
+      "right": {"field": "admin_port"}
+    }
+  ]
+}

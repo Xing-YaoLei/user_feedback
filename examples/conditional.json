@@ -1,0 +1,18 @@
+{
+  "allowed_values": {
+    "mode": ["safe", "turbo"],
+    "power": [1, 2],
+    "cooling": ["on", "off"]
+  },
+  "initial": {"mode": "safe", "power": 1, "cooling": "on"},
+  "target": {"mode": "turbo", "power": 2, "cooling": "on"},
+  "constraints": [
+    {
+      "type": "implies",
+      "if": {"type": "eq", "left": "mode", "right": "turbo"},
+      "then": {"type": "eq", "left": "power", "right": 1}
+    },
+    {"type": "neq", "left": "cooling", "right": "off"}
+  ],
+  "verify": true
+}
