@@ -1,0 +1,13 @@
+{
+  "name": "infra/secret-db",
+  "version": "1.0.0",
+  "location": "test/fixtures/private/db.json",
+  "private": {
+    "timeout": 9000,
+    "token": "s3cr3t-token-value"
+  },
+  "public": {
+    "host": "db.example.com",
+    "pool": { "size": 4 }
+  }
+}

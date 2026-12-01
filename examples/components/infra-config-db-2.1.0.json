@@ -1,0 +1,19 @@
+{
+  "name": "infra/config-db",
+  "version": "2.1.0",
+  "title": "团队共享配置数据库组件",
+  "location": "examples/components/infra-config-db-2.1.0.json",
+  "private": {
+    "timeout": 8000,
+    "dsn": "postgres://config:secret@db.internal:5432/config_center"
+  },
+  "public": {
+    "host": "db.internal",
+    "pool": {
+      "max": 10,
+      "idleTimeout": { "$ref": "timeout" },
+      "dsn": { "$ref": "dsn" }
+    },
+    "timeout": { "$ref": "timeout" }
+  }
+}

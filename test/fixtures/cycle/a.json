@@ -1,0 +1,11 @@
+{
+  "name": "team/cycle-a",
+  "version": "1.0.0",
+  "location": "test/fixtures/cycle/a.json",
+  "dependencies": {
+    "b": "team/cycle-b@1.0.0"
+  },
+  "public": {
+    "x": { "$ref": "b.y" }
+  }
+}

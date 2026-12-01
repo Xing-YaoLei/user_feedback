@@ -1,0 +1,11 @@
+{
+  "name": "team/missing-root",
+  "version": "1.0.0",
+  "location": "test/fixtures/missing/root.json",
+  "dependencies": {
+    "ghost": "nowhere/ghost@9.9.9"
+  },
+  "public": {
+    "x": { "$ref": "ghost.x" }
+  }
+}

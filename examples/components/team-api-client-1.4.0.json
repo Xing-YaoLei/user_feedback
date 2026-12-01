@@ -1,0 +1,21 @@
+{
+  "name": "team/api-client",
+  "version": "1.4.0",
+  "title": "团队共享 API 客户端组件",
+  "location": "examples/components/team-api-client-1.4.0.json",
+  "private": {
+    "timeout": 5000,
+    "retries": 3,
+    "endpoint": "https://api.team.internal"
+  },
+  "public": {
+    "client": {
+      "service": "team-api-client",
+      "baseUrl": { "$ref": "endpoint" },
+      "timeout": { "$ref": "timeout" },
+      "retries": { "$ref": "retries" },
+      "headers": { "X-Client": "team-api-client/1.4.0" }
+    },
+    "timeout": { "$ref": "timeout" }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "lib/text",
+  "version": "1.0.0",
+  "title": "文本工具组件 v1（旧版）",
+  "location": "examples/components/lib-text-1.0.0.json",
+  "private": {
+    "mode": "legacy"
+  },
+  "public": {
+    "label": "lib-text-v1",
+    "payload": {
+      "major": 1,
+      "mode": { "$ref": "mode" }
+    }
+  }
+}

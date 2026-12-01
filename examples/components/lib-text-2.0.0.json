@@ -1,0 +1,16 @@
+{
+  "name": "lib/text",
+  "version": "2.0.0",
+  "title": "文本工具组件 v2（新版，可与 v1 同时被引用）",
+  "location": "examples/components/lib-text-2.0.0.json",
+  "private": {
+    "mode": "modern"
+  },
+  "public": {
+    "label": "lib-text-v2",
+    "payload": {
+      "major": 2,
+      "mode": { "$ref": "mode" }
+    }
+  }
+}

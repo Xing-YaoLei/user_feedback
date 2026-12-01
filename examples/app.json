@@ -1,0 +1,23 @@
+{
+  "name": "team/platform-app",
+  "version": "1.0.0",
+  "title": "配置中心演示根包",
+  "location": "examples/app.json",
+  "private": {
+    "env": "production"
+  },
+  "public": {
+    "apiClient": { "$ref": "api.client" },
+    "dbPool": { "$ref": "db.pool" },
+    "summary": {
+      "env": { "$ref": "env" },
+      "apiTimeout": { "$ref": "api.client.timeout" },
+      "dbIdleTimeout": { "$ref": "db.pool.idleTimeout" },
+      "greeting": "api={{api.client.service}} apiTimeout={{api.client.timeout}} dbIdleTimeout={{db.pool.idleTimeout}}"
+    }
+  },
+  "dependencies": {
+    "api": { "name": "team/api-client", "version": "1.4.0" },
+    "db": "infra/config-db@2.1.0"
+  }
+}

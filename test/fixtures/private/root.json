@@ -1,0 +1,11 @@
+{
+  "name": "team/private-root",
+  "version": "1.0.0",
+  "location": "test/fixtures/private/root.json",
+  "dependencies": {
+    "db": "infra/secret-db@1.0.0"
+  },
+  "public": {
+    "timeoutProbe": { "$ref": "db.timeout" }
+  }
+}

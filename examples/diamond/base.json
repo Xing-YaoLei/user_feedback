@@ -1,0 +1,16 @@
+{
+  "name": "shared/base",
+  "version": "1.0.0",
+  "location": "examples/diamond/base.json",
+  "private": {
+    "seed": 42
+  },
+  "public": {
+    "payload": {
+      "id": "base-payload",
+      "n": 7,
+      "seed": { "$ref": "seed" },
+      "nested": { "ok": true }
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "team/private-ok-root",
+  "version": "1.0.0",
+  "location": "test/fixtures/private/ok-root.json",
+  "dependencies": {
+    "db": "infra/secret-db@1.0.0"
+  },
+  "public": {
+    "host": { "$ref": "db.host" },
+    "pool": { "$ref": "db.pool" }
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "name": "config-pack-assembler",
+  "version": "1.0.0",
+  "description": "配置中心团队共享组件组装器：版本化导入、本地别名、定义方解析、公开引用与环/私有项诊断",
+  "type": "module",
+  "main": "./index.cjs",
+  "module": "./index.js",
+  "exports": {
+    ".": {
+      "import": "./index.js",
+      "require": "./index.cjs",
+      "default": "./index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "config-pack-assembler": "./bin/config-pack-assembler.js",
+    "cpa": "./bin/config-pack-assembler.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "test:spec": "node --test --test-reporter=spec test/*.test.js",
+    "example": "node bin/config-pack-assembler.js assemble examples/app.json --components-dir examples/components",
+    "help": "node bin/config-pack-assembler.js help"
+  },
+  "keywords": [
+    "config-center",
+    "configuration",
+    "component",
+    "assembler",
+    "versioned-imports",
+    "reference-resolution",
+    "nodejs"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "private": true
+}

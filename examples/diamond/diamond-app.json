@@ -1,0 +1,15 @@
+{
+  "name": "team/diamond-app",
+  "version": "1.0.0",
+  "location": "examples/diamond/diamond-app.json",
+  "dependencies": {
+    "mid": "team/mid@1.0.0",
+    "base": "shared/base@1.0.0"
+  },
+  "public": {
+    "throughMid": { "$ref": "mid.basePayload" },
+    "direct": { "$ref": "base.payload" },
+    "midWhole": { "$ref": "mid.baseWhole" },
+    "baseWhole": { "$ref": "base" }
+  }
+}
