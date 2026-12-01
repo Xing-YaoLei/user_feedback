@@ -1,0 +1,35 @@
+{
+  "name": "tree-resource-lock",
+  "version": "1.0.0",
+  "description": "Shared and exclusive maintenance locks over a segmented logical resource tree",
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js",
+      "default": "./index.js"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "src/",
+    "examples/",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "lock",
+    "tree",
+    "read-write-lock",
+    "maintenance"
+  ],
+  "license": "MIT"
+}
