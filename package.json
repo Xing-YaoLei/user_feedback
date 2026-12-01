@@ -1,0 +1,32 @@
+{
+  "name": "temp-queue-grace-rebuild",
+  "version": "1.0.0",
+  "description": "临时队列空闲宽限与同名重建管理模块（CODE-217）：最后一个订阅者离开后启动宽限，接回可撤销回收、再次离开重新计时；宽限耗尽关闭实例并结清等待领取；同名队列按世代区分，旧实例回调延迟到重建之后且永不污染新实例。",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./scheduler": "./src/scheduler.js",
+    "./delivery": "./src/delivery.js",
+    "./errors": "./src/errors.js"
+  },
+  "scripts": {
+    "test": "node --test test/",
+    "demo": "node examples/usage.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "message-queue",
+    "temporary-queue",
+    "grace-period",
+    "reconnection",
+    "generation",
+    "same-name-rebuild",
+    "callback-isolation",
+    "node-test"
+  ],
+  "license": "MIT",
+  "private": true
+}
