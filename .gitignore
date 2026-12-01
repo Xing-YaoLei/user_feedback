@@ -1,0 +1,3 @@
+# Local scratch data used by the tests lives inside this directory.
+__pycache__/
+*.pyc
