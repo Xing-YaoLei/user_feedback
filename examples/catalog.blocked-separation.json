@@ -1,0 +1,24 @@
+{
+  "version": "catalog-blocked-separation-v1",
+  "source": "examples/catalog.blocked-separation.json",
+  "entries": [
+    {
+      "id": "only-p",
+      "service": "orders",
+      "role": "primary",
+      "capabilities": ["order.create"],
+      "priority": 1,
+      "zone": "zone-a",
+      "egress": "egress-a"
+    },
+    {
+      "id": "only-b",
+      "service": "orders",
+      "role": "backup",
+      "capabilities": ["order.create"],
+      "priority": 1,
+      "zone": "zone-a",
+      "egress": "egress-a"
+    }
+  ]
+}

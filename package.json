@@ -1,0 +1,28 @@
+{
+  "name": "code-230-combination-discovery",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CODE-230 组合发现接口：订阅端一次获取可互相接替的主用/备用端点组（能力条件、故障区与共享出口隔开、确定性偏好排序、阻塞角色与冲突约束诊断）",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./package.json": "./package.json",
+    "./cli": "./src/cli.js",
+    "./server": "./src/server.js",
+    "./client": "./src/client.js",
+    "./catalog-store": "./src/catalog-store.js"
+  },
+  "bin": {
+    "combo-discover": "./src/cli.js"
+  },
+  "scripts": {
+    "test": "node --test test/select.test.js test/normalize.test.js test/catalog-store.test.js test/cli.test.js test/server.test.js",
+    "demo": "node src/cli.js demo",
+    "serve": "node src/cli.js serve --catalog examples/catalog.json --port 8787"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "license": "MIT"
+}

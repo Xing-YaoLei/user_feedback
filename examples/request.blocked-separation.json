@@ -1,0 +1,16 @@
+{
+  "requestId": "demo-blocked-separation-001",
+  "service": "orders",
+  "roles": {
+    "primary": {
+      "capabilities": ["order.create"]
+    },
+    "backup": {
+      "capabilities": ["order.create"]
+    }
+  },
+  "separation": {
+    "zone": true,
+    "egress": true
+  }
+}

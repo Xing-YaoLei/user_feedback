@@ -1,0 +1,72 @@
+{
+  "version": "catalog-2026-12-02-v1",
+  "source": "examples/catalog.json",
+  "description": "订单服务目录：ord-p1 是顺位最高的主用候选，但它的三个备用候选分别与它共用故障区或共享出口；ord-p2 是下一个可组成合规组的主用。",
+  "entries": [
+    {
+      "id": "ord-p1",
+      "service": "orders",
+      "role": "primary",
+      "capabilities": ["order.create", "order.query"],
+      "priority": 1,
+      "zone": "zone-a",
+      "egress": "egress-a",
+      "address": "https://ord-p1.internal:8443"
+    },
+    {
+      "id": "ord-p2",
+      "service": "orders",
+      "role": "primary",
+      "capabilities": ["order.create", "order.query"],
+      "priority": 2,
+      "zone": "zone-b",
+      "egress": "egress-b",
+      "address": "https://ord-p2.internal:8443"
+    },
+    {
+      "id": "ord-p3",
+      "service": "orders",
+      "role": "primary",
+      "capabilities": ["order.create", "order.query"],
+      "priority": 3,
+      "zone": "zone-c",
+      "egress": "egress-c"
+    },
+    {
+      "id": "ord-b1",
+      "service": "orders",
+      "role": "backup",
+      "capabilities": ["order.create", "order.query"],
+      "priority": 1,
+      "zone": "zone-a",
+      "egress": "egress-x1"
+    },
+    {
+      "id": "ord-b2",
+      "service": "orders",
+      "role": "backup",
+      "capabilities": ["order.create", "order.query"],
+      "priority": 2,
+      "zone": "zone-a",
+      "egress": "egress-x2"
+    },
+    {
+      "id": "ord-b3",
+      "service": "orders",
+      "role": "backup",
+      "capabilities": ["order.create", "order.query"],
+      "priority": 3,
+      "zone": "zone-d",
+      "egress": "egress-a"
+    },
+    {
+      "id": "bill-1",
+      "service": "billing",
+      "role": "primary",
+      "capabilities": ["bill.issue"],
+      "priority": 1,
+      "zone": "zone-b",
+      "egress": "egress-b"
+    }
+  ]
+}

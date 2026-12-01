@@ -1,0 +1,20 @@
+{
+  "requestId": "demo-order-failover-001",
+  "service": "orders",
+  "roles": {
+    "primary": {
+      "capabilities": ["order.create", "order.query"]
+    },
+    "backup": {
+      "capabilities": {
+        "all": ["order.create", "order.query"],
+        "any": []
+      }
+    }
+  },
+  "separation": {
+    "zone": true,
+    "egress": true
+  },
+  "maxAlternatives": 3
+}

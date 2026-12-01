@@ -1,0 +1,16 @@
+{
+  "requestId": "demo-blocked-missing-001",
+  "service": "orders",
+  "roles": {
+    "primary": {
+      "capabilities": ["order.create"]
+    },
+    "backup": {
+      "capabilities": ["order.refund"]
+    }
+  },
+  "separation": {
+    "zone": true,
+    "egress": true
+  }
+}

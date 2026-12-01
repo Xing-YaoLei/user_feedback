@@ -1,0 +1,81 @@
+{
+  "version": "catalog-2026-12-02-v2",
+  "source": "examples/catalog.updated.json",
+  "description": "目录更新 v2：新增与 ord-p1 故障区、出口都隔开的备用 ord-b4，同一请求的选择因此回到首选主端点 ord-p1。",
+  "entries": [
+    {
+      "id": "ord-p1",
+      "service": "orders",
+      "role": "primary",
+      "capabilities": ["order.create", "order.query"],
+      "priority": 1,
+      "zone": "zone-a",
+      "egress": "egress-a",
+      "address": "https://ord-p1.internal:8443"
+    },
+    {
+      "id": "ord-p2",
+      "service": "orders",
+      "role": "primary",
+      "capabilities": ["order.create", "order.query"],
+      "priority": 2,
+      "zone": "zone-b",
+      "egress": "egress-b",
+      "address": "https://ord-p2.internal:8443"
+    },
+    {
+      "id": "ord-p3",
+      "service": "orders",
+      "role": "primary",
+      "capabilities": ["order.create", "order.query"],
+      "priority": 3,
+      "zone": "zone-c",
+      "egress": "egress-c"
+    },
+    {
+      "id": "ord-b1",
+      "service": "orders",
+      "role": "backup",
+      "capabilities": ["order.create", "order.query"],
+      "priority": 1,
+      "zone": "zone-a",
+      "egress": "egress-x1"
+    },
+    {
+      "id": "ord-b2",
+      "service": "orders",
+      "role": "backup",
+      "capabilities": ["order.create", "order.query"],
+      "priority": 2,
+      "zone": "zone-a",
+      "egress": "egress-x2"
+    },
+    {
+      "id": "ord-b3",
+      "service": "orders",
+      "role": "backup",
+      "capabilities": ["order.create", "order.query"],
+      "priority": 3,
+      "zone": "zone-d",
+      "egress": "egress-a"
+    },
+    {
+      "id": "ord-b4",
+      "service": "orders",
+      "role": "backup",
+      "capabilities": ["order.create", "order.query"],
+      "priority": 4,
+      "zone": "zone-e",
+      "egress": "egress-e"
+    },
+    {
+      "id": "bill-1",
+      "service": "billing",
+      "role": "primary",
+      "capabilities": ["bill.issue"],
+      "priority": 1,
+      "zone": "zone-b",
+      "egress": "egress-b"
+    }
+  ]
+}
