@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mailrelay-code222"
+version = "1.0.0"
+description = "CODE-222 邮件中继调度模块：按收件人处理成功/临时/永久回执、逐地址等待组批与旧轮次回执归因"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Feedback Studio" }]
+keywords = ["email", "relay", "smtp", "retry", "receipt", "scheduler"]
+dependencies = []
+
+[project.scripts]
+mailrelay-demo = "mailrelay.demo:main"
+
+[tool.setuptools]
+packages = ["mailrelay"]
