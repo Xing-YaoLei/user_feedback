@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "catalog-resolver"
+version = "0.1.0"
+description = "Resolve coexisting service versions from one immutable discovery-catalog revision"
+requires-python = ">=3.14"
+dependencies = []
+
+[tool.setuptools]
+packages = ["catalog_resolver"]
