@@ -1,0 +1,17 @@
+{
+  "name": "quota-broker",
+  "version": "1.0.0",
+  "description": "带配额的进程内发布/订阅投递模块：共享消息正文、按订阅积压做容量判断、临时订阅缺口跳过与可重试的容量拒绝",
+  "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "license": "MIT"
+}
