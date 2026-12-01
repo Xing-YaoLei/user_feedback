@@ -1,0 +1,15 @@
+{
+  "priorityOrder": ["a1", "a2", "x", "b1", "a3", "b2"],
+  "instances": [
+    { "id": "a1", "groups": ["rg-a"] },
+    { "id": "a2", "groups": ["rg-a"] },
+    { "id": "a3", "groups": ["rg-a"] },
+    { "id": "b1", "groups": ["rg-b"] },
+    { "id": "b2", "groups": ["rg-b"] },
+    { "id": "x", "groups": ["rg-a", "rg-b"] }
+  ],
+  "groups": {
+    "rg-a": { "minReady": 2, "maxParallel": 2 },
+    "rg-b": { "minReady": 1, "maxParallel": 2 }
+  }
+}

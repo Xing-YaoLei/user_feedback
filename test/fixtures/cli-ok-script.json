@@ -1,0 +1,9 @@
+{
+  "steps": [
+    {
+      "receipts": [
+        { "instanceId": "only", "ok": true }
+      ]
+    }
+  ]
+}

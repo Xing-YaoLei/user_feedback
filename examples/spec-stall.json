@@ -1,0 +1,15 @@
+{
+  "priorityOrder": ["db-a1", "db-a2", "db-a3", "shared-db", "cache-c1", "cache-c2"],
+  "instances": [
+    { "id": "db-a1", "groups": ["rg-db"] },
+    { "id": "db-a2", "groups": ["rg-db"] },
+    { "id": "db-a3", "groups": ["rg-db"] },
+    { "id": "shared-db", "groups": ["rg-db", "rg-cache"] },
+    { "id": "cache-c1", "groups": ["rg-cache"] },
+    { "id": "cache-c2", "groups": ["rg-cache"] }
+  ],
+  "groups": {
+    "rg-db": { "minReady": 4, "maxParallel": 1 },
+    "rg-cache": { "minReady": 3, "maxParallel": 1 }
+  }
+}

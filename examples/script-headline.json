@@ -1,0 +1,23 @@
+{
+  "description": "headline 场景的脚本回执：第 1 批只确认 a2/b1 恢复、a1 失败、b2 无回执；第 2 批带回 x 恢复与 b2 迟到回执；第 3 批 a3 恢复。a1 的值班重试闭环见 examples/demo.js。",
+  "steps": [
+    {
+      "receipts": [
+        { "instanceId": "a1", "ok": false, "error": "健康检查失败：推送后 30s 未恢复就绪" },
+        { "instanceId": "a2", "ok": true },
+        { "instanceId": "b1", "ok": true }
+      ]
+    },
+    {
+      "receipts": [
+        { "instanceId": "x", "ok": true },
+        { "instanceId": "b2", "ok": true, "note": "上一批 b2 的迟到回执" }
+      ]
+    },
+    {
+      "receipts": [
+        { "instanceId": "a3", "ok": true }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "name": "config-rollout-batcher",
+  "version": "1.0.0",
+  "description": "冗余组感知的配置推送分批下发规划器：按就绪下限与并行上限择批，支持两组成员、部分回执、失败续跑与卡点诊断",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "config-rollout": "./src/cli.js"
+  },
+  "scripts": {
+    "test": "node --test test/",
+    "demo": "node examples/demo.js",
+    "plan:headline": "node src/cli.js plan examples/spec-headline.json",
+    "run:headline": "node src/cli.js run examples/spec-headline.json examples/script-headline.json",
+    "plan:stall": "node src/cli.js plan examples/spec-stall.json"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "rollout",
+    "config-push",
+    "rolling-update",
+    "redundancy-group",
+    "batch-planner",
+    "nodejs"
+  ],
+  "license": "MIT"
+}

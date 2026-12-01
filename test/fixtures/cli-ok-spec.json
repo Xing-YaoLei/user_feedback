@@ -1,0 +1,8 @@
+{
+  "instances": [
+    { "id": "only", "groups": ["g"] }
+  ],
+  "groups": {
+    "g": { "minReady": 0, "maxParallel": 1 }
+  }
+}

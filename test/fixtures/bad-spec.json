@@ -1,0 +1,10 @@
+{
+  "instances": [
+    { "id": "a", "groups": ["missing-group"] },
+    { "id": "a", "groups": [] }
+  ],
+  "groups": {
+    "g": { "minReady": -1, "maxParallel": 0 }
+  },
+  "priorityOrder": ["ghost"]
+}
