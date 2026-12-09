@@ -1,61 +1,50 @@
-"""Local recording player. Uses Python 3 and the standard library."""
-import argparse
-import json
-import mimetypes
+"""Local source rolls and a passive replay of the recorded browser output."""
+import argparse, json, mimetypes, threading, uuid, hashlib
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import urlsplit, unquote
+def server(root,port=0):
+ root=Path(root).resolve(); store={};air={};lock=threading.Lock()
+ class Handler(BaseHTTPRequestHandler):
+  def log_message(self,*args):pass
+  def reply(self,status,mime,data):
+   self.send_response(status);self.send_header('Content-Type',mime);self.send_header('Content-Length',str(len(data)));self.send_header('Cache-Control','no-store');self.send_header('Access-Control-Allow-Origin','*');self.send_header('Access-Control-Allow-Methods','GET, POST, OPTIONS');self.send_header('Access-Control-Allow-Headers','Content-Type, X-Replay-Session');self.end_headers()
+   if self.command!='OPTIONS':self.wfile.write(data)
+  def do_OPTIONS(self):self.reply(200,'text/plain',b'')
+  def do_GET(self):
+   path=unquote(urlsplit(self.path).path);key=self.headers.get('X-Replay-Session','default')
+   if path=='/wire':
+    with lock:data=store.get((key,'last'),b'')
+    return self.reply(200,'application/octet-stream',data)
+   if path=='/meters':
+    with lock:res={k:v for (name,k),v in store.items() if name==key and k in ('reads','bytes','posted')}
+    return self.reply(200,'application/json',json.dumps(res).encode())
+   p=(root/path.lstrip('/')).resolve()
+   if not p.is_relative_to(root):return self.reply(404,'text/plain',b'')
+   if p.is_dir():p=p/'index.html'
+   if not p.is_file():return self.reply(404,'text/plain',b'')
+   data=p.read_bytes()
+   if path.startswith(('/A/','/B/')):
+    with lock:
+     store[key,'reads']=store.get((key,'reads'),0)+1
+     store[key,'bytes']=store.get((key,'bytes'),0)+len(data)
+   self.reply(200,mimetypes.guess_type(str(p))[0] or 'application/octet-stream',data)
+  def do_POST(self):
+   path=urlsplit(self.path).path;key=self.headers.get('X-Replay-Session','default');data=self.rfile.read(int(self.headers.get('Content-Length',0)))
+   if path=='/reset':
+    with lock:
+     for k in list(store):
+      if k[0]==key:del store[k]
+   elif path=='/wire':
+    with lock:
+     store[key,'last']=data;store.setdefault((key,'posted'),[]).append(len(data))
+   else:return self.reply(404,'text/plain',b'')
+   self.reply(200,'text/plain',b'ok')
+ return ThreadingHTTPServer(('127.0.0.1',port),Handler)
+if __name__=='__main__':
+ ap=argparse.ArgumentParser();ap.add_argument('--port',type=int,default=0);args=ap.parse_args();sv=server(Path(__file__).parent,args.port)
+ print('http://127.0.0.1:'+str(sv.server_port)+'/',flush=True)
+ try:sv.serve_forever()
+ except KeyboardInterrupt:pass
+ finally:sv.server_close()
 
-ROOT = Path(__file__).resolve().parent
-SITE = ROOT / "site"
-try:
-    import bridge
-except ModuleNotFoundError as exc:
-    if exc.name != "bridge":
-        raise
-    bridge = None
-
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *_):
-        pass
-    def send_bytes(self, data, mime="application/octet-stream", status=200, headers=None):
-        self.send_response(status)
-        self.send_header("Content-Type", mime)
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options","nosniff")
-        for k,v in (headers or {}).items(): self.send_header(k,str(v))
-        self.end_headers()
-        try: self.wfile.write(data)
-        except (BrokenPipeError,ConnectionResetError): pass
-    def obj(self,data,status=200):
-        self.send_bytes(json.dumps(data,ensure_ascii=False).encode(),"application/json; charset=utf-8",status)
-    def process(self):
-        req=urlsplit(self.path)
-        path=unquote(req.path)
-        query={k:v[-1] for k,v in parse_qs(req.query).items()}
-        if self.command=="POST":
-            origin=self.headers.get("Origin")
-            if origin and origin!="http://"+self.headers.get("Host",""):
-                return self.obj({"status":"unavailable"},403)
-        if bridge and bridge.route(self,path,query):
-            return
-        if self.command!="GET":return self.obj({"status":"unavailable"},404)
-        name=path.lstrip("/") or "index.html"
-        root=SITE if name.split("/",1)[0] in ("input","record") else self.server.site_root
-        file=(root/name).resolve()
-        if root not in file.parents or not file.is_file():return self.obj({"status":"unavailable"},404)
-        self.send_bytes(file.read_bytes(),mimetypes.guess_type(file.name)[0] or "application/octet-stream")
-    def do_GET(self):self.process()
-    def do_POST(self):self.process()
-
-if __name__=="__main__":
-    cli=argparse.ArgumentParser()
-    cli.add_argument("--port",type=int,default=int((ROOT/"port.txt").read_text()))
-    cli.add_argument("--site",type=Path,default=SITE,help="local static page used with the recorded inputs")
-    args=cli.parse_args()
-    with ThreadingHTTPServer(("127.0.0.1",args.port),Handler) as server:
-        server.site_root=args.site.resolve()
-        print("http://127.0.0.1:"+str(server.server_port)+"/",flush=True)
-        try:server.serve_forever()
-        except KeyboardInterrupt:pass
