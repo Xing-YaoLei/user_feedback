@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>套色底片看样台</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <h1>套色底片看样台</h1>
+    <p class="sub">载入同格式套色作业，按取景单逐格合成，屏幕取景与导出的原尺寸 PNG 共用同一像素缓冲。</p>
+  </header>
+
+  <section class="controls">
+    <label for="rollSelect">作业卷：</label>
+    <select id="rollSelect"></select>
+    <button id="loadBtn" type="button">载入取景单</button>
+    <button id="runBtn" type="button" class="primary">一次冷开走四格</button>
+    <button id="exportOne" type="button">导出当前格 PNG</button>
+    <button id="exportAll" type="button">导出全部 PNG</button>
+  </section>
+
+  <section class="meter-panel">
+    <div id="meter" class="meter">冷开读取计量中…</div>
+    <div class="budget"><div id="budgetBar" class="bar ok" style="width:0%"></div></div>
+    <div id="status" class="status">就绪。</div>
+  </section>
+
+  <section class="workspace">
+    <div id="filmstrip" class="filmstrip" aria-label="四格取景缩略图"></div>
+    <div class="stage-wrap">
+      <div id="stage" class="stage">
+        <canvas id="frameCanvas" width="0" height="0"></canvas>
+      </div>
+      <div id="frameMeta" class="meta">尚未合成。</div>
+    </div>
+  </section>
+
+  <footer>
+    <p>底片为单字节灰度：零值透底、非零完全遮盖下层，底板不透明黑色；遮边左上含边、右下不含；order 越大越靠近观者。</p>
+  </footer>
+
+  <script src="/lib/engine.js"></script>
+  <script src="/lib/png.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

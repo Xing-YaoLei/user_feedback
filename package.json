@@ -1,0 +1,17 @@
+{
+  "name": "color-separation-light-table",
+  "version": "1.0.0",
+  "private": true,
+  "description": "套色底片浏览器看样台：按取景单逐格合成、导出原尺寸 PNG，并守住 56KiB 冷开预算。",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "node src/main.js",
+    "test": "node --test test/",
+    "validate": "node tools/validate.js",
+    "budget": "node tools/budget.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}

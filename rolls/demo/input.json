@@ -1,0 +1,1 @@
+{"size":8,"tiles":[{"id":"base","pos":[0,0],"turn":0,"mirror":false,"order":0,"edges":[0,0,8,8],"first":"t/base.bin","second":"t/base.bin"},{"id":"top","pos":[0,0],"turn":0,"mirror":false,"order":1,"edges":[0,0,8,8],"first":"t/top.bin","second":"t/top.bin"}],"views":[{"edition":0,"crop":[0,0,8,8]},{"edition":0,"crop":[2,2,4,4]}]}
