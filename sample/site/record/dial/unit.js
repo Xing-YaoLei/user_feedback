@@ -1,0 +1,1 @@
+function e(r){switch(r%3){case 0:throw new Error("\u523B\u5EA6\u505C\u70B9");case 1:throw new Error("\u5F52\u96F6\u505C\u70B9");default:throw new Error("\u56DE\u7A0B\u505C\u70B9")}}function n(r){try{return r%2?e(r):e(r+3),""}catch(t){return t.stack||""}}export{n as capture};
