@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PRO-213 · 两路校准带收音台</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 48 48" width="40" height="40">
+          <rect x="2" y="10" width="44" height="28" rx="6" class="bm-body"/>
+          <circle cx="16" cy="24" r="7" class="bm-reel"/>
+          <circle cx="32" cy="24" r="7" class="bm-reel"/>
+          <circle cx="16" cy="24" r="2.4" class="bm-hub"/>
+          <circle cx="32" cy="24" r="2.4" class="bm-hub"/>
+        </svg>
+      </div>
+      <div>
+        <h1>两路校准带收音台</h1>
+        <p class="subtitle">PRO-213 · A / B 双带接入 · 源 32kHz 双路整数 → 监听 48kHz 16-bit 立体声 · 17 格循环推子（每 41 输出帧进一格）</p>
+      </div>
+    </div>
+    <div class="top-status">
+      <span id="run-status-pill" class="pill pill-idle" data-state="idle">待开台</span>
+      <span id="api-flag" class="pill pill-ghost">window.RadioConsole 就绪</span>
+    </div>
+  </header>
+
+  <section class="control-bar" aria-label="播控">
+    <div class="ctrl-group">
+      <button id="run-all" class="btn btn-primary" type="button">▶ 一键开台 · A/B 六封全自动</button>
+      <button id="reset-btn" class="btn" type="button">↺ 重置本场</button>
+      <button id="global-audio" class="btn" type="button" aria-pressed="false">🔊 开启监听声音</button>
+    </div>
+    <div class="ctrl-group air-config">
+      <label for="air-base">源站地址</label>
+      <input id="air-base" type="text" spellcheck="false" placeholder="同源（留空）或 http://127.0.0.1:端口">
+      <button id="air-apply" class="btn" type="button">应用并重开</button>
+      <span class="hint">默认走本机 npm 服务的 /air 协议；也可指向 <code>python3 sample/replay.py</code> 起的回放源站（页面可用 <code>?air=http://127.0.0.1:端口</code> 指定）。</span>
+    </div>
+  </section>
+
+  <main>
+    <section class="decks" aria-label="两路校准带">
+      <article class="deck" data-band="A" id="deck-A">
+        <header class="deck-head">
+          <div class="deck-title">
+            <span class="band-badge band-A">A 带</span>
+            <div>
+              <h2>A 卷 · 校准带接收器</h2>
+              <p class="deck-meta" data-field="head">带头读取中…</p>
+            </div>
+          </div>
+          <div class="deck-state">
+            <span class="deck-status" data-field="status">idle</span>
+            <span class="session-id" data-field="session">session —</span>
+          </div>
+        </header>
+
+        <div class="fader-panel">
+          <div class="fader-label"><span>推子刻度 0→16</span><span class="fader-phase">首格 phaseShift=<b data-field="phase-shift">—</b></span></div>
+          <div class="fader-rail" data-role="fader">
+            <div class="fader-knob" data-role="knob"></div>
+            <div class="fader-cells" data-role="cells"></div>
+          </div>
+          <div class="fader-ends"><span>左=源路0 / 右=源路1</span><span>格16：左=源路1 / 右=源路0</span></div>
+        </div>
+
+        <div class="meter-row">
+          <div class="meter"><span class="meter-tag">L</span><div class="meter-track"><div class="meter-fill meter-l" data-role="meter-l"></div></div></div>
+          <div class="meter"><span class="meter-tag">R</span><div class="meter-track"><div class="meter-fill meter-r" data-role="meter-r"></div></div></div>
+          <div class="audio-actions">
+            <button class="btn btn-small" type="button" data-action="play">▶ 试听</button>
+            <button class="btn btn-small" type="button" data-action="loop" aria-pressed="false">🔁 循环</button>
+            <button class="btn btn-small" type="button" data-action="download">⬇ WAV</button>
+          </div>
+        </div>
+
+        <div class="seal-grid" data-role="seals" aria-label="六封封口送帧记录"></div>
+
+        <details class="deck-log-wrap" open>
+          <summary>本机回执日志（每封一次送齐）</summary>
+          <pre class="deck-log" data-role="log"></pre>
+        </details>
+      </article>
+
+      <article class="deck" data-band="B" id="deck-B">
+        <header class="deck-head">
+          <div class="deck-title">
+            <span class="band-badge band-B">B 带</span>
+            <div>
+              <h2>B 卷 · 校准带接收器</h2>
+              <p class="deck-meta" data-field="head">带头读取中…</p>
+            </div>
+          </div>
+          <div class="deck-state">
+            <span class="deck-status" data-field="status">idle</span>
+            <span class="session-id" data-field="session">session —</span>
+          </div>
+        </header>
+
+        <div class="fader-panel">
+          <div class="fader-label"><span>推子刻度 0→16</span><span class="fader-phase">首格 phaseShift=<b data-field="phase-shift">—</b></span></div>
+          <div class="fader-rail" data-role="fader">
+            <div class="fader-knob" data-role="knob"></div>
+            <div class="fader-cells" data-role="cells"></div>
+          </div>
+          <div class="fader-ends"><span>左=源路0 / 右=源路1</span><span>格16：左=源路1 / 右=源路0</span></div>
+        </div>
+
+        <div class="meter-row">
+          <div class="meter"><span class="meter-tag">L</span><div class="meter-track"><div class="meter-fill meter-l" data-role="meter-l"></div></div></div>
+          <div class="meter"><span class="meter-tag">R</span><div class="meter-track"><div class="meter-fill meter-r" data-role="meter-r"></div></div></div>
+          <div class="audio-actions">
+            <button class="btn btn-small" type="button" data-action="play">▶ 试听</button>
+            <button class="btn btn-small" type="button" data-action="loop" aria-pressed="false">🔁 循环</button>
+            <button class="btn btn-small" type="button" data-action="download">⬇ WAV</button>
+          </div>
+        </div>
+
+        <div class="seal-grid" data-role="seals" aria-label="六封封口送帧记录"></div>
+
+        <details class="deck-log-wrap" open>
+          <summary>本机回执日志（每封一次送齐）</summary>
+          <pre class="deck-log" data-role="log"></pre>
+        </details>
+      </article>
+    </section>
+
+    <section class="compare panel" aria-label="A/B 双带比对">
+      <h2>A / B 双带逐采样比对</h2>
+      <div id="verdict" class="verdict verdict-pending" data-verdict="pending">
+        <span class="verdict-icon">◌</span>
+        <span id="verdict-text">等待两路六封封口完成…</span>
+      </div>
+      <div class="table-wrap">
+        <table class="compare-table" id="compare-table">
+          <thead>
+            <tr>
+              <th>封</th><th>两路封口 [s0,s1]</th><th>共同 S</th><th>累计帧 C</th><th>本封新帧 / PCM 字节</th>
+              <th>A 累计 sha256</th><th>B 累计 sha256</th><th>A≡B</th><th>对照金标 A 记录</th>
+            </tr>
+          </thead>
+          <tbody id="compare-rows">
+            <tr class="placeholder-row"><td colspan="9">开台后逐封填充</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="compare-note">
+        金标来自随题样本 <code>sample/record-A/receipt.json</code>（旧样机 A 卷记录，与规格 DSP 逐字节一致）；
+        <code>sample/record-B/receipt.json</code> 是旧设备把 B 带“封口前改录草稿”误当定版的错误输出，仅作对照。
+        本台按“同路同位置以封口前最后一次写入为准”处理，B 带修正后六封指纹应与 A 带完全相同。
+      </p>
+    </section>
+
+    <section class="panel receipts-panel" aria-label="服务端回执">
+      <h2>播端回执（GET /air/receipt）</h2>
+      <div class="receipt-grid">
+        <div>
+          <h3>A 带 · 各封 [字节数, sha256]</h3>
+          <pre id="receipt-A" class="receipt-pre">（暂无会话）</pre>
+        </div>
+        <div>
+          <h3>B 带 · 各封 [字节数, sha256]</h3>
+          <pre id="receipt-B" class="receipt-pre">（暂无会话）</pre>
+        </div>
+      </div>
+      <h2>全场事件日志</h2>
+      <pre id="event-log" class="event-log"></pre>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>启动：<code>npm start -- --port 8123</code> 后用 Chrome 打开终端给出的地址；测试：<code>npm test</code>（node:test 真实断言，校验六封累计指纹与参考 WAV 逐字节一致）；Chrome 冒烟：<code>npm run verify:chrome</code>。</p>
+    <p>原样本保持不动，见 <a href="/sample/index.html">sample/ 回放包目录</a> · <a href="/sample/说明.md">样本说明</a> · <a href="/sample/replay.py">replay.py</a></p>
+  </footer>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

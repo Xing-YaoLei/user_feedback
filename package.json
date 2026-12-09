@@ -1,0 +1,16 @@
+{
+  "name": "pro213-two-band-radio-console",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "PRO-213 两路校准带收音台：Chrome 中接入 A/B 两带，按 32k→48k 与 17 格循环推子逐采样输出立体声",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/",
+    "verify:chrome": "node scripts/chrome-smoke.mjs"
+  },
+  "license": "UNLICENSED"
+}
