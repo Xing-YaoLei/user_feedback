@@ -1,0 +1,27 @@
+{
+  "case": "CODE-009",
+  "mode": "base",
+  "sample_count": 120000,
+  "pair_total": 7199940000,
+  "same_old_pairs": 133079572,
+  "same_new_pairs": 130815202,
+  "same_in_both_pairs": 128426879,
+  "different_in_both_pairs": 7064472105,
+  "split_pairs": {
+    "count": 4652693,
+    "lex_min_pair": [
+      2,
+      194
+    ]
+  },
+  "merged_pairs": {
+    "count": 2388323,
+    "lex_min_pair": [
+      2,
+      3494
+    ]
+  },
+  "interchangeable": false,
+  "used_old_labels": 460,
+  "used_new_labels": 580
+}

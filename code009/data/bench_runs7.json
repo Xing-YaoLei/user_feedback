@@ -1,0 +1,80 @@
+{
+  "python": "3.14.5 (main, May 10 2026, 10:21:34) [Clang 21.0.0 (clang-2100.0.123.102)]",
+  "platform": "darwin",
+  "base_load": {
+    "rows": 120000,
+    "budget_ms_median3": 300.0,
+    "analyze_ms_each": [
+      49.327,
+      47.882,
+      42.382,
+      37.473,
+      43.151,
+      43.068,
+      50.782
+    ],
+    "json_dump_ms_each": [
+      0.044,
+      0.022,
+      0.018,
+      0.018,
+      0.017,
+      0.017,
+      0.026
+    ],
+    "median3_analyze_ms": 47.882,
+    "median3_analyze_plus_dump_ms": 47.904,
+    "split_count": 4652693,
+    "merge_count": 2388323,
+    "split_lex_min_pair": [
+      2,
+      194
+    ],
+    "merge_lex_min_pair": [
+      2,
+      3494
+    ],
+    "interchangeable": false,
+    "within_budget": true
+  },
+  "ext_load": {
+    "k": 80,
+    "rows": 70240,
+    "observed_cells": 640,
+    "budget_ms_median3": 230.0,
+    "analyze_ms_each": [
+      145.054,
+      91.343,
+      58.173,
+      47.193,
+      54.44,
+      46.579,
+      42.394
+    ],
+    "json_dump_ms_each": [
+      0.319,
+      0.254,
+      0.238,
+      0.241,
+      0.239,
+      0.244,
+      0.261
+    ],
+    "median3_analyze_ms": 91.343,
+    "median3_analyze_plus_dump_ms": 91.597,
+    "kept_optimum": 34400,
+    "focus": [
+      0,
+      1
+    ],
+    "focus_status": "possible",
+    "has_witnesses": true,
+    "status_counts": {
+      "always_kept": 0,
+      "possible": 160,
+      "always_renamed": 480
+    },
+    "output_json_bytes": 63070,
+    "within_budget": true
+  }
+}

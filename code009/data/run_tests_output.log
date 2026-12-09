@@ -1,0 +1,81 @@
+==============================================================================
+CODE-009 簇名复核组件 —— 本地测试（Python 3.14.5）
+工作根目录：/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-uid46824-46833-pro221-230-20261209/runs/pro229/round-1/attempt-1/workspace
+随题材料目录存在：True
+==============================================================================
+
+===== 测试组 1 基础小样黄金读数 =====
+
+[1] 随题基础小样的真实读数与手写对照
+  base ordinary -> split=0 pair=None；merge=0 pair=None；interchangeable=True
+  base contrast -> split=2 pair=[2, 100]；merge=2 pair=[2, 9]；interchangeable=False
+  ✓ base ordinary：两版仅换名，0 拆开/0 并合，可互换
+  ✓ base contrast：拆开对 {(2,100),(7,9)} 最小 (2,100)；并合对 {(2,9),(7,100)} 最小 (2,9)
+  外部 replay.partition_preview（仅簇大小多重集）ordinary=True contrast=True；本组件 interchangeable 分别为 True/False
+  ✓ 外部弱预览两档均 true，与强可互换判定的差异已记录
+
+===== 测试组 2 扩展小样与外部对照 =====
+
+[2] 随题扩展小样：外部预览对照 + focus 结论 + 两份见证
+  ext ordinary: kept=10 mapping=[0, 1, 2] focus=possible
+  ext contrast: kept=11 mapping=[0, 1, 2] focus=always_renamed witnesses=None
+  外部 round_preview 读数 ordinary={'one_naming': (0, 1, 2), 'kept': 10} contrast={'one_naming': (0, 1, 2), 'kept': 11}
+  ✓ 扩展 ordinary 与外部 round_preview 的 one_naming/kept 完全一致
+  ✓ 扩展 contrast 与外部 round_preview 的 one_naming/kept 完全一致
+  ✓ 扩展 ordinary focus(0,1)=可能保留；两份最优见证 [1,0,2]/[0,1,2] 相反
+  ✓ 扩展 contrast focus(0,1)=必定改名；无见证；唯一最优 [0,1,2] 保留11
+  ✓ 扩展 ordinary 自带基础对计数/最小对，且与暴力枚举一致 (32/32)
+
+===== 测试组 3 随机基础暴力对照 =====
+
+[3] 随机基础行：组件 pair_review 对暴力枚举（含非连续大编号）
+  ✓ 120 组随机基础输入（0..25 行、任意标签、乱序）全部与暴力枚举一致
+  ✓ 边界：空输入、单行、干净双簇对应、最小拆开对
+
+===== 测试组 4 随机扩展暴力对照 =====
+
+[4] 随机扩展矩阵：Hungarian+SCC 全状态与见证对 k! 暴力预言机
+  随机/结构化扩展用例 269 组（k<=7，暴力 k! 对照），其中 focus=可能保留并核验双见证 44 组
+  ✓ 269 组扩展用例的最优值/全部状态/见证均与暴力枚举一致
+
+===== 测试组 5 重排换名不变性 =====
+
+[5] 不变性：行重排 + 两版独立换名后映回结论一致
+  ✓ base ordinary：重排+独立换名后计数/最小对/可互换完全一致
+  ✓ base contrast：重排+独立换名后计数/最小对/可互换完全一致
+  ✓ base load：重排+独立换名后计数/最小对/可互换完全一致
+  ✓ ext ordinary (k=3)：重排+双版换名后全部结论/映射/见证映回一致
+  ✓ ext contrast (k=3)：重排+双版换名后全部结论/映射/见证映回一致
+  ✓ ext load (k=80)：重排+双版换名后全部结论/映射/见证映回一致
+
+===== 测试组 6 12万负载最小对交叉核验 =====
+
+[6] 12 万基础负载：排序式独立实现对照最小编号对与计数
+  base load: split=4652693 pair=[2, 194]；merge=2388323 pair=[2, 3494]；interchangeable=False
+  ✓ base load 最小对与排序式独立实现一致，并直接核验配对事实
+  ext load : split=16041254 pair=[1, 2151]；merge=16041254 pair=[1, 57071]
+  ✓ ext load 最小对 [1,2151]/[1,57071] 与排序式独立实现一致
+
+===== 测试组 7 80簇负载结构与计时 =====
+
+[7] 80 簇扩展负载：最优值/状态结构/见证与时间预算
+  ext load 单次 analyze=23.2 ms；kept=34400；status_counts={'always_kept': 0, 'possible': 160, 'always_renamed': 480}；focus=possible
+  ✓ ext load 结构断言：OPT=34400、160 possible/480 renamed、双见证
+  计时三次 base=[37.9, 49.1, 51.9] 中位=49.1 ms (预算 300)
+  计时三次 ext =[22.3, 27.7, 25.5] 中位=25.5 ms (预算 230，含全部结论与见证物化)
+  ✓ 12 万基础复核中位 49ms <= 300ms
+  ✓ 80 簇扩展全结论+见证中位 26ms <= 230ms
+
+===== 测试组 8 CLI 子进程 =====
+
+[8] CLI 子进程：stdin JSON -> 完整结果 JSON（两种形态）
+  ✓ CLI 接受 stdin/文件、分派两种形态并输出可解析 JSON
+
+===== 测试组 9 统一入口分派 =====
+
+[9] 统一入口 analyze / analyze_json_text 分派
+  ✓ analyze 按形态分派，非法输入报错
+
+==============================================================================
+结果：24 项断言组通过，0 项失败
+==============================================================================
