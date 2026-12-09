@@ -1,0 +1,15 @@
+{
+  "name": "dark-field-reader",
+  "version": "1.0.0",
+  "private": true,
+  "description": "浏览器读片台：随盘目录标注换槽/缺盘/旧块，GF(2) 接片复原整幅暗场并导出原始面阵",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/run-tests.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}

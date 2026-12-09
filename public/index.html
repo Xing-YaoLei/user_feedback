@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>浏览器读片台 · 暗场接片</title>
+<style>
+  :root { --ink:#222d2d; --line:#bdbdbd; --accent:#165f59; --bg:#f8f7f3; }
+  * { box-sizing:border-box; }
+  body { font:15px/1.6 system-ui,-apple-system,"PingFang SC",sans-serif; background:var(--bg); color:var(--ink);
+         max-width:1080px; margin:0 auto; padding:26px 22px 80px; }
+  header { border-bottom:2px solid #2e504c; padding-bottom:14px; margin-bottom:18px; }
+  h1 { font-size:24px; margin:0 0 6px; }
+  h2 { font-size:17px; margin:24px 0 8px; }
+  a { color:var(--accent); }
+  code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:13px; }
+  .bar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:14px 0; }
+  select,button { font:inherit; padding:5px 10px; border:1px solid #8a8a8a; border-radius:6px; background:#fff; cursor:pointer; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:10px; margin:10px 0; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .card b { display:block; font-size:13px; color:#55706c; margin-bottom:2px; }
+  .meter { font-variant-numeric:tabular-nums; }
+  .ok { color:#1d6b36; font-weight:600; }
+  .bad { color:#9a2b20; font-weight:600; }
+  .warn { color:#9a6a1d; font-weight:600; }
+  table.grid { border-collapse:collapse; width:100%; background:#fff; font-size:13px; }
+  table.grid th, table.grid td { border:1px solid var(--line); padding:4px 7px; text-align:center; }
+  table.grid td.path { text-align:left; font-family:ui-monospace,monospace; }
+  .tag { display:inline-block; padding:1px 7px; border-radius:10px; font-size:12px; white-space:nowrap; }
+  .tag.valid { background:#dff2e3; color:#1d6b36; }
+  .tag.missing { background:#e7e7e7; color:#5c5c5c; }
+  .tag.stale { background:#fbe3da; color:#9a2b20; }
+  .tag.unread { background:#eef0f2; color:#6a737d; }
+  .tag.used { background:#dbe9f3; color:#1c4e75; }
+  .stripe { border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin:10px 0; background:#fff; }
+  .stripe.stop { border-color:#9a2b20; box-shadow:0 0 0 2px rgba(154,43,32,.15); }
+  .stripe h3 { margin:0 0 8px; font-size:15px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  figure { margin:14px 0; }
+  figure img { image-rendering:pixelated; max-width:100%; background:#101615; border:1px solid #33423f; border-radius:4px; }
+  figcaption { font-size:13px; color:#405955; margin-top:4px; }
+  details { margin:8px 0; }
+  pre { background:#fff; border:1px solid var(--line); border-radius:6px; padding:10px; font-size:12px; overflow:auto; max-height:340px; }
+  .legend span { margin-right:14px; font-size:13px; }
+  .quota-track { height:10px; background:#e7e7e7; border-radius:6px; overflow:hidden; margin-top:4px; }
+  .quota-fill { height:100%; background:#2e7d52; }
+  .quota-fill.near { background:#c08a1f; }
+  .quota-fill.over { background:#9a2b20; }
+  .muted { color:#6a737d; }
+  .scroll { max-height:430px; overflow:auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>浏览器读片台 · 缺带暗场接片</h1>
+  <div class="muted">随盘目录标注换槽（mask）、缺盘（available=false）与旧块（指纹属于上一场）；
+    凡有效片能唯一确定整幅暗场，即显示整幅灰度片并可导出原始面阵。所有读取均为冷开、逐字节计量。</div>
+</header>
+
+<div class="bar">
+  <label>卷（匣）：
+    <select id="rollSelect"></select>
+  </label>
+  <button id="runBtn" class="primary">冷开盘目并接片</button>
+  <button id="resetBtn">重置本场计量</button>
+  <button id="exportRaw" disabled>导出原始面阵 (.raw)</button>
+  <button id="exportPng" disabled>导出灰度片 (.png)</button>
+</div>
+
+<div class="cards">
+  <div class="card"><b>本场读取次数</b><span id="mReads" class="meter">—</span></div>
+  <div class="card"><b>累计读取字节</b><span id="mBytes" class="meter">—</span></div>
+  <div class="card"><b>额度（每匣 74 KiB）</b><span id="mQuota" class="meter">—</span>
+    <div class="quota-track"><div id="quotaFill" class="quota-fill" style="width:0%"></div></div></div>
+  <div class="card"><b>接片状态</b><span id="mStatus" class="meter">未开工</span></div>
+  <div class="card"><b>整幅面阵</b><span id="mFrame" class="meter">—</span></div>
+  <div class="card"><b>面阵 SHA-256</b><span id="mSha" class="meter" style="font-size:12px;word-break:break-all">—</span></div>
+</div>
+
+<h2>目录标注图例</h2>
+<div class="legend">
+  <span class="tag valid">有效片（本场指纹符合，已用于接片）</span>
+  <span class="tag used">有效但未参与方程（秩满即停）</span>
+  <span class="tag missing">缺盘（available=false）</span>
+  <span class="tag stale">旧块（读得出，指纹属上一场）</span>
+  <span class="tag unread">未读（未占用额度）</span>
+</div>
+
+<h2>条带接片明细</h2>
+<div id="stripes" class="scroll"><p class="muted">选择卷后点击“冷开盘目并接片”。条带按目录 stripes 次序接片，每带 甲(bit0)、乙(bit1)、丙(bit2) 相连。</p></div>
+
+<h2>整幅灰度片</h2>
+<figure id="frameFigure"><div class="muted">接片完成后在此显示 8 位无符号灰度图（行宽取目录 width）。</div></figure>
+
+<details>
+<summary>本场原件读取流水（含 input.json、重复读取与旧块，全部计入额度）</summary>
+  <pre id="log">（空）</pre>
+</details>
+
+<script src="lib/solver.js"></script>
+<script src="lib/png.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
