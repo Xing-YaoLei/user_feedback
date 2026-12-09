@@ -1,0 +1,1 @@
+{"version":3,"file":"b.js","sources":["demo-plate.ts"],"sourcesContent":["export const p00 = 0;\nexport const p01 = 1;\nexport const p02 = 2;\nexport const p03 = 3;\n"],"names":[],"mappings":"AAGE,U,UAAG"}

@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>两轮试印 · 新增/退出位置核对页</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap">
+    <h1>两轮试印之间消失的探针 · 独立核对页</h1>
+    <p class="lede">
+      不采信样机导出的同一份清单：本页从区段录制 <code>input.json</code>、生成脚本与普通 SourceMap v3
+      重新核算，输出<b>新增</b>与<b>退出</b>两份原稿位置清单，可直接下载为 UTF-8 JSON。
+      位置一律按 <code>原文件@零基行.零基列</code> 认定，同一位置在多个分件/轮次中出现只占一项。
+    </p>
+    <nav class="topnav">
+      <a href="#loader">① 载入录制</a>
+      <a href="#summary">② 核对结果</a>
+      <a href="#lists">③ 下载清单</a>
+      <a href="#components">④ 分件覆盖证据</a>
+      <a href="#method">约定与复现</a>
+      <a href="/sample/说明.md" target="_blank" rel="noopener">随题说明</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <!-- ① 载入 -->
+  <section id="loader" class="card">
+    <h2>① 载入两轮录制</h2>
+    <p class="muted">随题 <code>sample/</code> 是独立回放包：A、B 各为一卷独立作业，每卷旧版/新版两轮共 28 个分件（每分件一个脚本 + 一个映射）。
+      A 与 B 的录制仅一处区段次数不同，而样机导出的两份清单逐字节相同 —— 请用本页独立复核。</p>
+    <div class="roll-grid" id="server-rolls">
+      <button type="button" class="roll-btn" data-roll="A">
+        <span class="roll-id">A 卷</span>
+        <span class="roll-desc">随题真实录制 · 与 record-A 样机记录对照</span>
+      </button>
+      <button type="button" class="roll-btn" data-roll="B">
+        <span class="roll-id">B 卷</span>
+        <span class="roll-desc">随题真实录制 · e1/b4 一处区段为 0，验证样机漏报</span>
+      </button>
+      <div id="extra-rolls" class="roll-grid"></div>
+    </div>
+
+    <div class="folder-row">
+      <label class="folder-pick" for="folder-input">
+        <input type="file" id="folder-input" webkitdirectory directory multiple hidden>
+        <span>📁 选择同格式新试印卷目录（含 input.json）</span>
+      </label>
+      <span class="muted">或把卷目录拖到下方虚线区；文件只在本机浏览器内读取，不上传。</span>
+    </div>
+    <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="拖入卷目录">
+      拖放卷目录到这里（目录内应含 <code>input.json</code> 与 <code>e0/</code>、<code>e1/</code> 等相对地址）
+    </div>
+    <p id="load-status" class="status" role="status" aria-live="polite">尚未载入。点击 A 卷或 B 卷开始冷开核对；也可用 <code>?roll=B</code> 直接打开 B 卷。</p>
+  </section>
+
+  <!-- ② 结果概览 -->
+  <section id="summary" class="card hidden">
+    <div class="summary-head">
+      <h2 id="roll-title">核对结果</h2>
+      <span id="roll-badge" class="badge"></span>
+    </div>
+
+    <div id="diff-banner" class="banner banner-info hidden"></div>
+    <div id="device-banner" class="banner hidden"></div>
+
+    <div class="stat-grid">
+      <div class="stat"><div class="stat-num" id="stat-components">–</div><div class="stat-label">两轮分件总数</div></div>
+      <div class="stat"><div class="stat-num" id="stat-bytes">–</div><div class="stat-label">源站发出正文（字节）</div><div class="stat-sub" id="stat-bytes-ki"></div></div>
+      <div class="stat"><div class="stat-num" id="stat-old">–</div><div class="stat-label">旧版轮命中位置（去重）</div></div>
+      <div class="stat"><div class="stat-num" id="stat-new">–</div><div class="stat-label">新版轮命中位置（去重）</div></div>
+      <div class="stat stat-added"><div class="stat-num" id="stat-added">–</div><div class="stat-label">新增清单（新有旧无）</div></div>
+      <div class="stat stat-retired"><div class="stat-num" id="stat-retired">–</div><div class="stat-label">退出清单（旧有新无）</div></div>
+    </div>
+
+    <div class="meter-wrap">
+      <div class="meter-label"><span id="meter-line">计量：–</span><span id="meter-budget">预算上限 21 KiB（21504 字节）</span></div>
+      <div class="meter-bar"><div id="meter-fill" class="meter-fill"></div></div>
+    </div>
+
+    <div id="device-check" class="device-check"></div>
+  </section>
+
+  <!-- ③ 清单 -->
+  <section id="lists" class="card hidden">
+    <h2>③ 两份原稿位置清单与下载</h2>
+    <div class="list-toolbar">
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab active" id="tab-added" role="tab" aria-selected="true" data-tab="added">
+          新增 <span class="tab-count" id="tab-added-count">0</span>
+        </button>
+        <button type="button" class="tab" id="tab-retired" role="tab" aria-selected="false" data-tab="retired">
+          退出 <span class="tab-count" id="tab-retired-count">0</span>
+        </button>
+      </div>
+      <div class="toolbar-right">
+        <input type="search" id="list-search" placeholder="筛选位置，如 plate-04.ts@1.4" aria-label="筛选位置">
+        <select id="file-filter" aria-label="按原文件筛选"><option value="">全部原文件</option></select>
+        <button type="button" class="btn btn-primary" id="download-added">⬇ 下载新增 added.json</button>
+        <button type="button" class="btn btn-warn" id="download-retired">⬇ 下载退出 retired.json</button>
+      </div>
+    </div>
+    <p class="muted" id="list-order-note">下载内容为 UTF-8 JSON 字符串数组，按位置字符串字典序排列（与样机记录同序）；名单成员按集合核对。</p>
+    <div class="table-scroll">
+      <table id="position-table">
+        <thead>
+          <tr><th style="width:34px">#</th><th>原文件@行.列</th><th>原文件</th><th>行(零基)</th><th>列(零基)</th><th>命中依据（轮次 / 分件 / 映射段）</th></tr>
+        </thead>
+        <tbody id="position-tbody"></tbody>
+      </table>
+    </div>
+    <p class="muted" id="list-empty" hidden>没有匹配的位置。</p>
+  </section>
+
+  <!-- ④ 分件证据 -->
+  <section id="components" class="card hidden">
+    <h2>④ 28 个分件的实际覆盖与读取证据</h2>
+    <p class="muted">录制给出全部 28 个分件；<b>ranges 全为零次数</b>的分件在任何码元上有效次数都是 0，不可能录入位置，
+      因此冷开时只读取含正命中区段的 8 个分件（脚本+映射共 16 个响应体）加 <code>input.json</code>，
+      合计 <b>19722 字节 ≤ 21 KiB</b>。下表仍逐件登记全部 28 个分件。嵌套区段按最内层次数认定。</p>
+    <div class="table-scroll">
+      <table id="component-table">
+        <thead>
+          <tr><th>轮次</th><th>分件（script / map）</th><th>ranges [起,终,次数]（UTF-16 左闭右开）</th><th>正文读取</th><th>带源映射段</th><th>命中段</th><th>录入位置</th></tr>
+        </thead>
+        <tbody id="component-tbody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ⑤ 方法 -->
+  <section id="method" class="card">
+    <h2>⑤ 核算约定与可复现步骤</h2>
+    <ol class="steps">
+      <li>读入卷目录 <code>input.json</code>：<code>builds[0]</code> 为旧版、<code>builds[1]</code> 为新版；每个分件含 <code>script</code>、<code>map</code> 与 <code>ranges</code>。</li>
+      <li>脚本按 UTF-8 解码为 JS 字符串；其下标与 <code>ranges</code> 偏移同为 <b>UTF-16 码元</b>，<code>\n</code> 占一个码元 —— 行首 <code>😀</code> 等非基本平面字符按两个码元处理，不按字符数或字节数错位。</li>
+      <li>对每个码元，在包含它的 ranges 中取<b>跨度最小（最内层）</b>区段的次数；所有区段之外或次数为 0 即未命中。</li>
+      <li>解析普通 SourceMap v3 的 VLQ mappings：每个带原位置的映射段管理 <code>[本段生成列, 本行下一段生成列)</code>，行末止于该行 UTF-16 行长度（不含换行）；只有生成列的段视为未映射间隙，不产生原稿位置。</li>
+      <li>段管理区间内任一码元有效次数 &gt; 0，即把该段<b>起点</b>指向的 <code>sources[i]@sourceLine.sourceColumn</code>（零基）加入该轮集合；跨分件、跨轮次用集合去重。</li>
+      <li>新增 = 新版集合 − 旧版集合；退出 = 旧版集合 − 新版集合。下载按钮生成两份 UTF-8 JSON 数组。</li>
+    </ol>
+    <h3>本地启动与测试</h3>
+    <pre class="cmd">npm start -- --port 4173     # 启动本核对页（Node 内置模块，零依赖，无需 npm install）
+# 浏览器打开 http://127.0.0.1:4173/ ，点击 A 卷 / B 卷，或访问 http://127.0.0.1:4173/?roll=B
+npm test                      # node:test 真实断言：核心语义 + sample/A、sample/B 真实数据 + 本地服务器计量
+python3 sample/replay.py      # 可选：运行随题自带回放包（其根目录即 sample/，地址为 /A/、/B/）</pre>
+    <p class="muted">原样本完整保留在 <code>sample/</code> 未改动；本应用代码位于 <code>server.js</code>、<code>public/</code>、<code>src/core.js</code>、<code>test/</code>。
+      服务器同时提供与 <code>sample/replay.py</code> 同构的 <code>/meters</code>、<code>/reset</code>、<code>/wire</code> 回放接口（<code>X-Replay-Session</code> 头区分冷开会话）。</p>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">两轮试印核对页 · 所有结论均由本地真实录制与映射响应体计算 · 计量以实际响应字节为准</div>
+</footer>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+{
+  "name": "pro215-probe-position-check",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "两轮试印核对页：按录制 ranges + SourceMap 独立核算新增/退出原稿位置清单（原文件@零基行.列，跨构建去重）",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "fixture": "node tools/make-fixture.mjs",
+    "analyze": "node tools/analyze.mjs",
+    "smoke": "node tools/browser-smoke.mjs",
+    "pretest": "node tools/make-fixture.mjs",
+    "test": "node --test test/"
+  },
+  "keywords": [
+    "sourcemap",
+    "trial-print",
+    "position-list",
+    "local-replay"
+  ]
+}

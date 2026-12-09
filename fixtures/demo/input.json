@@ -1,0 +1,94 @@
+{
+  "builds": [
+    [
+      {
+        "script": "e0/z.js",
+        "map": "e0/z.js.map",
+        "ranges": [
+          [
+            0,
+            22,
+            0
+          ]
+        ]
+      },
+      {
+        "script": "e0/a.js",
+        "map": "e0/a.js.map",
+        "ranges": [
+          [
+            0,
+            53,
+            0
+          ],
+          [
+            0,
+            27,
+            1
+          ],
+          [
+            27,
+            53,
+            1
+          ]
+        ]
+      },
+      {
+        "script": "e0/b.js",
+        "map": "e0/b.js.map",
+        "ranges": [
+          [
+            0,
+            36,
+            1
+          ]
+        ]
+      }
+    ],
+    [
+      {
+        "script": "e1/z.js",
+        "map": "e1/z.js.map",
+        "ranges": [
+          [
+            0,
+            22,
+            0
+          ]
+        ]
+      },
+      {
+        "script": "e1/a.js",
+        "map": "e1/a.js.map",
+        "ranges": [
+          [
+            0,
+            53,
+            0
+          ],
+          [
+            0,
+            12,
+            1
+          ],
+          [
+            40,
+            53,
+            1
+          ]
+        ]
+      },
+      {
+        "script": "e1/b.js",
+        "map": "e1/b.js.map",
+        "ranges": [
+          [
+            0,
+            36,
+            1
+          ]
+        ]
+      }
+    ]
+  ]
+}
