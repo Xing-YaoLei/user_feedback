@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>铸字柜 · 格签制版页</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap">
+    <h1>铸字柜 · 格签制版页</h1>
+    <p class="tagline">把带行列合并的原格册发行成一份可单独打开的静态 HTML —— 撤下内校排与刻度后，跨排跨列的归属仍按覆盖它的原字模认定；禁用脚本的读表端按 <b>柜名 → 排头 → 刻度</b> 也能逐格读到原字模号与文字。</p>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="toolbar card" aria-label="制版控制">
+    <div class="roll-switch" role="tablist" aria-label="选择作业卷">
+      <button type="button" class="roll-btn is-active" data-roll="A" role="tab" aria-selected="true">A 卷</button>
+      <button type="button" class="roll-btn" data-roll="B" role="tab" aria-selected="false">B 卷</button>
+    </div>
+    <div class="actions">
+      <a class="btn primary" id="openEdition" href="/edition/A.html" target="_blank" rel="noopener">打开独立静态册</a>
+      <a class="btn" id="downloadEdition" href="/edition/A.html?download=1" download="edition-a.html">下载 HTML</a>
+      <button type="button" class="btn" id="rerunBtn">重新制版与校验</button>
+    </div>
+  </section>
+
+  <section class="chips" id="chips" aria-live="polite"></section>
+
+  <div class="layout">
+    <section class="card preview-card">
+      <div class="card-head">
+        <h2>发行表预览 <span class="muted">（即静态册中的同一张表；点击任一合并格查看归属）</span></h2>
+      </div>
+      <div class="preview-scroll" id="preview"></div>
+    </section>
+
+    <aside class="side">
+      <section class="card">
+        <h2>逐格查验</h2>
+        <div id="inspector" class="inspector" aria-live="polite">
+          <p class="muted">点击左侧表格中的任意格签，这里显示它的柜名、排头、刻度、合并范围与覆盖字模。</p>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>读表端校验</h2>
+        <ul class="checks" id="checks"></ul>
+        <pre class="report-json" id="reportJson" hidden></pre>
+      </section>
+
+      <section class="card">
+        <h2>离线复现</h2>
+        <ol class="steps">
+          <li><code>npm test</code> — 运行真实断言（含与随卷录制回执的逐格比对）。</li>
+          <li><code>npm start -- --port 8123</code> — 启动本页。</li>
+          <li><code>npm run build</code> — 生成 <code>dist/edition-a.html</code>、<code>dist/edition-b.html</code>。</li>
+          <li>直接双击打开成品 HTML，或用禁用 JavaScript 的 Chrome 打开逐格查对。</li>
+        </ol>
+        <p class="muted small">原始样本原样保留在 <code>sample/</code>；本页与成品均不内嵌任何内校数据。</p>
+      </section>
+    </aside>
+  </div>
+
+  <section class="card contract">
+    <h2>发行契约（来自 sample/说明.md）</h2>
+    <ul>
+      <li>列头为带 <code>scope="col"</code> 的 <code>th</code>，每柜是带 <code>aria-label</code> 的 <code>tbody</code>，每排有一个带 <code>scope="row"</code> 的 <code>th</code>。</li>
+      <li>数据格用 <code>td</code>；公开字模号写在 <code>data-owner</code>，格内文字为字模字样；内校字模覆盖的公开格留空。</li>
+      <li>只保留公开排与公开刻度，次序沿原册继承；colspan/rowspan 在缩减后的网格上重算。</li>
+      <li>单份 UTF-8 HTML，六柜整册不超过 10 KiB，样式与附加资料计入字节数，可完全离线解析。</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">铸字柜格签制版 · 本地零依赖实现 · 数据来自随题 sample/A 与 sample/B 真实原格册</div>
+</footer>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>

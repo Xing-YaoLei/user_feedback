@@ -1,0 +1,20 @@
+{
+  "name": "cast-type-plate",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "铸字柜格签制版页：把带行列合并的原格册发行成单文件、可离线、禁脚本可读的静态HTML（六柜整册 <= 10KiB）",
+  "scripts": {
+    "pretest": "node scripts/build-editions.js",
+    "start": "node server.js",
+    "build": "node scripts/build-editions.js",
+    "test": "node --test test/plate.test.js test/server.test.js",
+    "verify": "node tools/verify.js",
+    "chrome-nojs": "node tools/chrome-nojs-check.mjs",
+    "smoke": "node tools/browser-smoke.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "UNLICENSED"
+}
