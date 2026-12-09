@@ -1,0 +1,19 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>样签接收台</title>
+<style>body{font:16px/1.6 system-ui;margin:24px;color:#222}label,button{margin-right:12px}iframe{border:1px solid #bbb;height:180px;display:block;margin:18px 0}pre{font-size:13px}</style>
+<h1>样签接收台</h1><p>台架以所选视口和台面三色挂签，逐张抄下浏览器的实显色。</p>
+<label>卷<select id="roll"><option>A</option><option>B</option></select></label><label>台面<select id="state"></select></label><button id="original">打开本场原签</button><label>载入成品 <input type="file" id="upload" accept=".html,text/html"></label>
+<div id="mount"></div><pre id="read" aria-live="polite"></pre>
+<script>
+const $=s=>document.getElementById(s);let d,body='',css='',f,ticket=0;
+async function stage(){
+ const id=++ticket;if(!d||!body)return;const [w,p,phase]=d.states[Number($('state').value||0)];const next=document.createElement('iframe');next.sandbox='allow-same-origin';next.style.width=w+'px';next.srcdoc='<!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'"><section></section>';const loaded=new Promise(ok=>next.onload=ok);$('mount').replaceChildren(next);await loaded;if(id!==ticket)return;f=next;
+ const doc=f.contentDocument,h=doc.querySelector('section'),style=doc.createElement('style');style.textContent=css;doc.head.append(style);['--ink','--paper','--accent'].forEach((k,i)=>h.style.setProperty(k,d.palettes[p][i]));h.dataset.phase=phase;h.append(doc.importNode(body,true));
+ const records=[...h.querySelectorAll('article.legend')].map(a=>{const bar=a.querySelector('.stripe'),win=f.contentWindow;return [bar.textContent,win.getComputedStyle(a).color,win.getComputedStyle(a).backgroundColor,win.getComputedStyle(bar).color];});$('read').textContent=JSON.stringify(records,null,2);
+}
+async function original(){
+ const prefix=$('roll').value+'/';d=await (await fetch(prefix+'input.json')).json();const text=await (await fetch(prefix+d.source)).text();const doc=new DOMParser().parseFromString(text,'text/html');for(const e of doc.querySelectorAll('[data-ed=desk]'))e.remove();body=doc.querySelector('main');css=await (await fetch(prefix+d.styles)).text();$('state').replaceChildren(...d.states.map(([w,p,k],i)=>new Option(w+' px · 台面'+(p+1)+' · '+k,i)));await stage();
+}
+$('original').onclick=original;$('roll').onchange=original;$('state').onchange=stage;$('upload').onchange=async e=>{if(!e.target.files[0])return;const doc=new DOMParser().parseFromString(await e.target.files[0].text(),'text/html');body=doc.querySelector('main');css=[...doc.querySelectorAll('style')].map(s=>s.textContent).join('\n');if(!body){$('read').textContent='成品缺少main。';return;}await stage();};
+original();
+</script></html>
+
