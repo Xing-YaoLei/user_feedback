@@ -1,0 +1,7 @@
+{
+  "shards": [
+    { "path": "book/0.json", "alphabet": " abcdefghijklmnopqrstuvwxyz" },
+    { "path": "book/1.json", "alphabet": " abcdefijlnoruz‍👩🔧" }
+  ],
+  "queries": ["fi", "na", "👩‍🔧"]
+}

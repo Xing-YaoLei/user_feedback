@@ -1,0 +1,14 @@
+{
+  "name": "proofreader-roll",
+  "version": "1.0.0",
+  "private": true,
+  "description": "可载入同格式字卷的校读页：跨分片、连字与重叠命中均返回完整原字定位",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/core.js test/fixture.js test/browser.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "UNLICENSED"
+}

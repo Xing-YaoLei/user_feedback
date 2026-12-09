@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2314665d'/%3E%3Ctext x='8' y='12' font-size='10' text-anchor='middle' fill='white' font-family='sans-serif'%3E%E6%A0%A1%3C/text%3E%3C/svg%3E">
+  <title>校读页 · 字卷检字定位</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <h1>校读页 · 字卷检字定位</h1>
+    <p class="hint">
+      载入同格式字卷（含 <code>shards</code> 与 <code>queries</code> 的 <code>input.json</code>）。
+      匹配在整行连读文本上进行，跨标色片、只命中连字一部分、相邻命中重叠均逐条返回完整原字定位。
+    </p>
+  </header>
+
+  <section class="toolbar">
+    <label>字卷
+      <select id="rollSelect">
+        <option value="A">A 卷（单片排版）</option>
+        <option value="B">B 卷（分栏标色排版）</option>
+      </select>
+    </label>
+    <button id="runBtn" type="button">冷开并办登记</button>
+    <button id="resetBtn" type="button">复位计量</button>
+    <button id="exportBtn" type="button" disabled>导出登记 JSON</button>
+    <span id="status" class="status" role="status"></span>
+  </section>
+
+  <section class="meters" id="meters" aria-live="polite">
+    <div>原件读取次数：<b id="mReads">–</b></div>
+    <div>未压缩响应体总量：<b id="mBytes">–</b> B（上限 13312 B / 13 KiB）</div>
+    <div class="budget" id="budgetLine"></div>
+  </section>
+
+  <main class="layout">
+    <nav class="queries" aria-label="检字串">
+      <h2>检字串（接单先后）</h2>
+      <ol id="queryTabs"></ol>
+    </nav>
+
+    <section class="hits">
+      <h2 id="hitsTitle">命中（按卷内顺序）</h2>
+      <div class="tablewrap">
+        <table>
+          <thead>
+            <tr><th>#</th><th>行号</th><th>UTF-16 起</th><th>UTF-16 止</th><th>选区文字</th><th>跨片</th></tr>
+          </thead>
+          <tbody id="hitRows"></tbody>
+        </table>
+        <p id="emptyNote" class="hint" hidden>本检字串无命中。</p>
+      </div>
+    </section>
+
+    <section class="page">
+      <h2>原排版（保留文字分片，点击命中即选中完整原字）</h2>
+      <div id="pageView"></div>
+      <p class="hint" id="selInfo">未选择。点击左侧任意一条命中，浏览器将产生真实文本选区。</p>
+    </section>
+  </main>
+
+  <script src="../lib/engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
