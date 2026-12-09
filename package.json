@@ -1,0 +1,13 @@
+{
+  "name": "dual-camera-scheduling-console",
+  "version": "1.0.0",
+  "private": true,
+  "description": "双机观测浏览器排片台：站钟表、逐日计划、改期记录 -> 各时窗执行单与同刻配对",
+  "scripts": {
+    "start": "node server/server.js",
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

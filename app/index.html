@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>双机观测排片台 · 同刻曝光配对</title>
+<style>
+  :root { --ink:#1d2b2a; --line:#b9c4c1; --accent:#165f59; --bg:#f6f5f0; --card:#fff; }
+  * { box-sizing: border-box; }
+  body { font:15px/1.6 system-ui,-apple-system,"PingFang SC",sans-serif; background:var(--bg); color:var(--ink); margin:0; }
+  header { background:#10322e; color:#eef4f2; padding:22px 28px; }
+  header h1 { margin:0 0 6px; font-size:24px; }
+  header p { margin:0; color:#bcd2cd; font-size:14px; }
+  main { max-width:1180px; margin:0 auto; padding:22px 24px 80px; }
+  .bar { display:flex; flex-wrap:wrap; gap:12px; align-items:end; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .bar label { display:flex; flex-direction:column; font-size:13px; gap:4px; flex:1 1 300px; }
+  input { font:inherit; padding:7px 9px; border:1px solid var(--line); border-radius:6px; }
+  button { font:inherit; padding:9px 22px; border:0; border-radius:6px; background:var(--accent); color:#fff; cursor:pointer; }
+  button:hover { background:#0e4c47; }
+  #status { margin:14px 2px; font-weight:600; }
+  #status.good { color:#1d6f42; } #status.bad { color:#a02c2c; }
+  section.roll, section.window { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 18px; margin:16px 0; }
+  h2 { margin:0 0 8px; color:var(--accent); } h3 { margin:0 0 12px; } h4 { margin:0 0 6px; font-size:14px; color:#3d5450; }
+  .meta { margin:4px 0; font-size:13px; color:#42554f; }
+  .good { color:#1d6f42; } .bad { color:#a02c2c; } .warn { color:#9a6a12; }
+  table { border-collapse:collapse; width:100%; font-size:13px; }
+  td,th { border:1px solid var(--line); padding:5px 8px; text-align:left; white-space:nowrap; }
+  th { background:#eef2f0; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+  @media (max-width:900px){ .grid { grid-template-columns:1fr; } }
+  tr.moved td { background:#fdf3e2; }
+  tr.pair td { background:#e8f4ec; font-weight:600; }
+  td.empty { text-align:center; color:#7a8a86; font-style:italic; }
+  table.reads { max-width:420px; } tr.sum td { font-weight:700; background:#eef2f0; }
+  .exports { margin:14px 0 26px; }
+  .btn { display:inline-block; text-decoration:none; background:var(--accent); color:#fff; padding:9px 18px; border-radius:6px; font-size:14px; }
+  .btn:hover { background:#0e4c47; }
+  code { font-family:ui-monospace,Menlo,monospace; background:#eef2f0; padding:1px 5px; border-radius:4px; }
+  details summary { cursor:pointer; margin:6px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>双机观测排片台</h1>
+  <p>接收站钟表、逐日拍摄计划与改期记录，导出各时窗执行单及科学机 / 参考机同刻配对。跳过的当地分钟、重复分钟 fold、按原场次撤销与跨窗移入均按当次签收状态生效。</p>
+</header>
+<main>
+  <div class="bar">
+    <label>科学机卷源站地址（A 卷）
+      <input id="rollA" value="/A">
+    </label>
+    <label>参考机卷源站地址（B 卷）
+      <input id="rollB" value="/B">
+    </label>
+    <button id="go" type="button">冷启动排片</button>
+  </div>
+  <p id="status"></p>
+  <div id="output"></div>
+</main>
+<script src="engine.js"></script>
+<script src="source-client.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
