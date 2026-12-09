@@ -1,1 +1,0 @@
-#cues{position:relative;height:370px;overflow:auto}.cue{display:grid;grid-template-columns:95px 70px 1fr;gap:6px;padding:4px;border-bottom:1px solid #dde2d9}.cue[aria-current=true]{background:#cfdfce}canvas{max-width:100%;height:auto}#caption{min-height:2em}
