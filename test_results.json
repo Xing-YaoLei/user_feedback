@@ -1,0 +1,1722 @@
+{
+  "task_id": "AI-047",
+  "title": "两个方向相反的零点与协方差符号",
+  "started_at": "2026-12-11 02:15:20",
+  "duration_seconds": 0.29,
+  "python": "3.11.16",
+  "python_executable": "/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro231-290-20261211/runtime/bin/python",
+  "platform": "macOS-26.6.2-arm64-arm-64bit",
+  "machine": "arm64",
+  "cwd": "/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro231-290-20261211/runs/pro277/round-1/attempt-1/workspace",
+  "script": "/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro231-290-20261211/runs/pro277/round-1/attempt-1/workspace/run_tests.py",
+  "contract": {
+    "statistic": "sample covariance sum((x-mean_x)(y-mean_y))/(n-1)",
+    "rel_tol": 1e-07,
+    "memory_budget_bytes": 8192,
+    "meter": "tracemalloc.get_traced_memory peak; start after input construction and before computation; inputs/checker metered separately"
+  },
+  "coverage": {
+    "checks_total": 80,
+    "checks_passed": 80,
+    "version_comparisons": 550,
+    "sections": [
+      "public-samples",
+      "public-revisions",
+      "independent-seeds",
+      "broad-fsum-sweep",
+      "state-semantics-synthetic",
+      "memory-contract",
+      "stdlib-only",
+      "cli-subprocess"
+    ],
+    "section_errors": []
+  },
+  "numerical": {
+    "global_max_rel_err": 8.136245709289288e-16,
+    "tolerance": 1e-07,
+    "all_within_tol": true
+  },
+  "memory": {
+    "full_deployment_peak_bytes": 736,
+    "full_deployment_current_bytes": 640,
+    "run_lifecycle_peak_bytes": 736,
+    "bad_history_teeth_peak_bytes": 89428,
+    "budget_bytes": 8192,
+    "within_budget": true
+  },
+  "all_passed": true,
+  "failures": [],
+  "records": [
+    {
+      "label": "public-sample-0-a0b0s13",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "public-sample-1-a1b0s13",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "public-sample-2-a0b1s13",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "public-sample-3-a1b1s13",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "public-sample-4-a1b1s61",
+      "versions": 1,
+      "worst_rel": 1.9936108860395793e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "public-sample-5-a1b1s97",
+      "versions": 1,
+      "worst_rel": 1.930348172503587e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "public-revision-seed13-(1,1)",
+      "versions": 8,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "rev13-a0b0-decimal",
+      "versions": 8,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "rev13-a0b1-decimal",
+      "versions": 8,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "rev13-a1b0-decimal",
+      "versions": 8,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "rev13-a1b1-decimal",
+      "versions": 8,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "deep-rev-s61-a1b1",
+      "versions": 8,
+      "worst_rel": 1.9936108860395793e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "deep-rev-s61-a0b1",
+      "versions": 8,
+      "worst_rel": 1.9936108860395793e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "deep-rev-s97-a1b1",
+      "versions": 8,
+      "worst_rel": 1.930348172503587e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "deep-rev-s97-a0b1",
+      "versions": 8,
+      "worst_rel": 1.930348172503587e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "deep-rev-s0-a1b1",
+      "versions": 8,
+      "worst_rel": 1.9384748238209684e-16,
+      "worst_version": 5,
+      "bad": []
+    },
+    {
+      "label": "deep-rev-s0-a0b1",
+      "versions": 8,
+      "worst_rel": 1.9384748238209684e-16,
+      "worst_version": 5,
+      "bad": []
+    },
+    {
+      "label": "deep-rev-s7-a1b1",
+      "versions": 8,
+      "worst_rel": 1.8869004921498522e-16,
+      "worst_version": 7,
+      "bad": []
+    },
+    {
+      "label": "deep-rev-s7-a0b1",
+      "versions": 8,
+      "worst_rel": 1.8869004921498522e-16,
+      "worst_version": 7,
+      "bad": []
+    },
+    {
+      "label": "deep-rev-s42-a1b1",
+      "versions": 8,
+      "worst_rel": 2.0348973220939252e-16,
+      "worst_version": 5,
+      "bad": []
+    },
+    {
+      "label": "deep-rev-s42-a0b1",
+      "versions": 8,
+      "worst_rel": 2.0348973220939252e-16,
+      "worst_version": 5,
+      "bad": []
+    },
+    {
+      "label": "deep-rev-s12345-a1b1",
+      "versions": 8,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "deep-rev-s12345-a0b1",
+      "versions": 8,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "init-s13-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "init-s13-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "init-s13-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "init-s13-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "init-s61-a0b0",
+      "versions": 1,
+      "worst_rel": 1.9936108860395793e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "init-s61-a0b1",
+      "versions": 1,
+      "worst_rel": 1.9936108860395793e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "init-s61-a1b0",
+      "versions": 1,
+      "worst_rel": 1.9936108860395793e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "init-s61-a1b1",
+      "versions": 1,
+      "worst_rel": 1.9936108860395793e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "init-s97-a0b0",
+      "versions": 1,
+      "worst_rel": 1.930348172503587e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "init-s97-a0b1",
+      "versions": 1,
+      "worst_rel": 1.930348172503587e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "init-s97-a1b0",
+      "versions": 1,
+      "worst_rel": 1.930348172503587e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "init-s97-a1b1",
+      "versions": 1,
+      "worst_rel": 1.930348172503587e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "init-s61211-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "init-s61211-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "init-s61211-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "init-s61211-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s0-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s0-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s0-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s0-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s1-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s1-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s1-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s1-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s2-a0b0",
+      "versions": 1,
+      "worst_rel": 1.921366933161026e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s2-a0b1",
+      "versions": 1,
+      "worst_rel": 1.921366933161026e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s2-a1b0",
+      "versions": 1,
+      "worst_rel": 1.921366933161026e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s2-a1b1",
+      "versions": 1,
+      "worst_rel": 1.921366933161026e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s3-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s3-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s3-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s3-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s4-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s4-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s4-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s4-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s5-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s5-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s5-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s5-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s6-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s6-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s6-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s6-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s7-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s7-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s7-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s7-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s8-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s8-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s8-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s8-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s9-a0b0",
+      "versions": 1,
+      "worst_rel": 1.9057844040773964e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s9-a0b1",
+      "versions": 1,
+      "worst_rel": 1.9057844040773964e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s9-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s9-a1b1",
+      "versions": 1,
+      "worst_rel": 1.9057844040773964e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s10-a0b0",
+      "versions": 1,
+      "worst_rel": 1.917852246092465e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s10-a0b1",
+      "versions": 1,
+      "worst_rel": 1.917852246092465e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s10-a1b0",
+      "versions": 1,
+      "worst_rel": 1.917852246092465e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s10-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s11-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s11-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s11-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s11-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s12-a0b0",
+      "versions": 1,
+      "worst_rel": 2.02048822086478e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s12-a0b1",
+      "versions": 1,
+      "worst_rel": 2.02048822086478e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s12-a1b0",
+      "versions": 1,
+      "worst_rel": 2.02048822086478e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s12-a1b1",
+      "versions": 1,
+      "worst_rel": 2.02048822086478e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s13-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s13-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s13-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s13-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s14-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s14-a0b1",
+      "versions": 1,
+      "worst_rel": 1.994463522912257e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s14-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s14-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s15-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s15-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s15-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s15-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s16-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s16-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s16-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s16-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s17-a0b0",
+      "versions": 1,
+      "worst_rel": 2.0144112086761565e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s17-a0b1",
+      "versions": 1,
+      "worst_rel": 2.0144112086761565e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s17-a1b0",
+      "versions": 1,
+      "worst_rel": 2.0144112086761565e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s17-a1b1",
+      "versions": 1,
+      "worst_rel": 2.0144112086761565e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s18-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s18-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s18-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s18-a1b1",
+      "versions": 1,
+      "worst_rel": 1.972018459353597e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s19-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s19-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s19-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s19-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s20-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s20-a0b1",
+      "versions": 1,
+      "worst_rel": 1.9077103901414773e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s20-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s20-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s21-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s21-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s21-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s21-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s22-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s22-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s22-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s22-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s23-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s23-a0b1",
+      "versions": 1,
+      "worst_rel": 2.011568378485371e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s23-a1b0",
+      "versions": 1,
+      "worst_rel": 2.011568378485371e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s23-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s24-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s24-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s24-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s24-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s25-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s25-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s25-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s25-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s26-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s26-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s26-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s26-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s27-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s27-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s27-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s27-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s28-a0b0",
+      "versions": 1,
+      "worst_rel": 2.0251182934351267e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s28-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s28-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s28-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s29-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s29-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s29-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s29-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s30-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s30-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s30-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s30-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s31-a0b0",
+      "versions": 1,
+      "worst_rel": 2.0692554808416186e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s31-a0b1",
+      "versions": 1,
+      "worst_rel": 2.0692554808416186e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s31-a1b0",
+      "versions": 1,
+      "worst_rel": 2.0692554808416186e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s31-a1b1",
+      "versions": 1,
+      "worst_rel": 2.0692554808416186e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s32-a0b0",
+      "versions": 1,
+      "worst_rel": 1.9294998439071126e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s32-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s32-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s32-a1b1",
+      "versions": 1,
+      "worst_rel": 1.9294998439071126e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s33-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s33-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s33-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s33-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s34-a0b0",
+      "versions": 1,
+      "worst_rel": 4.0972420626358124e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s34-a0b1",
+      "versions": 1,
+      "worst_rel": 4.0972420626358124e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s34-a1b0",
+      "versions": 1,
+      "worst_rel": 4.0972420626358124e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s34-a1b1",
+      "versions": 1,
+      "worst_rel": 4.0972420626358124e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s35-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s35-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s35-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s35-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s36-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s36-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s36-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s36-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s37-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s37-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s37-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s37-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s38-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s38-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s38-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s38-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s39-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s39-a0b1",
+      "versions": 1,
+      "worst_rel": 1.922928458917561e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s39-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s39-a1b1",
+      "versions": 1,
+      "worst_rel": 1.922928458917561e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s40-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s40-a0b1",
+      "versions": 1,
+      "worst_rel": 1.8660722789687224e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s40-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s40-a1b1",
+      "versions": 1,
+      "worst_rel": 1.8660722789687224e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s61-a0b0",
+      "versions": 1,
+      "worst_rel": 1.9936108860395793e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s61-a0b1",
+      "versions": 1,
+      "worst_rel": 1.9936108860395793e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s61-a1b0",
+      "versions": 1,
+      "worst_rel": 1.9936108860395793e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s61-a1b1",
+      "versions": 1,
+      "worst_rel": 1.9936108860395793e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s97-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s97-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s97-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s97-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s256-a0b0",
+      "versions": 1,
+      "worst_rel": 2.0487505135782973e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s256-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s256-a1b0",
+      "versions": 1,
+      "worst_rel": 2.0487505135782973e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s256-a1b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s999-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s999-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s999-a1b0",
+      "versions": 1,
+      "worst_rel": 1.9321244782585733e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s999-a1b1",
+      "versions": 1,
+      "worst_rel": 1.9321244782585733e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s12345-a0b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s12345-a0b1",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s12345-a1b0",
+      "versions": 1,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "fsum-init-s12345-a1b1",
+      "versions": 1,
+      "worst_rel": 1.9727987771978756e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "synthetic-fuzz-case0-n2",
+      "versions": 4,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "synthetic-fuzz-case1-n3",
+      "versions": 4,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "synthetic-fuzz-case2-n17",
+      "versions": 4,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "synthetic-fuzz-case3-n64",
+      "versions": 4,
+      "worst_rel": 0.0,
+      "worst_version": -1,
+      "bad": []
+    },
+    {
+      "label": "synthetic-fuzz-case4-n37",
+      "versions": 4,
+      "worst_rel": 2.3713507197622944e-16,
+      "worst_version": 0,
+      "bad": []
+    },
+    {
+      "label": "synthetic-fuzz-case5-n63",
+      "versions": 4,
+      "worst_rel": 5.576202783055265e-16,
+      "worst_version": 2,
+      "bad": []
+    },
+    {
+      "label": "synthetic-fuzz-case6-n49",
+      "versions": 4,
+      "worst_rel": 2.685687322374954e-16,
+      "worst_version": 3,
+      "bad": []
+    },
+    {
+      "label": "synthetic-fuzz-case7-n33",
+      "versions": 4,
+      "worst_rel": 8.136245709289288e-16,
+      "worst_version": 2,
+      "bad": []
+    },
+    {
+      "group": "memory-full-deployment",
+      "peak_bytes": 736,
+      "current_bytes": 640,
+      "budget_bytes": 8192
+    },
+    {
+      "group": "memory-run-lifecycle",
+      "peak_bytes": 736,
+      "budget_bytes": 8192
+    },
+    {
+      "group": "state-footprint",
+      "instance_bytes": 80,
+      "slot_object_bytes": {
+        "n": 28,
+        "ax": 24,
+        "ay": 24,
+        "su": 24,
+        "sv": 24,
+        "suv": 24
+      },
+      "rough_total_bytes": 228
+    },
+    {
+      "group": "meter-teeth-bad-history",
+      "peak_bytes": 89428,
+      "budget_bytes": 8192
+    },
+    {
+      "group": "naive-trap-demo",
+      "naive_value": 0.0,
+      "naive_rel_vs_published": 1.0,
+      "solution_value": 2.7930125243338113e-07
+    },
+    {
+      "group": "provenance",
+      "file": "fixture.py",
+      "sha256": "d265df0bddc7e38d0c8e7053454ab099ce4813bbfb9e58323ca3ad5211827e2a",
+      "bytes": 1119
+    },
+    {
+      "group": "provenance",
+      "file": "question.json",
+      "sha256": "d210767e1d761ba6cf805fc30322aeb5882d69a32b1042970350e75e12c5da63",
+      "bytes": 2466
+    },
+    {
+      "group": "cli-subprocess",
+      "python": "/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro231-290-20261211/runtime/bin/python",
+      "duration_seconds": 0.015,
+      "worst_rel": 0.0,
+      "exact_matches": 8
+    }
+  ]
+}
