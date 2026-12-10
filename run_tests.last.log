@@ -1,0 +1,602 @@
+==============================================================================
+AI-002 run_tests —— 累计概率第一次达到 0.83 的末位词 ID 与累计质量
+python=3.11.16 executable=/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro231-290-20261211/runtime/bin/python
+torch=2.2.2 threads=1 platform=macOS-26.6.2-arm64-arm-64bit machine=arm64
+solution.CHUNK=512 THRESHOLD=0.83 MEM_BUDGET=57344
+==============================================================================
+
+=== A. 随题样例 question.json ===
+  [PASS] 样例结果总项数=5 (公布 5)
+  [PASS] 样例前四项末位词ID与公布值完全一致
+  [PASS] 样例前四项质量满足 abs/rel <= 1e-9
+  公布前四项: [[18.0, 0.8795998690161071], [2.0, 0.8331487529343828], [14.0, 0.8676192805614944], [17.0, 0.857493757534535]]
+  实测前四项: [[18.0, 0.8795998690161071], [2.0, 0.8331487529343826], [14.0, 0.8676192805614944], [17.0, 0.857493757534535]]
+  [PASS] 样例 make(False,False,13) 全 5 行 vs reference 全部 5 行末位词ID严格一致
+  [PASS] 样例 make(False,False,13) 全 5 行 vs reference 全部 5 行质量满足 1e-9 口径
+  [样例 make(False,False,13) 全 5 行 vs reference] rows=5 max_abs=2.220e-16 max_rel=2.665e-16 max(abs+rel)=4.886e-16 (闸门 1e-09)
+
+=== B. make(A,B,seed) 四种组合 x 27 种子 数值/ID 对照 ===
+  [PASS] A=0 B=0 seed=0 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=0 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=0] rows=5 max_abs=2.220e-16 max_rel=2.612e-16 max(abs+rel)=4.832e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=0
+  [PASS] A=0 B=0 seed=1 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=1 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=1] rows=5 max_abs=2.220e-16 max_rel=2.566e-16 max(abs+rel)=4.786e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=1
+  [PASS] A=0 B=0 seed=2 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=2 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=2] rows=5 max_abs=0.000e+00 max_rel=0.000e+00 max(abs+rel)=0.000e+00 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=2
+  [PASS] A=0 B=0 seed=3 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=3 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=3] rows=5 max_abs=4.441e-16 max_rel=5.213e-16 max(abs+rel)=9.653e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=3
+  [PASS] A=0 B=0 seed=4 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=4 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=4] rows=5 max_abs=6.661e-16 max_rel=7.805e-16 max(abs+rel)=1.447e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=4
+  [PASS] A=0 B=0 seed=5 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=5 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=5] rows=5 max_abs=3.331e-16 max_rel=3.884e-16 max(abs+rel)=7.215e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=5
+  [PASS] A=0 B=0 seed=6 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=6 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=6] rows=5 max_abs=3.331e-16 max_rel=3.944e-16 max(abs+rel)=7.274e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=6
+  [PASS] A=0 B=0 seed=7 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=7 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=7] rows=5 max_abs=0.000e+00 max_rel=0.000e+00 max(abs+rel)=0.000e+00 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=7
+  [PASS] A=0 B=0 seed=8 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=8 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=8] rows=5 max_abs=1.110e-16 max_rel=1.302e-16 max(abs+rel)=2.413e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=8
+  [PASS] A=0 B=0 seed=9 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=9 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=9] rows=5 max_abs=0.000e+00 max_rel=0.000e+00 max(abs+rel)=0.000e+00 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=9
+  [PASS] A=0 B=0 seed=10 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=10 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=10] rows=5 max_abs=1.110e-16 max_rel=1.284e-16 max(abs+rel)=2.394e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=10
+  [PASS] A=0 B=0 seed=11 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=11 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=11] rows=5 max_abs=2.220e-16 max_rel=2.638e-16 max(abs+rel)=4.858e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=11
+  [PASS] A=0 B=0 seed=12 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=12 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=12] rows=5 max_abs=0.000e+00 max_rel=0.000e+00 max(abs+rel)=0.000e+00 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=12
+  [PASS] A=0 B=0 seed=13 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=13 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=13] rows=5 max_abs=2.220e-16 max_rel=2.665e-16 max(abs+rel)=4.886e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=13
+  [PASS] A=0 B=0 seed=14 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=14 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=14] rows=5 max_abs=0.000e+00 max_rel=0.000e+00 max(abs+rel)=0.000e+00 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=14
+  [PASS] A=0 B=0 seed=15 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=15 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=15] rows=5 max_abs=1.110e-16 max_rel=1.299e-16 max(abs+rel)=2.409e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=15
+  [PASS] A=0 B=0 seed=16 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=16 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=16] rows=5 max_abs=0.000e+00 max_rel=0.000e+00 max(abs+rel)=0.000e+00 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=16
+  [PASS] A=0 B=0 seed=17 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=17 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=17] rows=5 max_abs=1.110e-16 max_rel=1.306e-16 max(abs+rel)=2.416e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=17
+  [PASS] A=0 B=0 seed=18 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=18 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=18] rows=5 max_abs=0.000e+00 max_rel=0.000e+00 max(abs+rel)=0.000e+00 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=18
+  [PASS] A=0 B=0 seed=19 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=19 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=19] rows=5 max_abs=1.110e-16 max_rel=1.257e-16 max(abs+rel)=2.367e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=19
+  [PASS] A=0 B=0 seed=20 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=20 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=20] rows=5 max_abs=2.220e-16 max_rel=2.601e-16 max(abs+rel)=4.822e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=20
+  [PASS] A=0 B=0 seed=42 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=42 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=42] rows=5 max_abs=3.331e-16 max_rel=3.822e-16 max(abs+rel)=7.153e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=42
+  [PASS] A=0 B=0 seed=99 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=99 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=99] rows=5 max_abs=1.110e-16 max_rel=1.285e-16 max(abs+rel)=2.396e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=99
+  [PASS] A=0 B=0 seed=103 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=103 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=103] rows=5 max_abs=1.110e-16 max_rel=1.317e-16 max(abs+rel)=2.427e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=103
+  [PASS] A=0 B=0 seed=12345 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=12345 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=12345] rows=5 max_abs=0.000e+00 max_rel=0.000e+00 max(abs+rel)=0.000e+00 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=12345
+  [PASS] A=0 B=0 seed=20261211 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=20261211 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=20261211] rows=5 max_abs=4.441e-16 max_rel=5.322e-16 max(abs+rel)=9.762e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=20261211
+  [PASS] A=0 B=0 seed=20261212 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=0 seed=20261212 全部 5 行质量满足 1e-9 口径
+  [A=0 B=0 seed=20261212] rows=5 max_abs=1.110e-16 max_rel=1.291e-16 max(abs+rel)=2.401e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=0 seed=20261212
+  [PASS] A=0 B=1 seed=0 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=0 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=0] rows=5 max_abs=2.220e-16 max_rel=2.675e-16 max(abs+rel)=4.895e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=0
+  [PASS] A=0 B=1 seed=1 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=1 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=1] rows=5 max_abs=4.441e-16 max_rel=5.348e-16 max(abs+rel)=9.789e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=1
+  [PASS] A=0 B=1 seed=2 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=2 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=2] rows=5 max_abs=8.216e-15 max_rel=9.887e-15 max(abs+rel)=1.810e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=2
+  [PASS] A=0 B=1 seed=3 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=3 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=3] rows=5 max_abs=1.443e-15 max_rel=1.737e-15 max(abs+rel)=3.181e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=3
+  [PASS] A=0 B=1 seed=4 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=4 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=4] rows=5 max_abs=4.441e-16 max_rel=5.347e-16 max(abs+rel)=9.788e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=4
+  [PASS] A=0 B=1 seed=5 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=5 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=5] rows=5 max_abs=1.554e-15 max_rel=1.870e-15 max(abs+rel)=3.425e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=5
+  [PASS] A=0 B=1 seed=6 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=6 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=6] rows=5 max_abs=3.331e-16 max_rel=4.012e-16 max(abs+rel)=7.343e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=6
+  [PASS] A=0 B=1 seed=7 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=7 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=7] rows=5 max_abs=7.772e-15 max_rel=9.352e-15 max(abs+rel)=1.712e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=7
+  [PASS] A=0 B=1 seed=8 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=8 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=8] rows=5 max_abs=1.554e-15 max_rel=1.871e-15 max(abs+rel)=3.425e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=8
+  [PASS] A=0 B=1 seed=9 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=9 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=9] rows=5 max_abs=5.551e-16 max_rel=6.681e-16 max(abs+rel)=1.223e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=9
+  [PASS] A=0 B=1 seed=10 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=10 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=10] rows=5 max_abs=3.331e-16 max_rel=4.010e-16 max(abs+rel)=7.340e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=10
+  [PASS] A=0 B=1 seed=11 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=11 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=11] rows=5 max_abs=4.441e-16 max_rel=5.345e-16 max(abs+rel)=9.786e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=11
+  [PASS] A=0 B=1 seed=12 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=12 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=12] rows=5 max_abs=1.044e-14 max_rel=1.256e-14 max(abs+rel)=2.299e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=12
+  [PASS] A=0 B=1 seed=13 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=13 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=13] rows=5 max_abs=3.109e-15 max_rel=3.740e-15 max(abs+rel)=6.849e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=13
+  [PASS] A=0 B=1 seed=14 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=14 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=14] rows=5 max_abs=4.441e-16 max_rel=5.344e-16 max(abs+rel)=9.785e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=14
+  [PASS] A=0 B=1 seed=15 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=15 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=15] rows=5 max_abs=1.443e-15 max_rel=1.737e-15 max(abs+rel)=3.180e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=15
+  [PASS] A=0 B=1 seed=16 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=16 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=16] rows=5 max_abs=4.441e-16 max_rel=5.349e-16 max(abs+rel)=9.790e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=16
+  [PASS] A=0 B=1 seed=17 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=17 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=17] rows=5 max_abs=7.994e-15 max_rel=9.625e-15 max(abs+rel)=1.762e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=17
+  [PASS] A=0 B=1 seed=18 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=18 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=18] rows=5 max_abs=3.331e-16 max_rel=4.012e-16 max(abs+rel)=7.343e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=18
+  [PASS] A=0 B=1 seed=19 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=19 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=19] rows=5 max_abs=8.993e-15 max_rel=1.083e-14 max(abs+rel)=1.982e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=19
+  [PASS] A=0 B=1 seed=20 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=20 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=20] rows=5 max_abs=4.441e-16 max_rel=5.350e-16 max(abs+rel)=9.790e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=20
+  [PASS] A=0 B=1 seed=42 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=42 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=42] rows=5 max_abs=1.332e-15 max_rel=1.603e-15 max(abs+rel)=2.935e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=42
+  [PASS] A=0 B=1 seed=99 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=99 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=99] rows=5 max_abs=8.771e-15 max_rel=1.055e-14 max(abs+rel)=1.933e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=99
+  [PASS] A=0 B=1 seed=103 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=103 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=103] rows=5 max_abs=5.551e-16 max_rel=6.680e-16 max(abs+rel)=1.223e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=103
+  [PASS] A=0 B=1 seed=12345 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=12345 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=12345] rows=5 max_abs=1.332e-15 max_rel=1.605e-15 max(abs+rel)=2.937e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=12345
+  [PASS] A=0 B=1 seed=20261211 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=20261211 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=20261211] rows=5 max_abs=1.110e-16 max_rel=1.337e-16 max(abs+rel)=2.447e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=20261211
+  [PASS] A=0 B=1 seed=20261212 全部 5 行末位词ID严格一致
+  [PASS] A=0 B=1 seed=20261212 全部 5 行质量满足 1e-9 口径
+  [A=0 B=1 seed=20261212] rows=5 max_abs=2.220e-16 max_rel=2.672e-16 max(abs+rel)=4.892e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=0 B=1 seed=20261212
+  [PASS] A=1 B=0 seed=0 全部 87 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=0 全部 87 行质量满足 1e-9 口径
+  [A=1 B=0 seed=0] rows=87 max_abs=6.661e-16 max_rel=8.002e-16 max(abs+rel)=1.466e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=0
+  [PASS] A=1 B=0 seed=1 全部 88 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=1 全部 88 行质量满足 1e-9 口径
+  [A=1 B=0 seed=1] rows=88 max_abs=6.661e-16 max_rel=7.931e-16 max(abs+rel)=1.459e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=1
+  [PASS] A=1 B=0 seed=2 全部 89 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=2 全部 89 行质量满足 1e-9 口径
+  [A=1 B=0 seed=2] rows=89 max_abs=4.441e-16 max_rel=5.315e-16 max(abs+rel)=9.755e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=2
+  [PASS] A=1 B=0 seed=3 全部 90 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=3 全部 90 行质量满足 1e-9 口径
+  [A=1 B=0 seed=3] rows=90 max_abs=4.441e-16 max_rel=5.228e-16 max(abs+rel)=9.669e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=3
+  [PASS] A=1 B=0 seed=4 全部 91 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=4 全部 91 行质量满足 1e-9 口径
+  [A=1 B=0 seed=4] rows=91 max_abs=6.661e-16 max_rel=7.805e-16 max(abs+rel)=1.447e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=4
+  [PASS] A=1 B=0 seed=5 全部 92 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=5 全部 92 行质量满足 1e-9 口径
+  [A=1 B=0 seed=5] rows=92 max_abs=2.220e-16 max_rel=2.640e-16 max(abs+rel)=4.861e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=5
+  [PASS] A=1 B=0 seed=6 全部 93 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=6 全部 93 行质量满足 1e-9 口径
+  [A=1 B=0 seed=6] rows=93 max_abs=3.331e-16 max_rel=4.006e-16 max(abs+rel)=7.336e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=6
+  [PASS] A=1 B=0 seed=7 全部 94 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=7 全部 94 行质量满足 1e-9 口径
+  [A=1 B=0 seed=7] rows=94 max_abs=3.331e-16 max_rel=3.939e-16 max(abs+rel)=7.269e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=7
+  [PASS] A=1 B=0 seed=8 全部 95 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=8 全部 95 行质量满足 1e-9 口径
+  [A=1 B=0 seed=8] rows=95 max_abs=3.331e-16 max_rel=3.983e-16 max(abs+rel)=7.313e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=8
+  [PASS] A=1 B=0 seed=9 全部 87 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=9 全部 87 行质量满足 1e-9 口径
+  [A=1 B=0 seed=9] rows=87 max_abs=2.220e-16 max_rel=2.634e-16 max(abs+rel)=4.854e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=9
+  [PASS] A=1 B=0 seed=10 全部 88 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=10 全部 88 行质量满足 1e-9 口径
+  [A=1 B=0 seed=10] rows=88 max_abs=4.441e-16 max_rel=5.232e-16 max(abs+rel)=9.673e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=10
+  [PASS] A=1 B=0 seed=11 全部 89 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=11 全部 89 行质量满足 1e-9 口径
+  [A=1 B=0 seed=11] rows=89 max_abs=5.551e-16 max_rel=6.461e-16 max(abs+rel)=1.201e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=11
+  [PASS] A=1 B=0 seed=12 全部 90 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=12 全部 90 行质量满足 1e-9 口径
+  [A=1 B=0 seed=12] rows=90 max_abs=6.661e-16 max_rel=7.575e-16 max(abs+rel)=1.424e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=12
+  [PASS] A=1 B=0 seed=13 全部 91 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=13 全部 91 行质量满足 1e-9 口径
+  [A=1 B=0 seed=13] rows=91 max_abs=4.441e-16 max_rel=5.213e-16 max(abs+rel)=9.654e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=13
+  [PASS] A=1 B=0 seed=14 全部 92 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=14 全部 92 行质量满足 1e-9 口径
+  [A=1 B=0 seed=14] rows=92 max_abs=5.551e-16 max_rel=6.630e-16 max(abs+rel)=1.218e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=14
+  [PASS] A=1 B=0 seed=15 全部 93 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=15 全部 93 行质量满足 1e-9 口径
+  [A=1 B=0 seed=15] rows=93 max_abs=4.441e-16 max_rel=5.236e-16 max(abs+rel)=9.677e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=15
+  [PASS] A=1 B=0 seed=16 全部 94 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=16 全部 94 行质量满足 1e-9 口径
+  [A=1 B=0 seed=16] rows=94 max_abs=3.331e-16 max_rel=3.988e-16 max(abs+rel)=7.319e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=16
+  [PASS] A=1 B=0 seed=17 全部 95 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=17 全部 95 行质量满足 1e-9 口径
+  [A=1 B=0 seed=17] rows=95 max_abs=6.661e-16 max_rel=8.018e-16 max(abs+rel)=1.468e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=17
+  [PASS] A=1 B=0 seed=18 全部 87 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=18 全部 87 行质量满足 1e-9 口径
+  [A=1 B=0 seed=18] rows=87 max_abs=2.220e-16 max_rel=2.650e-16 max(abs+rel)=4.871e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=18
+  [PASS] A=1 B=0 seed=19 全部 88 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=19 全部 88 行质量满足 1e-9 口径
+  [A=1 B=0 seed=19] rows=88 max_abs=6.661e-16 max_rel=7.798e-16 max(abs+rel)=1.446e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=19
+  [PASS] A=1 B=0 seed=20 全部 89 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=20 全部 89 行质量满足 1e-9 口径
+  [A=1 B=0 seed=20] rows=89 max_abs=2.220e-16 max_rel=2.674e-16 max(abs+rel)=4.894e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=20
+  [PASS] A=1 B=0 seed=42 全部 93 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=42 全部 93 行质量满足 1e-9 口径
+  [A=1 B=0 seed=42] rows=93 max_abs=6.661e-16 max_rel=7.935e-16 max(abs+rel)=1.460e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=42
+  [PASS] A=1 B=0 seed=99 全部 87 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=99 全部 87 行质量满足 1e-9 口径
+  [A=1 B=0 seed=99] rows=87 max_abs=3.331e-16 max_rel=3.977e-16 max(abs+rel)=7.308e-16 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=99
+  [PASS] A=1 B=0 seed=103 全部 91 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=103 全部 91 行质量满足 1e-9 口径
+  [A=1 B=0 seed=103] rows=91 max_abs=6.661e-16 max_rel=7.935e-16 max(abs+rel)=1.460e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=103
+  [PASS] A=1 B=0 seed=12345 全部 93 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=12345 全部 93 行质量满足 1e-9 口径
+  [A=1 B=0 seed=12345] rows=93 max_abs=6.661e-16 max_rel=7.799e-16 max(abs+rel)=1.446e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=12345
+  [PASS] A=1 B=0 seed=20261211 全部 93 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=20261211 全部 93 行质量满足 1e-9 口径
+  [A=1 B=0 seed=20261211] rows=93 max_abs=6.661e-16 max_rel=7.889e-16 max(abs+rel)=1.455e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=20261211
+  [PASS] A=1 B=0 seed=20261212 全部 94 行末位词ID严格一致
+  [PASS] A=1 B=0 seed=20261212 全部 94 行质量满足 1e-9 口径
+  [A=1 B=0 seed=20261212] rows=94 max_abs=7.772e-16 max_rel=9.307e-16 max(abs+rel)=1.708e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=0 seed=20261212
+  [PASS] A=1 B=1 seed=0 全部 87 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=0 全部 87 行质量满足 1e-9 口径
+  [A=1 B=1 seed=0] rows=87 max_abs=6.883e-15 max_rel=8.286e-15 max(abs+rel)=1.517e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=0
+  [PASS] A=1 B=1 seed=1 全部 88 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=1 全部 88 行质量满足 1e-9 口径
+  [A=1 B=1 seed=1] rows=88 max_abs=5.551e-15 max_rel=6.683e-15 max(abs+rel)=1.223e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=1
+  [PASS] A=1 B=1 seed=2 全部 89 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=2 全部 89 行质量满足 1e-9 口径
+  [A=1 B=1 seed=2] rows=89 max_abs=8.216e-15 max_rel=9.887e-15 max(abs+rel)=1.810e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=2
+  [PASS] A=1 B=1 seed=3 全部 90 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=3 全部 90 行质量满足 1e-9 口径
+  [A=1 B=1 seed=3] rows=90 max_abs=2.109e-15 max_rel=2.539e-15 max(abs+rel)=4.648e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=3
+  [PASS] A=1 B=1 seed=4 全部 91 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=4 全部 91 行质量满足 1e-9 口径
+  [A=1 B=1 seed=4] rows=91 max_abs=5.218e-15 max_rel=6.285e-15 max(abs+rel)=1.150e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=4
+  [PASS] A=1 B=1 seed=5 全部 92 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=5 全部 92 行质量满足 1e-9 口径
+  [A=1 B=1 seed=5] rows=92 max_abs=1.321e-14 max_rel=1.591e-14 max(abs+rel)=2.912e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=5
+  [PASS] A=1 B=1 seed=6 全部 93 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=6 全部 93 行质量满足 1e-9 口径
+  [A=1 B=1 seed=6] rows=93 max_abs=8.771e-15 max_rel=1.056e-14 max(abs+rel)=1.933e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=6
+  [PASS] A=1 B=1 seed=7 全部 94 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=7 全部 94 行质量满足 1e-9 口径
+  [A=1 B=1 seed=7] rows=94 max_abs=1.277e-14 max_rel=1.537e-14 max(abs+rel)=2.814e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=7
+  [PASS] A=1 B=1 seed=8 全部 95 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=8 全部 95 行质量满足 1e-9 口径
+  [A=1 B=1 seed=8] rows=95 max_abs=7.772e-15 max_rel=9.360e-15 max(abs+rel)=1.713e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=8
+  [PASS] A=1 B=1 seed=9 全部 87 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=9 全部 87 行质量满足 1e-9 口径
+  [A=1 B=1 seed=9] rows=87 max_abs=1.099e-14 max_rel=1.324e-14 max(abs+rel)=2.423e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=9
+  [PASS] A=1 B=1 seed=10 全部 88 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=10 全部 88 行质量满足 1e-9 口径
+  [A=1 B=1 seed=10] rows=88 max_abs=1.166e-14 max_rel=1.403e-14 max(abs+rel)=2.569e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=10
+  [PASS] A=1 B=1 seed=11 全部 89 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=11 全部 89 行质量满足 1e-9 口径
+  [A=1 B=1 seed=11] rows=89 max_abs=7.216e-15 max_rel=8.690e-15 max(abs+rel)=1.591e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=11
+  [PASS] A=1 B=1 seed=12 全部 90 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=12 全部 90 行质量满足 1e-9 口径
+  [A=1 B=1 seed=12] rows=90 max_abs=1.044e-14 max_rel=1.256e-14 max(abs+rel)=2.299e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=12
+  [PASS] A=1 B=1 seed=13 全部 91 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=13 全部 91 行质量满足 1e-9 口径
+  [A=1 B=1 seed=13] rows=91 max_abs=1.343e-14 max_rel=1.617e-14 max(abs+rel)=2.961e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=13
+  [PASS] A=1 B=1 seed=14 全部 92 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=14 全部 92 行质量满足 1e-9 口径
+  [A=1 B=1 seed=14] rows=92 max_abs=1.243e-14 max_rel=1.496e-14 max(abs+rel)=2.740e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=14
+  [PASS] A=1 B=1 seed=15 全部 93 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=15 全部 93 行质量满足 1e-9 口径
+  [A=1 B=1 seed=15] rows=93 max_abs=7.994e-15 max_rel=9.629e-15 max(abs+rel)=1.762e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=15
+  [PASS] A=1 B=1 seed=16 全部 94 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=16 全部 94 行质量满足 1e-9 口径
+  [A=1 B=1 seed=16] rows=94 max_abs=1.099e-14 max_rel=1.323e-14 max(abs+rel)=2.422e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=16
+  [PASS] A=1 B=1 seed=17 全部 95 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=17 全部 95 行质量满足 1e-9 口径
+  [A=1 B=1 seed=17] rows=95 max_abs=1.443e-14 max_rel=1.737e-14 max(abs+rel)=3.180e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=17
+  [PASS] A=1 B=1 seed=18 全部 87 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=18 全部 87 行质量满足 1e-9 口径
+  [A=1 B=1 seed=18] rows=87 max_abs=5.329e-15 max_rel=6.419e-15 max(abs+rel)=1.175e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=18
+  [PASS] A=1 B=1 seed=19 全部 88 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=19 全部 88 行质量满足 1e-9 口径
+  [A=1 B=1 seed=19] rows=88 max_abs=1.366e-14 max_rel=1.645e-14 max(abs+rel)=3.010e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=19
+  [PASS] A=1 B=1 seed=20 全部 89 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=20 全部 89 行质量满足 1e-9 口径
+  [A=1 B=1 seed=20] rows=89 max_abs=1.188e-14 max_rel=1.431e-14 max(abs+rel)=2.619e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=20
+  [PASS] A=1 B=1 seed=42 全部 93 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=42 全部 93 行质量满足 1e-9 口径
+  [A=1 B=1 seed=42] rows=93 max_abs=9.326e-15 max_rel=1.123e-14 max(abs+rel)=2.055e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=42
+  [PASS] A=1 B=1 seed=99 全部 87 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=99 全部 87 行质量满足 1e-9 口径
+  [A=1 B=1 seed=99] rows=87 max_abs=1.132e-14 max_rel=1.362e-14 max(abs+rel)=2.495e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=99
+  [PASS] A=1 B=1 seed=103 全部 91 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=103 全部 91 行质量满足 1e-9 口径
+  [A=1 B=1 seed=103] rows=91 max_abs=1.210e-14 max_rel=1.458e-14 max(abs+rel)=2.668e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=103
+  [PASS] A=1 B=1 seed=12345 全部 93 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=12345 全部 93 行质量满足 1e-9 口径
+  [A=1 B=1 seed=12345] rows=93 max_abs=2.554e-15 max_rel=3.075e-15 max(abs+rel)=5.629e-15 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=12345
+  [PASS] A=1 B=1 seed=20261211 全部 93 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=20261211 全部 93 行质量满足 1e-9 口径
+  [A=1 B=1 seed=20261211] rows=93 max_abs=1.033e-14 max_rel=1.244e-14 max(abs+rel)=2.276e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=20261211
+  [PASS] A=1 B=1 seed=20261212 全部 94 行末位词ID严格一致
+  [PASS] A=1 B=1 seed=20261212 全部 94 行质量满足 1e-9 口径
+  [A=1 B=1 seed=20261212] rows=94 max_abs=8.327e-15 max_rel=1.002e-14 max(abs+rel)=1.835e-14 (闸门 1e-09)
+  [PASS] 位置/标志/行ID A=1 B=1 seed=20261212
+
+=== C. long_row：整批 / 三行分开到达 / 重排 / 子批，保留 z 行 ID ===
+  [PASS] long_row z 行 ID 为 [7,12,17]
+  [PASS] long_row 整批 3x16511 全部 3 行末位词ID严格一致
+  [PASS] long_row 整批 3x16511 全部 3 行质量满足 1e-9 口径
+  [long_row 整批 3x16511] rows=3 max_abs=3.209e-14 max_rel=3.866e-14 max(abs+rel)=7.074e-14 (闸门 1e-09)
+  [PASS] long_row 整批 rank/col/valid/row_id 全部对齐
+  [PASS] long_row 第0行单独到达 z=7 全部 1 行末位词ID严格一致
+  [PASS] long_row 第0行单独到达 z=7 全部 1 行质量满足 1e-9 口径
+  [long_row 第0行单独到达 z=7] rows=1 max_abs=3.209e-14 max_rel=3.866e-14 max(abs+rel)=7.074e-14 (闸门 1e-09)
+  [PASS] 分行到达保留原行ID z=7
+  [PASS] 分行结果与整批同 z=7 参考一致
+  [PASS] long_row 第1行单独到达 z=12 全部 1 行末位词ID严格一致
+  [PASS] long_row 第1行单独到达 z=12 全部 1 行质量满足 1e-9 口径
+  [long_row 第1行单独到达 z=12] rows=1 max_abs=5.107e-15 max_rel=6.153e-15 max(abs+rel)=1.126e-14 (闸门 1e-09)
+  [PASS] 分行到达保留原行ID z=12
+  [PASS] 分行结果与整批同 z=12 参考一致
+  [PASS] long_row 第2行单独到达 z=17 全部 1 行末位词ID严格一致
+  [PASS] long_row 第2行单独到达 z=17 全部 1 行质量满足 1e-9 口径
+  [long_row 第2行单独到达 z=17] rows=1 max_abs=1.077e-14 max_rel=1.297e-14 max(abs+rel)=2.374e-14 (闸门 1e-09)
+  [PASS] 分行到达保留原行ID z=17
+  [PASS] 分行结果与整批同 z=17 参考一致
+  [PASS] long_row 重排 [2,0,1] 全部 3 行末位词ID严格一致
+  [PASS] long_row 重排 [2,0,1] 全部 3 行质量满足 1e-9 口径
+  [long_row 重排 [2,0,1]] rows=3 max_abs=3.209e-14 max_rel=3.866e-14 max(abs+rel)=7.074e-14 (闸门 1e-09)
+  [PASS] 重排后按 z 行 ID 回配不串行走
+  [PASS] long_row 子批前两行 全部 2 行末位词ID严格一致
+  [PASS] long_row 子批前两行 全部 2 行质量满足 1e-9 口径
+  [long_row 子批前两行] rows=2 max_abs=3.209e-14 max_rel=3.866e-14 max(abs+rel)=7.074e-14 (闸门 1e-09)
+
+=== D. 构造性同分/边界探针（直接控制量化分数） ===
+  [PASS] crafted/all-equal-4096 全部 2 行末位词ID严格一致
+  [PASS] crafted/all-equal-4096 全部 2 行质量满足 1e-9 口径
+  [crafted/all-equal-4096] rows=2 max_abs=0.000e+00 max_rel=0.000e+00 max(abs+rel)=0.000e+00 (闸门 1e-09)
+  [PASS] crafted/all-equal-4096 位置与ID一致
+  [PASS] crafted/all-equal-20000 全部 1 行末位词ID严格一致
+  [PASS] crafted/all-equal-20000 全部 1 行质量满足 1e-9 口径
+  [crafted/all-equal-20000] rows=1 max_abs=0.000e+00 max_rel=0.000e+00 max(abs+rel)=0.000e+00 (闸门 1e-09)
+  [PASS] crafted/all-equal-20000 位置与ID一致
+  [PASS] crafted/big-tie-block-cross 全部 1 行末位词ID严格一致
+  [PASS] crafted/big-tie-block-cross 全部 1 行质量满足 1e-9 口径
+  [crafted/big-tie-block-cross] rows=1 max_abs=2.442e-14 max_rel=2.942e-14 max(abs+rel)=5.385e-14 (闸门 1e-09)
+  [PASS] crafted/big-tie-block-cross 位置与ID一致
+  [PASS] crafted/random-int-n511 全部 2 行末位词ID严格一致
+  [PASS] crafted/random-int-n511 全部 2 行质量满足 1e-9 口径
+  [crafted/random-int-n511] rows=2 max_abs=1.332e-15 max_rel=1.597e-15 max(abs+rel)=2.929e-15 (闸门 1e-09)
+  [PASS] crafted/random-int-n511 位置与ID一致
+  [PASS] crafted/random-int-n512 全部 2 行末位词ID严格一致
+  [PASS] crafted/random-int-n512 全部 2 行质量满足 1e-9 口径
+  [crafted/random-int-n512] rows=2 max_abs=1.110e-16 max_rel=1.336e-16 max(abs+rel)=2.446e-16 (闸门 1e-09)
+  [PASS] crafted/random-int-n512 位置与ID一致
+  [PASS] crafted/random-int-n513 全部 2 行末位词ID严格一致
+  [PASS] crafted/random-int-n513 全部 2 行质量满足 1e-9 口径
+  [crafted/random-int-n513] rows=2 max_abs=3.331e-16 max_rel=4.009e-16 max(abs+rel)=7.339e-16 (闸门 1e-09)
+  [PASS] crafted/random-int-n513 位置与ID一致
+  [PASS] crafted/random-int-n1024 全部 2 行末位词ID严格一致
+  [PASS] crafted/random-int-n1024 全部 2 行质量满足 1e-9 口径
+  [crafted/random-int-n1024] rows=2 max_abs=0.000e+00 max_rel=0.000e+00 max(abs+rel)=0.000e+00 (闸门 1e-09)
+  [PASS] crafted/random-int-n1024 位置与ID一致
+  [PASS] crafted/random-int-n16511 全部 2 行末位词ID严格一致
+  [PASS] crafted/random-int-n16511 全部 2 行质量满足 1e-9 口径
+  [crafted/random-int-n16511] rows=2 max_abs=1.010e-14 max_rel=1.217e-14 max(abs+rel)=2.227e-14 (闸门 1e-09)
+  [PASS] crafted/random-int-n16511 位置与ID一致
+
+=== E. PyTorch CPU profiler 单算子净分配闸门 (<= 57344 B) ===
+  [PASS] 资源闸门 sample F,F seed13
+  [MEM] sample F,F seed13                  max_self=    304 B  worst=aten::copy_  budget=57344  PASS
+        top event self=    304 B  aten::empty
+        top event self=    304 B  aten::empty
+        top event self=    304 B  aten::copy_
+        top event self=    304 B  aten::copy_
+  [PASS] 资源闸门 make A=0 B=0 seed=13
+  [MEM] make A=0 B=0 seed=13               max_self=    304 B  worst=aten::copy_  budget=57344  PASS
+        top event self=    304 B  aten::empty
+        top event self=    304 B  aten::empty
+        top event self=    304 B  aten::empty
+        top event self=    304 B  aten::copy_
+  [PASS] 资源闸门 make A=0 B=1 seed=13
+  [MEM] make A=0 B=1 seed=13               max_self=   8192 B  worst=aten::copy_  budget=57344  PASS
+        top event self=   8192 B  aten::empty
+        top event self=   8192 B  aten::empty
+        top event self=   8192 B  aten::copy_
+        top event self=   8192 B  aten::copy_
+  [PASS] 资源闸门 make A=1 B=0 seed=13
+  [MEM] make A=1 B=0 seed=13               max_self=   1456 B  worst=aten::empty  budget=57344  PASS
+        top event self=   1456 B  aten::empty
+        top event self=    448 B  aten::copy_
+        top event self=    448 B  aten::copy_
+        top event self=    304 B  aten::resize_
+  [PASS] 资源闸门 make A=1 B=1 seed=13
+  [MEM] make A=1 B=1 seed=13               max_self=  12280 B  worst=aten::sort  budget=57344  PASS
+        top event self=  12280 B  aten::sort
+        top event self=   8192 B  aten::resize_
+        top event self=   8192 B  aten::resize_
+        top event self=   8192 B  aten::empty
+  [PASS] 资源闸门 long_row 整批 3x16511
+  [MEM] long_row 整批 3x16511                max_self=  12288 B  worst=aten::copy_  budget=57344  PASS
+        top event self=  12288 B  aten::resize_
+        top event self=  12288 B  aten::resize_
+        top event self=  12288 B  aten::empty
+        top event self=  12288 B  aten::empty
+  [PASS] 资源闸门 long_row 单独到达 row0 z=7
+  [MEM] long_row 单独到达 row0 z=7             max_self=   8192 B  worst=aten::sub  budget=57344  PASS
+        top event self=   8192 B  aten::sub
+        top event self=   8192 B  aten::sort
+        top event self=   8192 B  aten::resize_
+        top event self=   8192 B  aten::resize_
+  [PASS] 资源闸门 long_row 单独到达 row1 z=12
+  [MEM] long_row 单独到达 row1 z=12            max_self=   8192 B  worst=aten::copy_  budget=57344  PASS
+        top event self=   8192 B  aten::resize_
+        top event self=   8192 B  aten::resize_
+        top event self=   8192 B  aten::resize_
+        top event self=   8192 B  aten::empty
+  [PASS] 资源闸门 long_row 单独到达 row2 z=17
+  [MEM] long_row 单独到达 row2 z=17            max_self=  12288 B  worst=aten::copy_  budget=57344  PASS
+        top event self=  12288 B  aten::resize_
+        top event self=  12288 B  aten::empty
+        top event self=  12288 B  aten::copy_
+        top event self=  12288 B  aten::arange
+  [PASS] 资源闸门 all-tie long 3x16511 (deep merge)
+  [MEM] all-tie long 3x16511 (deep merge)  max_self=  12288 B  worst=aten::copy_  budget=57344  PASS
+        top event self=  12288 B  aten::resize_
+        top event self=  12288 B  aten::resize_
+        top event self=  12288 B  aten::resize_
+        top event self=  12288 B  aten::empty
+  [PASS] 资源区间内 all-tie 输出 ID 仍与 reference 一致
+  [PASS] 资源闸门 all-tie 20000 单列
+  [MEM] all-tie 20000 单列                   max_self=   8192 B  worst=aten::copy_  budget=57344  PASS
+        top event self=   8192 B  aten::resize_
+        top event self=   8192 B  aten::resize_
+        top event self=   8192 B  aten::resize_
+        top event self=   8192 B  aten::resize_
+  [PASS] 全部 11 个资源场景的单事件最大净分配
+  [MEM SUMMARY] cases=11 worst_overall=12288 B budget=57344 margin=45056 B
+
+==============================================================================
+覆盖统计：数值行逐项核对 5206 行；ID 核对 5206 项；资源场景 11 个；耗时 1.5s
+资源读数（场景, 最大 self_cpu_memory_usage B, 最差事件）：
+  sample F,F seed13                      304  aten::copy_
+  make A=0 B=0 seed=13                   304  aten::copy_
+  make A=0 B=1 seed=13                  8192  aten::copy_
+  make A=1 B=0 seed=13                  1456  aten::empty
+  make A=1 B=1 seed=13                 12280  aten::sort
+  long_row 整批 3x16511                  12288  aten::copy_
+  long_row 单独到达 row0 z=7                8192  aten::sub
+  long_row 单独到达 row1 z=12               8192  aten::copy_
+  long_row 单独到达 row2 z=17              12288  aten::copy_
+  all-tie long 3x16511 (deep merge)    12288  aten::copy_
+  all-tie 20000 单列                      8192  aten::copy_
+
+RUN_TESTS_RESULT PASS —— 功能/数值/ID/位置/到达模式/资源闸门全部通过
+（全部质量误差远小于 1e-9；所有资源读数 <= 57344 B）
