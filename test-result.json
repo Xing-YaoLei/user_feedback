@@ -1,0 +1,57 @@
+{
+  "campaigns": {
+    "campaign-group1": {
+      "max_state": 14,
+      "migrations": 0
+    },
+    "campaign-group2": {
+      "max_state": 14,
+      "migrations": 0
+    },
+    "campaign-group3": {
+      "max_state": 14,
+      "migrations": 0
+    },
+    "exhaustive-cut": {
+      "max_state": 14,
+      "migrations": 0
+    },
+    "multi-hop": {
+      "max_state": 14,
+      "migrations": 0
+    },
+    "sample-head": {
+      "max_state": 8,
+      "migrations": 0
+    },
+    "three-groups-220": {
+      "migrations": 220
+    }
+  },
+  "checks_passed": 90,
+  "elapsed_seconds": 3.129,
+  "exhaustive_cuts": 4137,
+  "failures": [],
+  "machine": "arm64",
+  "max_state_bytes_observed": 14,
+  "max_state_cut": 46,
+  "platform": "macOS-26.6.2-arm64-arm-64bit",
+  "problem": "AI-026",
+  "python": "3.11.16",
+  "python_executable": "/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro231-290-20261211/runtime/bin/python",
+  "rusage_maxrss_raw": 29081600,
+  "state_limit_bytes": 256,
+  "stream8_bytes": 4136,
+  "stream8_events": 88,
+  "tracemalloc_peak_bytes": 192256,
+  "wave_seeds": [
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20
+  ]
+}
