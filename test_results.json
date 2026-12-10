@@ -1,0 +1,2116 @@
+{
+  "task_id": "AI-001",
+  "title": "极窄高斯成分混在同一批时的似然读数",
+  "started_at": "2026-12-11 00:26:49",
+  "duration_seconds": 6.07,
+  "python": "3.11.16",
+  "torch": "2.2.2",
+  "threads": 1,
+  "platform": "darwin",
+  "budget_bytes": 32768,
+  "tolerances": {
+    "abs": 1e-09,
+    "rel": 1e-09
+  },
+  "coverage": {
+    "make_combos": [
+      [
+        0,
+        0,
+        13
+      ],
+      [
+        0,
+        0,
+        61
+      ],
+      [
+        0,
+        0,
+        97
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        7
+      ],
+      [
+        0,
+        0,
+        42
+      ],
+      [
+        0,
+        0,
+        99
+      ],
+      [
+        0,
+        0,
+        12345
+      ],
+      [
+        0,
+        1,
+        13
+      ],
+      [
+        0,
+        1,
+        61
+      ],
+      [
+        0,
+        1,
+        97
+      ],
+      [
+        0,
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        7
+      ],
+      [
+        0,
+        1,
+        42
+      ],
+      [
+        0,
+        1,
+        99
+      ],
+      [
+        0,
+        1,
+        12345
+      ],
+      [
+        1,
+        0,
+        13
+      ],
+      [
+        1,
+        0,
+        61
+      ],
+      [
+        1,
+        0,
+        97
+      ],
+      [
+        1,
+        0,
+        0
+      ],
+      [
+        1,
+        0,
+        7
+      ],
+      [
+        1,
+        0,
+        42
+      ],
+      [
+        1,
+        0,
+        99
+      ],
+      [
+        1,
+        0,
+        12345
+      ],
+      [
+        1,
+        1,
+        13
+      ],
+      [
+        1,
+        1,
+        61
+      ],
+      [
+        1,
+        1,
+        97
+      ],
+      [
+        1,
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        7
+      ],
+      [
+        1,
+        1,
+        42
+      ],
+      [
+        1,
+        1,
+        99
+      ],
+      [
+        1,
+        1,
+        12345
+      ]
+    ],
+    "long_row_seed": 103,
+    "permute_seed": 20261211,
+    "extra_wide": [
+      [
+        1,
+        50000,
+        424242
+      ],
+      [
+        2,
+        30000,
+        [
+          -3,
+          100200
+        ]
+      ]
+    ],
+    "n_profiled_solution_calls": 47,
+    "total_score_items_compared": 1838
+  },
+  "worst_solution_peak_op_self_cpu_bytes": 10248,
+  "worst_solution_peak_all_self_cpu_bytes": 10248,
+  "worst_max_abs_err": 1.7763568394002505e-15,
+  "worst_max_rel_err": 4.765317792875639e-16,
+  "all_passed": true,
+  "failures": [],
+  "cases": [
+    {
+      "group": "sample",
+      "name": "sample-make(0,0,13)",
+      "m": 5,
+      "n": 19,
+      "duration_seconds": 0.0084,
+      "peak_op_self_cpu_bytes": 312,
+      "peak_all_self_cpu_bytes": 312,
+      "worst_ops": [
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::exp",
+          "self_cpu_memory_usage": 296
+        },
+        {
+          "op": "aten::add",
+          "self_cpu_memory_usage": 288
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 264
+        },
+        {
+          "op": "aten::sum",
+          "self_cpu_memory_usage": 160
+        },
+        {
+          "op": "aten::sum",
+          "self_cpu_memory_usage": 160
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 5,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=0,B=0,seed=13)",
+      "m": 5,
+      "n": 19,
+      "duration_seconds": 0.0051,
+      "peak_op_self_cpu_bytes": 304,
+      "peak_all_self_cpu_bytes": 304,
+      "worst_ops": [
+        {
+          "op": "aten::add",
+          "self_cpu_memory_usage": 304
+        },
+        {
+          "op": "aten::add",
+          "self_cpu_memory_usage": 304
+        },
+        {
+          "op": "aten::exp",
+          "self_cpu_memory_usage": 296
+        },
+        {
+          "op": "aten::exp",
+          "self_cpu_memory_usage": 296
+        },
+        {
+          "op": "aten::add",
+          "self_cpu_memory_usage": 288
+        },
+        {
+          "op": "aten::add",
+          "self_cpu_memory_usage": 288
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 5,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=0,B=0,seed=61)",
+      "m": 5,
+      "n": 19,
+      "duration_seconds": 0.0047,
+      "peak_op_self_cpu_bytes": 296,
+      "peak_all_self_cpu_bytes": 296,
+      "worst_ops": [
+        {
+          "op": "aten::exp",
+          "self_cpu_memory_usage": 296
+        },
+        {
+          "op": "aten::exp",
+          "self_cpu_memory_usage": 296
+        },
+        {
+          "op": "aten::add",
+          "self_cpu_memory_usage": 288
+        },
+        {
+          "op": "aten::to",
+          "self_cpu_memory_usage": 160
+        },
+        {
+          "op": "aten::sum",
+          "self_cpu_memory_usage": 160
+        },
+        {
+          "op": "aten::sum",
+          "self_cpu_memory_usage": 160
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 5,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=0,B=0,seed=97)",
+      "m": 5,
+      "n": 19,
+      "duration_seconds": 0.0054,
+      "peak_op_self_cpu_bytes": 312,
+      "peak_all_self_cpu_bytes": 312,
+      "worst_ops": [
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::sub",
+          "self_cpu_memory_usage": 296
+        },
+        {
+          "op": "aten::exp",
+          "self_cpu_memory_usage": 296
+        },
+        {
+          "op": "aten::exp",
+          "self_cpu_memory_usage": 296
+        },
+        {
+          "op": "aten::to",
+          "self_cpu_memory_usage": 160
+        },
+        {
+          "op": "aten::to",
+          "self_cpu_memory_usage": 160
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 5,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=0,B=0,seed=0)",
+      "m": 5,
+      "n": 19,
+      "duration_seconds": 0.0047,
+      "peak_op_self_cpu_bytes": 296,
+      "peak_all_self_cpu_bytes": 296,
+      "worst_ops": [
+        {
+          "op": "aten::exp",
+          "self_cpu_memory_usage": 296
+        },
+        {
+          "op": "aten::exp",
+          "self_cpu_memory_usage": 296
+        },
+        {
+          "op": "aten::add",
+          "self_cpu_memory_usage": 288
+        },
+        {
+          "op": "aten::add",
+          "self_cpu_memory_usage": 288
+        },
+        {
+          "op": "aten::to",
+          "self_cpu_memory_usage": 160
+        },
+        {
+          "op": "aten::to",
+          "self_cpu_memory_usage": 160
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 5,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=0,B=0,seed=7)",
+      "m": 5,
+      "n": 19,
+      "duration_seconds": 0.0047,
+      "peak_op_self_cpu_bytes": 160,
+      "peak_all_self_cpu_bytes": 160,
+      "worst_ops": [
+        {
+          "op": "aten::sum",
+          "self_cpu_memory_usage": 160
+        },
+        {
+          "op": "aten::sub",
+          "self_cpu_memory_usage": 160
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 160
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 160
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 160
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 160
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 5,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=0,B=0,seed=42)",
+      "m": 5,
+      "n": 19,
+      "duration_seconds": 0.0053,
+      "peak_op_self_cpu_bytes": 312,
+      "peak_all_self_cpu_bytes": 312,
+      "worst_ops": [
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::add",
+          "self_cpu_memory_usage": 304
+        },
+        {
+          "op": "aten::sub",
+          "self_cpu_memory_usage": 296
+        },
+        {
+          "op": "aten::exp",
+          "self_cpu_memory_usage": 296
+        },
+        {
+          "op": "aten::exp",
+          "self_cpu_memory_usage": 296
+        },
+        {
+          "op": "aten::add",
+          "self_cpu_memory_usage": 288
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 5,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=0,B=0,seed=99)",
+      "m": 5,
+      "n": 19,
+      "duration_seconds": 0.0047,
+      "peak_op_self_cpu_bytes": 312,
+      "peak_all_self_cpu_bytes": 312,
+      "worst_ops": [
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::log",
+          "self_cpu_memory_usage": 304
+        },
+        {
+          "op": "aten::empty_strided",
+          "self_cpu_memory_usage": 304
+        },
+        {
+          "op": "aten::copy_",
+          "self_cpu_memory_usage": 304
+        },
+        {
+          "op": "aten::exp",
+          "self_cpu_memory_usage": 296
+        },
+        {
+          "op": "aten::add",
+          "self_cpu_memory_usage": 288
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 5,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=0,B=0,seed=12345)",
+      "m": 5,
+      "n": 19,
+      "duration_seconds": 0.0046,
+      "peak_op_self_cpu_bytes": 312,
+      "peak_all_self_cpu_bytes": 312,
+      "worst_ops": [
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::log",
+          "self_cpu_memory_usage": 304
+        },
+        {
+          "op": "aten::copy_",
+          "self_cpu_memory_usage": 304
+        },
+        {
+          "op": "aten::exp",
+          "self_cpu_memory_usage": 296
+        },
+        {
+          "op": "aten::add",
+          "self_cpu_memory_usage": 288
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 5,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=0,B=1,seed=13)",
+      "m": 5,
+      "n": 694,
+      "duration_seconds": 0.0146,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::log",
+          "self_cpu_memory_usage": 4096
+        },
+        {
+          "op": "aten::log",
+          "self_cpu_memory_usage": 4096
+        },
+        {
+          "op": "aten::empty_strided",
+          "self_cpu_memory_usage": 4096
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 5,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=0,B=1,seed=61)",
+      "m": 5,
+      "n": 685,
+      "duration_seconds": 0.0142,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::exp",
+          "self_cpu_memory_usage": 4088
+        },
+        {
+          "op": "aten::exp",
+          "self_cpu_memory_usage": 4088
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 5,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=0,B=1,seed=97)",
+      "m": 5,
+      "n": 683,
+      "duration_seconds": 0.0144,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::log",
+          "self_cpu_memory_usage": 4096
+        },
+        {
+          "op": "aten::copy_",
+          "self_cpu_memory_usage": 4096
+        },
+        {
+          "op": "aten::sub",
+          "self_cpu_memory_usage": 4088
+        }
+      ],
+      "max_abs_err": 8.881784197001252e-16,
+      "max_rel_err": 2.366893526302734e-16,
+      "max_err_sum": 1.1248677723303985e-15,
+      "items": 5,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=0,B=1,seed=0)",
+      "m": 5,
+      "n": 681,
+      "duration_seconds": 0.0143,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::log",
+          "self_cpu_memory_usage": 4096
+        },
+        {
+          "op": "aten::copy_",
+          "self_cpu_memory_usage": 4096
+        },
+        {
+          "op": "aten::sub",
+          "self_cpu_memory_usage": 4088
+        }
+      ],
+      "max_abs_err": 8.881784197001252e-16,
+      "max_rel_err": 2.557732125848971e-16,
+      "max_err_sum": 1.1439516322850223e-15,
+      "items": 5,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=0,B=1,seed=7)",
+      "m": 5,
+      "n": 688,
+      "duration_seconds": 0.0145,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::log",
+          "self_cpu_memory_usage": 4096
+        },
+        {
+          "op": "aten::log",
+          "self_cpu_memory_usage": 4096
+        },
+        {
+          "op": "aten::copy_",
+          "self_cpu_memory_usage": 4096
+        },
+        {
+          "op": "aten::copy_",
+          "self_cpu_memory_usage": 4096
+        },
+        {
+          "op": "aten::exp",
+          "self_cpu_memory_usage": 4088
+        }
+      ],
+      "max_abs_err": 8.881784197001252e-16,
+      "max_rel_err": 2.6412454892368376e-16,
+      "max_err_sum": 1.152302968623809e-15,
+      "items": 5,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=0,B=1,seed=42)",
+      "m": 5,
+      "n": 685,
+      "duration_seconds": 0.0152,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::log",
+          "self_cpu_memory_usage": 4096
+        },
+        {
+          "op": "aten::copy_",
+          "self_cpu_memory_usage": 4096
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 5,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=0,B=1,seed=99)",
+      "m": 5,
+      "n": 685,
+      "duration_seconds": 0.0324,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::sub",
+          "self_cpu_memory_usage": 4096
+        },
+        {
+          "op": "aten::exp",
+          "self_cpu_memory_usage": 4096
+        },
+        {
+          "op": "aten::sub",
+          "self_cpu_memory_usage": 4088
+        },
+        {
+          "op": "aten::sub",
+          "self_cpu_memory_usage": 4088
+        }
+      ],
+      "max_abs_err": 4.440892098500626e-16,
+      "max_rel_err": 1.1229552767278712e-16,
+      "max_err_sum": 5.563847375228498e-16,
+      "items": 5,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=0,B=1,seed=12345)",
+      "m": 5,
+      "n": 695,
+      "duration_seconds": 0.0139,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::log",
+          "self_cpu_memory_usage": 4096
+        },
+        {
+          "op": "aten::log",
+          "self_cpu_memory_usage": 4096
+        },
+        {
+          "op": "aten::log",
+          "self_cpu_memory_usage": 4096
+        }
+      ],
+      "max_abs_err": 8.881784197001252e-16,
+      "max_rel_err": 2.447922390520561e-16,
+      "max_err_sum": 1.1329706587521812e-15,
+      "items": 5,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=1,B=0,seed=13)",
+      "m": 91,
+      "n": 19,
+      "duration_seconds": 0.0863,
+      "peak_op_self_cpu_bytes": 312,
+      "peak_all_self_cpu_bytes": 728,
+      "worst_ops": [
+        {
+          "op": "aten::to",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 91,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=1,B=0,seed=61)",
+      "m": 94,
+      "n": 19,
+      "duration_seconds": 0.1104,
+      "peak_op_self_cpu_bytes": 752,
+      "peak_all_self_cpu_bytes": 752,
+      "worst_ops": [
+        {
+          "op": "aten::empty",
+          "self_cpu_memory_usage": 752
+        },
+        {
+          "op": "aten::to",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 94,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=1,B=0,seed=97)",
+      "m": 94,
+      "n": 19,
+      "duration_seconds": 0.1064,
+      "peak_op_self_cpu_bytes": 752,
+      "peak_all_self_cpu_bytes": 752,
+      "worst_ops": [
+        {
+          "op": "aten::empty",
+          "self_cpu_memory_usage": 752
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 94,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=1,B=0,seed=0)",
+      "m": 87,
+      "n": 19,
+      "duration_seconds": 0.0823,
+      "peak_op_self_cpu_bytes": 696,
+      "peak_all_self_cpu_bytes": 696,
+      "worst_ops": [
+        {
+          "op": "aten::empty",
+          "self_cpu_memory_usage": 696
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 87,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=1,B=0,seed=7)",
+      "m": 94,
+      "n": 19,
+      "duration_seconds": 0.1174,
+      "peak_op_self_cpu_bytes": 312,
+      "peak_all_self_cpu_bytes": 752,
+      "worst_ops": [
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 94,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=1,B=0,seed=42)",
+      "m": 93,
+      "n": 19,
+      "duration_seconds": 0.1149,
+      "peak_op_self_cpu_bytes": 744,
+      "peak_all_self_cpu_bytes": 744,
+      "worst_ops": [
+        {
+          "op": "aten::empty",
+          "self_cpu_memory_usage": 744
+        },
+        {
+          "op": "aten::to",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::to",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 93,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=1,B=0,seed=99)",
+      "m": 87,
+      "n": 19,
+      "duration_seconds": 0.0826,
+      "peak_op_self_cpu_bytes": 696,
+      "peak_all_self_cpu_bytes": 696,
+      "worst_ops": [
+        {
+          "op": "aten::empty",
+          "self_cpu_memory_usage": 696
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 87,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=1,B=0,seed=12345)",
+      "m": 93,
+      "n": 19,
+      "duration_seconds": 0.1164,
+      "peak_op_self_cpu_bytes": 744,
+      "peak_all_self_cpu_bytes": 744,
+      "worst_ops": [
+        {
+          "op": "aten::empty",
+          "self_cpu_memory_usage": 744
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 312
+        },
+        {
+          "op": "aten::sub",
+          "self_cpu_memory_usage": 304
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 93,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=1,B=1,seed=13)",
+      "m": 91,
+      "n": 694,
+      "duration_seconds": 0.3102,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::to",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        }
+      ],
+      "max_abs_err": 8.881784197001252e-16,
+      "max_rel_err": 2.573795998461992e-16,
+      "max_err_sum": 1.1455580195463245e-15,
+      "items": 91,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=1,B=1,seed=61)",
+      "m": 94,
+      "n": 685,
+      "duration_seconds": 0.4775,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::to",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::to",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        }
+      ],
+      "max_abs_err": 8.881784197001252e-16,
+      "max_rel_err": 2.6880544688757386e-16,
+      "max_err_sum": 1.1569838665876991e-15,
+      "items": 94,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=1,B=1,seed=97)",
+      "m": 94,
+      "n": 683,
+      "duration_seconds": 0.4028,
+      "peak_op_self_cpu_bytes": 6144,
+      "peak_all_self_cpu_bytes": 6144,
+      "worst_ops": [
+        {
+          "op": "aten::square",
+          "self_cpu_memory_usage": 6144
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        }
+      ],
+      "max_abs_err": 8.881784197001252e-16,
+      "max_rel_err": 2.4870137969140923e-16,
+      "max_err_sum": 1.1368797993915345e-15,
+      "items": 94,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=1,B=1,seed=0)",
+      "m": 87,
+      "n": 681,
+      "duration_seconds": 0.3601,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::square",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        }
+      ],
+      "max_abs_err": 8.881784197001252e-16,
+      "max_rel_err": 2.557732125848971e-16,
+      "max_err_sum": 1.1439516322850223e-15,
+      "items": 87,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=1,B=1,seed=7)",
+      "m": 94,
+      "n": 688,
+      "duration_seconds": 0.4072,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        }
+      ],
+      "max_abs_err": 8.881784197001252e-16,
+      "max_rel_err": 2.6412454892368376e-16,
+      "max_err_sum": 1.152302968623809e-15,
+      "items": 94,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=1,B=1,seed=42)",
+      "m": 93,
+      "n": 685,
+      "duration_seconds": 0.3521,
+      "peak_op_self_cpu_bytes": 10248,
+      "peak_all_self_cpu_bytes": 10248,
+      "worst_ops": [
+        {
+          "op": "aten::square",
+          "self_cpu_memory_usage": 10248
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        }
+      ],
+      "max_abs_err": 8.881784197001252e-16,
+      "max_rel_err": 2.5033559521074054e-16,
+      "max_err_sum": 1.1385140149108657e-15,
+      "items": 93,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=1,B=1,seed=99)",
+      "m": 87,
+      "n": 685,
+      "duration_seconds": 0.3374,
+      "peak_op_self_cpu_bytes": 6144,
+      "peak_all_self_cpu_bytes": 6144,
+      "worst_ops": [
+        {
+          "op": "aten::square",
+          "self_cpu_memory_usage": 6144
+        },
+        {
+          "op": "aten::pow",
+          "self_cpu_memory_usage": 6144
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        }
+      ],
+      "max_abs_err": 8.881784197001252e-16,
+      "max_rel_err": 2.534315280952904e-16,
+      "max_err_sum": 1.1416099477954156e-15,
+      "items": 87,
+      "ok": true
+    },
+    {
+      "group": "make",
+      "name": "make(A=1,B=1,seed=12345)",
+      "m": 93,
+      "n": 695,
+      "duration_seconds": 0.3698,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        }
+      ],
+      "max_abs_err": 8.881784197001252e-16,
+      "max_rel_err": 2.5407978996154793e-16,
+      "max_err_sum": 1.1422582096616732e-15,
+      "items": 93,
+      "ok": true
+    },
+    {
+      "group": "permute",
+      "name": "permuted-full-make(1,1,13)",
+      "m": 91,
+      "n": 694,
+      "duration_seconds": 0.3771,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::to",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        }
+      ],
+      "max_abs_err": 8.881784197001252e-16,
+      "max_rel_err": 2.573795998461992e-16,
+      "max_err_sum": 1.1455580195463245e-15,
+      "items": 91,
+      "ok": true
+    },
+    {
+      "group": "permute-reverse",
+      "name": "reversed-full-make(1,1,13)",
+      "m": 91,
+      "n": 694,
+      "duration_seconds": 0.3538,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::to",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        }
+      ],
+      "max_abs_err": 8.881784197001252e-16,
+      "max_rel_err": 2.573795998461992e-16,
+      "max_err_sum": 1.1455580195463245e-15,
+      "items": 91,
+      "ok": true
+    },
+    {
+      "group": "subbatch-perm",
+      "group_index": 0,
+      "group_size": 1,
+      "name": "subbatch-perm-00-pos0:1-size001",
+      "m": 1,
+      "n": 694,
+      "duration_seconds": 0.0036,
+      "peak_op_self_cpu_bytes": 2056,
+      "peak_all_self_cpu_bytes": 2056,
+      "worst_ops": [
+        {
+          "op": "aten::sub",
+          "self_cpu_memory_usage": 2056
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 2056
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 2056
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 2056
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 2056
+        },
+        {
+          "op": "aten::log",
+          "self_cpu_memory_usage": 2056
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 1,
+      "ok": true
+    },
+    {
+      "group": "subbatch-perm",
+      "group_index": 1,
+      "group_size": 7,
+      "name": "subbatch-perm-01-pos1:8-size007",
+      "m": 7,
+      "n": 694,
+      "duration_seconds": 0.0603,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::exp",
+          "self_cpu_memory_usage": 4088
+        },
+        {
+          "op": "aten::exp",
+          "self_cpu_memory_usage": 4088
+        },
+        {
+          "op": "aten::exp",
+          "self_cpu_memory_usage": 4088
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 7,
+      "ok": true
+    },
+    {
+      "group": "subbatch-perm",
+      "group_index": 2,
+      "group_size": 22,
+      "name": "subbatch-perm-02-pos8:30-size022",
+      "m": 22,
+      "n": 694,
+      "duration_seconds": 0.0668,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::to",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 4104
+        }
+      ],
+      "max_abs_err": 8.881784197001252e-16,
+      "max_rel_err": 2.317597666887457e-16,
+      "max_err_sum": 1.119938186388871e-15,
+      "items": 22,
+      "ok": true
+    },
+    {
+      "group": "subbatch-perm",
+      "group_index": 3,
+      "group_size": 30,
+      "name": "subbatch-perm-03-pos30:60-size030",
+      "m": 30,
+      "n": 694,
+      "duration_seconds": 0.1264,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        }
+      ],
+      "max_abs_err": 8.881784197001252e-16,
+      "max_rel_err": 2.573795998461992e-16,
+      "max_err_sum": 1.1455580195463245e-15,
+      "items": 30,
+      "ok": true
+    },
+    {
+      "group": "subbatch-perm",
+      "group_index": 4,
+      "group_size": 31,
+      "name": "subbatch-perm-04-pos60:91-size031",
+      "m": 31,
+      "n": 694,
+      "duration_seconds": 0.0925,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        }
+      ],
+      "max_abs_err": 8.881784197001252e-16,
+      "max_rel_err": 2.4979969729843513e-16,
+      "max_err_sum": 1.1379781169985603e-15,
+      "items": 31,
+      "ok": true
+    },
+    {
+      "group": "subbatch-original-subset",
+      "group_size": 5,
+      "name": "subbatch-original-noncontiguous-5rows",
+      "m": 5,
+      "n": 694,
+      "duration_seconds": 0.0384,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::log",
+          "self_cpu_memory_usage": 4096
+        },
+        {
+          "op": "aten::empty_strided",
+          "self_cpu_memory_usage": 4096
+        },
+        {
+          "op": "aten::copy_",
+          "self_cpu_memory_usage": 4096
+        },
+        {
+          "op": "aten::exp",
+          "self_cpu_memory_usage": 4088
+        },
+        {
+          "op": "aten::add",
+          "self_cpu_memory_usage": 4080
+        }
+      ],
+      "max_abs_err": 8.881784197001252e-16,
+      "max_rel_err": 2.418809967056389e-16,
+      "max_err_sum": 1.1300594164057641e-15,
+      "items": 5,
+      "ok": true
+    },
+    {
+      "group": "long_row",
+      "name": "long_row-full-3x16511",
+      "m": 3,
+      "n": 16511,
+      "duration_seconds": 0.2002,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 3,
+      "ok": true
+    },
+    {
+      "group": "long_row_separate",
+      "row": 0,
+      "id": 7,
+      "name": "long_row-separate-row0-id7",
+      "m": 1,
+      "n": 16511,
+      "duration_seconds": 0.0869,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::to",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::to",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 1,
+      "ok": true
+    },
+    {
+      "group": "long_row_separate",
+      "row": 1,
+      "id": 12,
+      "name": "long_row-separate-row1-id12",
+      "m": 1,
+      "n": 16511,
+      "duration_seconds": 0.0606,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::to",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 1,
+      "ok": true
+    },
+    {
+      "group": "long_row_separate",
+      "row": 2,
+      "id": 17,
+      "name": "long_row-separate-row2-id17",
+      "m": 1,
+      "n": 16511,
+      "duration_seconds": 0.0836,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::mul",
+          "self_cpu_memory_usage": 4104
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 1,
+      "ok": true
+    },
+    {
+      "group": "extra-wide-1x50000",
+      "name": "extra-wide-1x50000-id424242",
+      "m": 1,
+      "n": 50000,
+      "duration_seconds": 0.2076,
+      "peak_op_self_cpu_bytes": 4104,
+      "peak_all_self_cpu_bytes": 4104,
+      "worst_ops": [
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        }
+      ],
+      "max_abs_err": 0.0,
+      "max_rel_err": 0.0,
+      "max_err_sum": 0.0,
+      "items": 1,
+      "ok": true
+    },
+    {
+      "group": "extra-wide-2x30000",
+      "name": "extra-wide-2x30000-ids",
+      "m": 2,
+      "n": 30000,
+      "duration_seconds": 0.2733,
+      "peak_op_self_cpu_bytes": 6152,
+      "peak_all_self_cpu_bytes": 6152,
+      "worst_ops": [
+        {
+          "op": "aten::square",
+          "self_cpu_memory_usage": 6152
+        },
+        {
+          "op": "aten::pow",
+          "self_cpu_memory_usage": 6152
+        },
+        {
+          "op": "aten::to",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "op": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        }
+      ],
+      "max_abs_err": 1.7763568394002505e-15,
+      "max_rel_err": 4.765317792875639e-16,
+      "max_err_sum": 2.2528886186878144e-15,
+      "items": 2,
+      "ok": true
+    },
+    {
+      "group": "meter-sanity-naive",
+      "name": "naive-reference-make(1,1,13)",
+      "peak_op_self_cpu_bytes": 505232,
+      "worst_ops": [
+        {
+          "op": "aten::result_type",
+          "self_cpu_memory_usage": 505232
+        }
+      ],
+      "ok": true,
+      "note": "证明 profiler 口径能抓到整批大分配；该调用是测试侧对照，不是被测 solution"
+    }
+  ]
+}
