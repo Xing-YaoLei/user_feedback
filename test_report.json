@@ -1,0 +1,2362 @@
+{
+  "task": "AI-003",
+  "title": "全遮挡注意力行夹在有效查询之间",
+  "started_at": "2026-12-11T00:30:05",
+  "python": "3.11.16",
+  "executable": "/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro231-290-20261211/runtime/bin/python",
+  "torch": "2.2.2",
+  "num_threads": 1,
+  "platform": "macOS-26.6.2-arm64-arm-64bit",
+  "machine": "arm64",
+  "tolerance": {
+    "atol": 1e-09,
+    "rtol": 1e-09
+  },
+  "mem_limit_bytes": 32768,
+  "chunk_cols": 256,
+  "checks": [
+    {
+      "name": "public-sample-first4",
+      "ok": true,
+      "detail": "rows=5 (published total=5); max diff vs published literals=8.882e-16"
+    },
+    {
+      "name": "numeric[make(A=0,B=0,seed=13)]",
+      "ok": true,
+      "detail": "shape=(5, 3) dtype=torch.float64 max_abs=8.882e-16 max_rel=3.001e-16 max(abs+rel)=1.184e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "numeric[make(A=0,B=0,seed=61)]",
+      "ok": true,
+      "detail": "shape=(5, 3) dtype=torch.float64 max_abs=8.882e-16 max_rel=4.315e-16 max(abs+rel)=1.320e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "numeric[make(A=0,B=0,seed=97)]",
+      "ok": true,
+      "detail": "shape=(5, 3) dtype=torch.float64 max_abs=8.882e-16 max_rel=4.439e-16 max(abs+rel)=1.332e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "numeric[make(A=0,B=0,seed=7)]",
+      "ok": true,
+      "detail": "shape=(5, 3) dtype=torch.float64 max_abs=8.882e-16 max_rel=3.093e-16 max(abs+rel)=1.111e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "numeric[make(A=0,B=0,seed=42)]",
+      "ok": true,
+      "detail": "shape=(5, 3) dtype=torch.float64 max_abs=8.882e-16 max_rel=2.961e-16 max(abs+rel)=1.184e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "numeric[make(A=0,B=0,seed=2026)]",
+      "ok": true,
+      "detail": "shape=(5, 3) dtype=torch.float64 max_abs=4.441e-16 max_rel=2.220e-16 max(abs+rel)=5.931e-16 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "numeric[make(A=0,B=1,seed=13)]",
+      "ok": true,
+      "detail": "shape=(5, 3) dtype=torch.float64 max_abs=3.553e-15 max_rel=1.264e-15 max(abs+rel)=4.451e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "numeric[make(A=0,B=1,seed=61)]",
+      "ok": true,
+      "detail": "shape=(5, 3) dtype=torch.float64 max_abs=2.665e-15 max_rel=7.242e-16 max(abs+rel)=3.114e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "numeric[make(A=0,B=1,seed=97)]",
+      "ok": true,
+      "detail": "shape=(5, 3) dtype=torch.float64 max_abs=5.329e-15 max_rel=1.554e-15 max(abs+rel)=6.395e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "numeric[make(A=0,B=1,seed=7)]",
+      "ok": true,
+      "detail": "shape=(5, 3) dtype=torch.float64 max_abs=1.332e-15 max_rel=8.691e-16 max(abs+rel)=1.996e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "numeric[make(A=0,B=1,seed=42)]",
+      "ok": true,
+      "detail": "shape=(5, 3) dtype=torch.float64 max_abs=3.553e-15 max_rel=8.912e-16 max(abs+rel)=4.145e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "numeric[make(A=0,B=1,seed=2026)]",
+      "ok": true,
+      "detail": "shape=(5, 3) dtype=torch.float64 max_abs=2.665e-15 max_rel=5.921e-16 max(abs+rel)=3.109e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "numeric[make(A=1,B=0,seed=13)]",
+      "ok": true,
+      "detail": "shape=(91, 3) dtype=torch.float64 max_abs=1.776e-15 max_rel=5.686e-16 max(abs+rel)=2.220e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "numeric[make(A=1,B=0,seed=61)]",
+      "ok": true,
+      "detail": "shape=(94, 3) dtype=torch.float64 max_abs=3.553e-15 max_rel=2.164e-15 max(abs+rel)=4.145e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "numeric[make(A=1,B=0,seed=97)]",
+      "ok": true,
+      "detail": "shape=(94, 3) dtype=torch.float64 max_abs=1.776e-15 max_rel=3.409e-15 max(abs+rel)=3.618e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "numeric[make(A=1,B=0,seed=7)]",
+      "ok": true,
+      "detail": "shape=(94, 3) dtype=torch.float64 max_abs=2.665e-15 max_rel=4.622e-16 max(abs+rel)=3.127e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "numeric[make(A=1,B=0,seed=42)]",
+      "ok": true,
+      "detail": "shape=(93, 3) dtype=torch.float64 max_abs=1.776e-15 max_rel=1.730e-15 max(abs+rel)=2.341e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "numeric[make(A=1,B=0,seed=2026)]",
+      "ok": true,
+      "detail": "shape=(88, 3) dtype=torch.float64 max_abs=1.776e-15 max_rel=4.440e-16 max(abs+rel)=2.094e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "numeric[make(A=1,B=1,seed=13)]",
+      "ok": true,
+      "detail": "shape=(91, 3) dtype=torch.float64 max_abs=3.553e-15 max_rel=1.929e-14 max(abs+rel)=1.983e-14 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "numeric[make(A=1,B=1,seed=61)]",
+      "ok": true,
+      "detail": "shape=(94, 3) dtype=torch.float64 max_abs=3.553e-15 max_rel=1.231e-15 max(abs+rel)=4.148e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "numeric[make(A=1,B=1,seed=97)]",
+      "ok": true,
+      "detail": "shape=(94, 3) dtype=torch.float64 max_abs=5.329e-15 max_rel=3.068e-15 max(abs+rel)=6.395e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "numeric[make(A=1,B=1,seed=7)]",
+      "ok": true,
+      "detail": "shape=(94, 3) dtype=torch.float64 max_abs=4.885e-15 max_rel=9.289e-15 max(abs+rel)=9.802e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "numeric[make(A=1,B=1,seed=42)]",
+      "ok": true,
+      "detail": "shape=(93, 3) dtype=torch.float64 max_abs=4.441e-15 max_rel=2.279e-15 max(abs+rel)=5.346e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "numeric[make(A=1,B=1,seed=2026)]",
+      "ok": true,
+      "detail": "shape=(88, 3) dtype=torch.float64 max_abs=4.441e-15 max_rel=1.020e-15 max(abs+rel)=5.351e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "masked-zero[0,0,s13,z=0]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[0,0,s61,z=0]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[0,0,s97,z=0]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[0,0,s7,z=0]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[0,0,s42,z=0]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[0,0,s2026,z=0]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[0,1,s13,z=0]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[0,1,s61,z=0]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[0,1,s97,z=0]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[0,1,s7,z=0]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[0,1,s42,z=0]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[0,1,s2026,z=0]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s13,z=0]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s13,z=11]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s13,z=22]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s13,z=33]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s13,z=44]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s13,z=55]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s13,z=66]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s13,z=77]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s13,z=88]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s61,z=0]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s61,z=11]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s61,z=22]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s61,z=33]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s61,z=44]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s61,z=55]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s61,z=66]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s61,z=77]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s61,z=88]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s97,z=0]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s97,z=11]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s97,z=22]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s97,z=33]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s97,z=44]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s97,z=55]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s97,z=66]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s97,z=77]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s97,z=88]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s7,z=0]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s7,z=11]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s7,z=22]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s7,z=33]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s7,z=44]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s7,z=55]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s7,z=66]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s7,z=77]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s7,z=88]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s42,z=0]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s42,z=11]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s42,z=22]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s42,z=33]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s42,z=44]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s42,z=55]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s42,z=66]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s42,z=77]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s42,z=88]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s2026,z=0]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s2026,z=11]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s2026,z=22]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s2026,z=33]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s2026,z=44]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s2026,z=55]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s2026,z=66]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,0,s2026,z=77]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s13,z=0]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s13,z=11]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s13,z=22]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s13,z=33]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s13,z=44]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s13,z=55]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s13,z=66]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s13,z=77]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s13,z=88]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s61,z=0]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s61,z=11]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s61,z=22]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s61,z=33]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s61,z=44]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s61,z=55]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s61,z=66]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s61,z=77]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s61,z=88]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s97,z=0]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s97,z=11]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s97,z=22]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s97,z=33]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s97,z=44]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s97,z=55]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s97,z=66]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s97,z=77]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s97,z=88]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s7,z=0]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s7,z=11]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s7,z=22]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s7,z=33]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s7,z=44]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s7,z=55]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s7,z=66]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s7,z=77]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s7,z=88]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s42,z=0]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s42,z=11]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s42,z=22]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s42,z=33]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s42,z=44]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s42,z=55]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s42,z=66]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s42,z=77]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s42,z=88]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s2026,z=0]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s2026,z=11]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s2026,z=22]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s2026,z=33]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s2026,z=44]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s2026,z=55]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s2026,z=66]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-zero[1,1,s2026,z=77]",
+      "ok": true,
+      "detail": "out=[0.0, 0.0, 0.0]"
+    },
+    {
+      "name": "masked-row-count",
+      "ok": true,
+      "detail": "共核对 118 个 z%11==0 的全遮挡行（期望 ≥12）"
+    },
+    {
+      "name": "sandwiched-ID11-vs-reference",
+      "ok": true,
+      "detail": "shape=(3, 3) dtype=torch.float64 max_abs=8.882e-16 max_rel=5.719e-16 max(abs+rel)=1.460e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "sandwiched-middle-exact-zero",
+      "ok": true,
+      "detail": "id10=[-5.938695200928749, 2.9795650677252663, 1.0] id11=[0.0, 0.0, 0.0] id12=[1.552911206930754, 1.269886503967166, 1.0]"
+    },
+    {
+      "name": "edge-n1-mod7-full-mask",
+      "ok": true,
+      "detail": "shape=(3, 3) dtype=torch.float64 max_abs=0.000e+00 max_rel=0.000e+00 max(abs+rel)=0.000e+00 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "edge-n1-expected-readings",
+      "ok": true,
+      "detail": "got=[[0.0, 0.0, 0.0], [-6.0, 0.0, 1.0], [0.0, 0.0, 0.0]] ref=[[0.0, 0.0, 0.0], [-6.0, 0.0, 1.0], [0.0, 0.0, 0.0]]"
+    },
+    {
+      "name": "reorder-ref[0,0,s13]",
+      "ok": true,
+      "detail": "shape=(5, 3) dtype=torch.float64 max_abs=8.882e-16 max_rel=3.001e-16 max(abs+rel)=1.184e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "reorder-id-map[0,0,s13]",
+      "ok": true,
+      "detail": "perm=[1, 0, 2, 3, 4] max mapped-vs-original abs diff=0.000e+00"
+    },
+    {
+      "name": "reorder-ref[0,0,s61]",
+      "ok": true,
+      "detail": "shape=(5, 3) dtype=torch.float64 max_abs=8.882e-16 max_rel=4.315e-16 max(abs+rel)=1.320e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "reorder-id-map[0,0,s61]",
+      "ok": true,
+      "detail": "perm=[3, 2, 0, 1, 4] max mapped-vs-original abs diff=0.000e+00"
+    },
+    {
+      "name": "reorder-ref[0,0,s97]",
+      "ok": true,
+      "detail": "shape=(5, 3) dtype=torch.float64 max_abs=8.882e-16 max_rel=4.439e-16 max(abs+rel)=1.332e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "reorder-id-map[0,0,s97]",
+      "ok": true,
+      "detail": "perm=[3, 0, 1, 4, 2] max mapped-vs-original abs diff=0.000e+00"
+    },
+    {
+      "name": "reorder-ref[0,1,s13]",
+      "ok": true,
+      "detail": "shape=(5, 3) dtype=torch.float64 max_abs=3.553e-15 max_rel=1.264e-15 max(abs+rel)=4.451e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "reorder-id-map[0,1,s13]",
+      "ok": true,
+      "detail": "perm=[2, 4, 3, 0, 1] max mapped-vs-original abs diff=0.000e+00"
+    },
+    {
+      "name": "reorder-ref[0,1,s61]",
+      "ok": true,
+      "detail": "shape=(5, 3) dtype=torch.float64 max_abs=2.665e-15 max_rel=7.242e-16 max(abs+rel)=3.114e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "reorder-id-map[0,1,s61]",
+      "ok": true,
+      "detail": "perm=[4, 2, 1, 3, 0] max mapped-vs-original abs diff=0.000e+00"
+    },
+    {
+      "name": "reorder-ref[0,1,s97]",
+      "ok": true,
+      "detail": "shape=(5, 3) dtype=torch.float64 max_abs=5.329e-15 max_rel=1.554e-15 max(abs+rel)=6.395e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "reorder-id-map[0,1,s97]",
+      "ok": true,
+      "detail": "perm=[1, 3, 2, 0, 4] max mapped-vs-original abs diff=0.000e+00"
+    },
+    {
+      "name": "reorder-ref[1,0,s13]",
+      "ok": true,
+      "detail": "shape=(91, 3) dtype=torch.float64 max_abs=1.776e-15 max_rel=5.686e-16 max(abs+rel)=2.220e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "reorder-id-map[1,0,s13]",
+      "ok": true,
+      "detail": "perm=[44, 16, 51, 1, 26, 50, 81, 33, 14, 7, 38, 59, 84, 74, 49, 34, 47, 83, 21, 67, 9, 65, 39, 82, 87, 23, 62, 89, 4, 76, 90, 58, 12, 54, 27, 77, 63, 60, 61, 68, 73, 48, 8, 88, 19, 6, 11, 53, 69, 71, 3, 5, 41, 35, 30, 56, 17, 0, 37, 72, 13, 85, 28, 18, 42, 36, 57, 24, 75, 15, 29, 31, 79, 45, 78, 70, 43, 52, 10, 40, 46, 2, 22, 64, 66, 80, 55, 25, 32, 20, 86] max mapped-vs-original abs diff=0.000e+00"
+    },
+    {
+      "name": "reorder-ref[1,0,s61]",
+      "ok": true,
+      "detail": "shape=(94, 3) dtype=torch.float64 max_abs=3.553e-15 max_rel=2.164e-15 max(abs+rel)=4.145e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "reorder-id-map[1,0,s61]",
+      "ok": true,
+      "detail": "perm=[10, 50, 6, 89, 60, 73, 3, 13, 41, 36, 19, 45, 22, 59, 35, 32, 85, 66, 20, 37, 25, 5, 67, 83, 82, 40, 71, 18, 21, 46, 61, 38, 2, 68, 16, 24, 42, 86, 26, 93, 65, 4, 79, 91, 31, 33, 62, 53, 8, 88, 15, 14, 55, 69, 92, 81, 47, 77, 12, 56, 29, 58, 0, 1, 28, 39, 11, 51, 74, 64, 80, 7, 75, 70, 72, 44, 76, 49, 54, 90, 78, 27, 30, 57, 87, 48, 43, 84, 23, 17, 34, 52, 9, 63] max mapped-vs-original abs diff=0.000e+00"
+    },
+    {
+      "name": "reorder-ref[1,0,s97]",
+      "ok": true,
+      "detail": "shape=(94, 3) dtype=torch.float64 max_abs=1.776e-15 max_rel=3.409e-15 max(abs+rel)=3.618e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "reorder-id-map[1,0,s97]",
+      "ok": true,
+      "detail": "perm=[14, 49, 83, 24, 36, 72, 12, 65, 74, 10, 91, 88, 5, 93, 66, 71, 0, 39, 34, 42, 7, 92, 54, 29, 32, 44, 16, 9, 90, 61, 30, 48, 11, 63, 28, 25, 4, 26, 73, 53, 1, 37, 33, 57, 59, 47, 13, 43, 15, 17, 82, 78, 31, 68, 40, 77, 67, 23, 51, 41, 81, 84, 64, 20, 35, 87, 2, 50, 69, 75, 19, 56, 27, 21, 6, 60, 55, 70, 3, 18, 46, 79, 62, 8, 85, 89, 52, 76, 80, 22, 38, 86, 45, 58] max mapped-vs-original abs diff=0.000e+00"
+    },
+    {
+      "name": "reorder-ref[1,1,s13]",
+      "ok": true,
+      "detail": "shape=(91, 3) dtype=torch.float64 max_abs=3.553e-15 max_rel=1.929e-14 max(abs+rel)=1.983e-14 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "reorder-id-map[1,1,s13]",
+      "ok": true,
+      "detail": "perm=[3, 85, 18, 58, 54, 61, 80, 47, 69, 28, 82, 42, 27, 25, 89, 90, 60, 2, 75, 30, 13, 37, 34, 48, 88, 22, 12, 83, 53, 43, 38, 21, 17, 0, 67, 84, 68, 87, 86, 44, 76, 72, 79, 5, 24, 19, 51, 81, 59, 6, 11, 16, 32, 4, 39, 49, 45, 1, 20, 57, 26, 71, 55, 10, 56, 66, 31, 29, 7, 46, 41, 73, 35, 64, 36, 78, 74, 40, 62, 77, 23, 8, 9, 50, 70, 33, 65, 15, 63, 14, 52] max mapped-vs-original abs diff=0.000e+00"
+    },
+    {
+      "name": "reorder-ref[1,1,s61]",
+      "ok": true,
+      "detail": "shape=(94, 3) dtype=torch.float64 max_abs=3.553e-15 max_rel=1.231e-15 max(abs+rel)=4.148e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "reorder-id-map[1,1,s61]",
+      "ok": true,
+      "detail": "perm=[56, 76, 58, 13, 93, 20, 66, 7, 67, 14, 52, 46, 37, 22, 47, 75, 23, 72, 10, 74, 77, 12, 40, 15, 31, 25, 39, 87, 55, 89, 38, 73, 86, 60, 2, 70, 45, 71, 26, 54, 29, 64, 61, 36, 68, 41, 88, 83, 17, 27, 82, 79, 85, 0, 63, 30, 28, 80, 21, 16, 84, 44, 5, 19, 65, 69, 49, 62, 43, 50, 6, 59, 51, 4, 81, 8, 1, 53, 35, 48, 11, 90, 57, 24, 34, 32, 33, 92, 91, 78, 9, 18, 3, 42] max mapped-vs-original abs diff=0.000e+00"
+    },
+    {
+      "name": "reorder-ref[1,1,s97]",
+      "ok": true,
+      "detail": "shape=(94, 3) dtype=torch.float64 max_abs=5.329e-15 max_rel=3.068e-15 max(abs+rel)=6.395e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "reorder-id-map[1,1,s97]",
+      "ok": true,
+      "detail": "perm=[93, 68, 28, 1, 73, 88, 24, 77, 55, 87, 59, 57, 2, 5, 39, 15, 85, 74, 33, 69, 66, 13, 81, 11, 8, 34, 22, 79, 30, 41, 86, 53, 52, 46, 49, 38, 84, 76, 92, 10, 44, 89, 72, 4, 18, 50, 12, 3, 63, 17, 40, 27, 35, 47, 45, 56, 14, 21, 51, 29, 37, 23, 65, 83, 42, 25, 60, 58, 20, 0, 54, 19, 82, 71, 36, 80, 43, 61, 64, 62, 31, 91, 90, 70, 78, 16, 7, 48, 26, 75, 6, 32, 67, 9] max mapped-vs-original abs diff=0.000e+00"
+    },
+    {
+      "name": "subbatch-rebuild[0,0,s13]",
+      "ok": true,
+      "detail": "shape=(5, 3) dtype=torch.float64 max_abs=8.882e-16 max_rel=3.001e-16 max(abs+rel)=1.184e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "subbatch-rebuild[0,1,s13]",
+      "ok": true,
+      "detail": "shape=(5, 3) dtype=torch.float64 max_abs=3.553e-15 max_rel=1.264e-15 max(abs+rel)=4.451e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "subbatch-rebuild[1,0,s13]",
+      "ok": true,
+      "detail": "shape=(91, 3) dtype=torch.float64 max_abs=1.776e-15 max_rel=5.686e-16 max(abs+rel)=2.220e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "subbatch-rebuild[1,1,s13]",
+      "ok": true,
+      "detail": "shape=(91, 3) dtype=torch.float64 max_abs=3.553e-15 max_rel=1.929e-14 max(abs+rel)=1.983e-14 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "subbatch-rebuild[1,1,s97]",
+      "ok": true,
+      "detail": "shape=(94, 3) dtype=torch.float64 max_abs=5.329e-15 max_rel=3.068e-15 max(abs+rel)=6.395e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "subbatch-shuffled-id-map[1,1,97]",
+      "ok": true,
+      "detail": "shape=(94, 3) dtype=torch.float64 max_abs=5.329e-15 max_rel=3.068e-15 max(abs+rel)=6.395e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "long-row-16511-full",
+      "ok": true,
+      "detail": "shape=(3, 3) dtype=torch.float64 max_abs=4.441e-15 max_rel=9.208e-16 max(abs+rel)=5.362e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "long-row-three-separate-in-order",
+      "ok": true,
+      "detail": "shape=(3, 3) dtype=torch.float64 max_abs=4.441e-15 max_rel=9.208e-16 max(abs+rel)=5.362e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "long-row-separate-reverse-by-id",
+      "ok": true,
+      "detail": "shape=(3, 3) dtype=torch.float64 max_abs=4.441e-15 max_rel=9.208e-16 max(abs+rel)=5.362e-15 allclose(atol=rtol=1e-9)=True"
+    },
+    {
+      "name": "deterministic-bitwise",
+      "ok": true,
+      "detail": "equal=True"
+    },
+    {
+      "name": "memory[grid[0,0,s13]/torch]",
+      "ok": true,
+      "detail": "max self_cpu_memory_usage=296B (limit 32768B, margin 32472B); top=[('aten::to', 296), ('aten::_to_copy', 296), ('aten::empty_strided', 296)]"
+    },
+    {
+      "name": "memory[grid[0,0,s61]/torch]",
+      "ok": true,
+      "detail": "max self_cpu_memory_usage=304B (limit 32768B, margin 32464B); top=[('aten::sub', 304), ('aten::exp', 296), ('aten::to', 296)]"
+    },
+    {
+      "name": "memory[grid[0,0,s97]/torch]",
+      "ok": true,
+      "detail": "max self_cpu_memory_usage=304B (limit 32768B, margin 32464B); top=[('aten::sub', 304), ('aten::exp', 296), ('aten::remainder', 160)]"
+    },
+    {
+      "name": "memory[grid[0,1,s13]/torch]",
+      "ok": true,
+      "detail": "max self_cpu_memory_usage=4088B (limit 32768B, margin 28680B); top=[('aten::exp', 4088), ('aten::exp', 4088), ('aten::remainder', 2056)]"
+    },
+    {
+      "name": "memory[grid[0,1,s61]/torch]",
+      "ok": true,
+      "detail": "max self_cpu_memory_usage=2056B (limit 32768B, margin 30712B); top=[('aten::sum', 2056), ('aten::sum', 2056), ('aten::as_strided', 2056)]"
+    },
+    {
+      "name": "memory[grid[0,1,s97]/torch]",
+      "ok": true,
+      "detail": "max self_cpu_memory_usage=4088B (limit 32768B, margin 28680B); top=[('aten::exp', 4088), ('aten::exp', 4088), ('aten::to', 4088)]"
+    },
+    {
+      "name": "memory[grid[1,0,s13]/torch]",
+      "ok": true,
+      "detail": "max self_cpu_memory_usage=2184B (limit 32768B, margin 30584B); top=[('aten::empty', 2184), ('aten::remainder', 312), ('aten::remainder', 312)]"
+    },
+    {
+      "name": "memory[grid[1,0,s61]/torch]",
+      "ok": true,
+      "detail": "max self_cpu_memory_usage=2256B (limit 32768B, margin 30512B); top=[('aten::empty', 2256), ('aten::remainder', 312), ('aten::remainder', 312)]"
+    },
+    {
+      "name": "memory[grid[1,0,s97]/torch]",
+      "ok": true,
+      "detail": "max self_cpu_memory_usage=2256B (limit 32768B, margin 30512B); top=[('aten::empty', 2256), ('aten::remainder', 312), ('aten::remainder', 312)]"
+    },
+    {
+      "name": "memory[grid[1,1,s13]/torch]",
+      "ok": true,
+      "detail": "max self_cpu_memory_usage=4104B (limit 32768B, margin 28664B); top=[('aten::remainder', 4104), ('aten::remainder', 4104), ('aten::remainder', 4104)]"
+    },
+    {
+      "name": "memory[grid[1,1,s61]/torch]",
+      "ok": true,
+      "detail": "max self_cpu_memory_usage=4104B (limit 32768B, margin 28664B); top=[('aten::remainder', 4104), ('aten::remainder', 4104), ('aten::remainder', 4104)]"
+    },
+    {
+      "name": "memory[grid[1,1,s97]/torch]",
+      "ok": true,
+      "detail": "max self_cpu_memory_usage=4104B (limit 32768B, margin 28664B); top=[('aten::remainder', 4104), ('aten::remainder', 4104), ('aten::remainder', 4104)]"
+    },
+    {
+      "name": "memory[long-row-16511/torch]",
+      "ok": true,
+      "detail": "max self_cpu_memory_usage=4104B (limit 32768B, margin 28664B); top=[('aten::remainder', 4104), ('aten::remainder', 4104), ('aten::remainder', 4104)]"
+    },
+    {
+      "name": "memory[long-row-id7/torch]",
+      "ok": true,
+      "detail": "max self_cpu_memory_usage=4096B (limit 32768B, margin 28672B); top=[('aten::remainder', 4096), ('aten::to', 4088), ('aten::_to_copy', 4088)]"
+    },
+    {
+      "name": "memory[long-row-id12/torch]",
+      "ok": true,
+      "detail": "max self_cpu_memory_usage=4104B (limit 32768B, margin 28664B); top=[('aten::remainder', 4104), ('aten::remainder', 4104), ('aten::remainder', 4104)]"
+    },
+    {
+      "name": "memory[long-row-id17/torch]",
+      "ok": true,
+      "detail": "max self_cpu_memory_usage=4104B (limit 32768B, margin 28664B); top=[('aten::remainder', 4104), ('aten::remainder', 4104), ('aten::remainder', 4104)]"
+    },
+    {
+      "name": "memory[reorder[1,1,97]/torch]",
+      "ok": true,
+      "detail": "max self_cpu_memory_usage=4104B (limit 32768B, margin 28664B); top=[('aten::remainder', 4104), ('aten::remainder', 4104), ('aten::exp', 4088)]"
+    },
+    {
+      "name": "memory[subbatch[1,1,97]/g0/torch]",
+      "ok": true,
+      "detail": "max self_cpu_memory_usage=4104B (limit 32768B, margin 28664B); top=[('aten::remainder', 4104), ('aten::exp', 4088), ('aten::masked_fill', 2304)]"
+    },
+    {
+      "name": "memory[grid[1,1,s97]/autograd]",
+      "ok": true,
+      "detail": "max self_cpu_memory_usage=4104B (limit 32768B, margin 28664B); top=[('aten::remainder', 4104), ('aten::remainder', 4104), ('aten::remainder', 4104)]"
+    },
+    {
+      "name": "memory[long-row-16511/autograd]",
+      "ok": true,
+      "detail": "max self_cpu_memory_usage=4104B (limit 32768B, margin 28664B); top=[('aten::remainder', 4104), ('aten::remainder', 4104), ('aten::remainder', 4104)]"
+    },
+    {
+      "name": "baseline-naive-exceeds-budget[naive-grid[1,1,s97]]",
+      "ok": true,
+      "detail": "fixture.reference max self=513616B (> 32768B); top=[('aten::add', 513616), ('aten::remainder', 513616), ('aten::empty_like', 513616)]"
+    },
+    {
+      "name": "baseline-naive-exceeds-budget[naive-long-row-16511]",
+      "ok": true,
+      "detail": "fixture.reference max self=528352B (> 32768B); top=[('aten::copy_', 528352), ('aten::add', 396264), ('aten::remainder', 396264)]"
+    },
+    {
+      "name": "cpu-only-tensor-ops",
+      "ok": true,
+      "detail": "output devices=cpu,cpu; torch=2.2.2"
+    }
+  ],
+  "numerical": [
+    {
+      "name": "numeric[make(A=0,B=0,seed=13)]",
+      "max_abs": 8.881784197001252e-16,
+      "max_rel": 3.0007787256850855e-16,
+      "max_abs_plus_rel": 1.184238262190264e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "numeric[make(A=0,B=0,seed=61)]",
+      "max_abs": 8.881784197001252e-16,
+      "max_rel": 4.3154946024709666e-16,
+      "max_abs_plus_rel": 1.3197278799472219e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "numeric[make(A=0,B=0,seed=97)]",
+      "max_abs": 8.881784197001252e-16,
+      "max_rel": 4.438837492442448e-16,
+      "max_abs_plus_rel": 1.33206216894437e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "numeric[make(A=0,B=0,seed=7)]",
+      "max_abs": 8.881784197001252e-16,
+      "max_rel": 3.0927441798938755e-16,
+      "max_abs_plus_rel": 1.110863363283056e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "numeric[make(A=0,B=0,seed=42)]",
+      "max_abs": 8.881784197001252e-16,
+      "max_rel": 2.9606885906816107e-16,
+      "max_abs_plus_rel": 1.1842472787682863e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "numeric[make(A=0,B=0,seed=2026)]",
+      "max_abs": 4.440892098500626e-16,
+      "max_rel": 2.2204460492503126e-16,
+      "max_abs_plus_rel": 5.931332121126986e-16,
+      "allclose_1e9": true
+    },
+    {
+      "name": "numeric[make(A=0,B=1,seed=13)]",
+      "max_abs": 3.552713678800501e-15,
+      "max_rel": 1.2640794360609776e-15,
+      "max_abs_plus_rel": 4.45072672942905e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "numeric[make(A=0,B=1,seed=61)]",
+      "max_abs": 2.6645352591003757e-15,
+      "max_rel": 7.242250692292867e-16,
+      "max_abs_plus_rel": 3.1144612832148096e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "numeric[make(A=0,B=1,seed=97)]",
+      "max_abs": 5.329070518200751e-15,
+      "max_rel": 1.55404147505107e-15,
+      "max_abs_plus_rel": 6.395369982740091e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "numeric[make(A=0,B=1,seed=7)]",
+      "max_abs": 1.3322676295501878e-15,
+      "max_rel": 8.690632447750833e-16,
+      "max_abs_plus_rel": 1.9961584268331336e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "numeric[make(A=0,B=1,seed=42)]",
+      "max_abs": 3.552713678800501e-15,
+      "max_rel": 8.9117505586795e-16,
+      "max_abs_plus_rel": 4.14483690635709e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "numeric[make(A=0,B=1,seed=2026)]",
+      "max_abs": 2.6645352591003757e-15,
+      "max_rel": 5.921325216026136e-16,
+      "max_abs_plus_rel": 3.1087592010387478e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "numeric[make(A=1,B=0,seed=13)]",
+      "max_abs": 1.7763568394002505e-15,
+      "max_rel": 5.685787687988484e-16,
+      "max_abs_plus_rel": 2.2204474311523685e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "numeric[make(A=1,B=0,seed=61)]",
+      "max_abs": 3.552713678800501e-15,
+      "max_rel": 2.1640543229580357e-15,
+      "max_abs_plus_rel": 4.1449235304534314e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "numeric[make(A=1,B=0,seed=97)]",
+      "max_abs": 1.7763568394002505e-15,
+      "max_rel": 3.409375526501128e-15,
+      "max_abs_plus_rel": 3.6175423436183444e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "numeric[make(A=1,B=0,seed=7)]",
+      "max_abs": 2.6645352591003757e-15,
+      "max_rel": 4.622393278959482e-16,
+      "max_abs_plus_rel": 3.126774586996324e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "numeric[make(A=1,B=0,seed=42)]",
+      "max_abs": 1.7763568394002505e-15,
+      "max_rel": 1.7303269623748492e-15,
+      "max_abs_plus_rel": 2.3409496259186853e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "numeric[make(A=1,B=0,seed=2026)]",
+      "max_abs": 1.7763568394002505e-15,
+      "max_rel": 4.4397495470152574e-16,
+      "max_abs_plus_rel": 2.0940612077865243e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "numeric[make(A=1,B=1,seed=13)]",
+      "max_abs": 3.552713678800501e-15,
+      "max_rel": 1.928706755359773e-14,
+      "max_abs_plus_rel": 1.9828301278102495e-14,
+      "allclose_1e9": true
+    },
+    {
+      "name": "numeric[make(A=1,B=1,seed=61)]",
+      "max_abs": 3.552713678800501e-15,
+      "max_rel": 1.2310331550740707e-15,
+      "max_abs_plus_rel": 4.1481536462882275e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "numeric[make(A=1,B=1,seed=97)]",
+      "max_abs": 5.329070518200751e-15,
+      "max_rel": 3.067954379116491e-15,
+      "max_abs_plus_rel": 6.395369982740091e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "numeric[make(A=1,B=1,seed=7)]",
+      "max_abs": 4.884981308350689e-15,
+      "max_rel": 9.28861887380882e-15,
+      "max_abs_plus_rel": 9.802097022697954e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "numeric[make(A=1,B=1,seed=42)]",
+      "max_abs": 4.440892098500626e-15,
+      "max_rel": 2.2789554644682855e-15,
+      "max_abs_plus_rel": 5.3456217795197896e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "numeric[make(A=1,B=1,seed=2026)]",
+      "max_abs": 4.440892098500626e-15,
+      "max_rel": 1.0195947060691925e-15,
+      "max_abs_plus_rel": 5.351301802437303e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "sandwiched-ID11-vs-reference",
+      "max_abs": 8.881784197001252e-16,
+      "max_rel": 5.719441109936749e-16,
+      "max_abs_plus_rel": 1.4601225306938e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "edge-n1-mod7-full-mask",
+      "max_abs": 0.0,
+      "max_rel": 0.0,
+      "max_abs_plus_rel": 0.0,
+      "allclose_1e9": true
+    },
+    {
+      "name": "reorder-ref[0,0,s13]",
+      "max_abs": 8.881784197001252e-16,
+      "max_rel": 3.0007787256850855e-16,
+      "max_abs_plus_rel": 1.184238262190264e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "reorder-ref[0,0,s61]",
+      "max_abs": 8.881784197001252e-16,
+      "max_rel": 4.3154946024709666e-16,
+      "max_abs_plus_rel": 1.3197278799472219e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "reorder-ref[0,0,s97]",
+      "max_abs": 8.881784197001252e-16,
+      "max_rel": 4.438837492442448e-16,
+      "max_abs_plus_rel": 1.33206216894437e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "reorder-ref[0,1,s13]",
+      "max_abs": 3.552713678800501e-15,
+      "max_rel": 1.2640794360609776e-15,
+      "max_abs_plus_rel": 4.45072672942905e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "reorder-ref[0,1,s61]",
+      "max_abs": 2.6645352591003757e-15,
+      "max_rel": 7.242250692292867e-16,
+      "max_abs_plus_rel": 3.1144612832148096e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "reorder-ref[0,1,s97]",
+      "max_abs": 5.329070518200751e-15,
+      "max_rel": 1.55404147505107e-15,
+      "max_abs_plus_rel": 6.395369982740091e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "reorder-ref[1,0,s13]",
+      "max_abs": 1.7763568394002505e-15,
+      "max_rel": 5.685787687988484e-16,
+      "max_abs_plus_rel": 2.2204474311523685e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "reorder-ref[1,0,s61]",
+      "max_abs": 3.552713678800501e-15,
+      "max_rel": 2.1640543229580357e-15,
+      "max_abs_plus_rel": 4.1449235304534314e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "reorder-ref[1,0,s97]",
+      "max_abs": 1.7763568394002505e-15,
+      "max_rel": 3.409375526501128e-15,
+      "max_abs_plus_rel": 3.6175423436183444e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "reorder-ref[1,1,s13]",
+      "max_abs": 3.552713678800501e-15,
+      "max_rel": 1.928706755359773e-14,
+      "max_abs_plus_rel": 1.9828301278102495e-14,
+      "allclose_1e9": true
+    },
+    {
+      "name": "reorder-ref[1,1,s61]",
+      "max_abs": 3.552713678800501e-15,
+      "max_rel": 1.2310331550740707e-15,
+      "max_abs_plus_rel": 4.1481536462882275e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "reorder-ref[1,1,s97]",
+      "max_abs": 5.329070518200751e-15,
+      "max_rel": 3.067954379116491e-15,
+      "max_abs_plus_rel": 6.395369982740091e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "subbatch-rebuild[0,0,s13]",
+      "max_abs": 8.881784197001252e-16,
+      "max_rel": 3.0007787256850855e-16,
+      "max_abs_plus_rel": 1.184238262190264e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "subbatch-rebuild[0,1,s13]",
+      "max_abs": 3.552713678800501e-15,
+      "max_rel": 1.2640794360609776e-15,
+      "max_abs_plus_rel": 4.45072672942905e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "subbatch-rebuild[1,0,s13]",
+      "max_abs": 1.7763568394002505e-15,
+      "max_rel": 5.685787687988484e-16,
+      "max_abs_plus_rel": 2.2204474311523685e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "subbatch-rebuild[1,1,s13]",
+      "max_abs": 3.552713678800501e-15,
+      "max_rel": 1.928706755359773e-14,
+      "max_abs_plus_rel": 1.9828301278102495e-14,
+      "allclose_1e9": true
+    },
+    {
+      "name": "subbatch-rebuild[1,1,s97]",
+      "max_abs": 5.329070518200751e-15,
+      "max_rel": 3.067954379116491e-15,
+      "max_abs_plus_rel": 6.395369982740091e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "subbatch-shuffled-id-map[1,1,97]",
+      "max_abs": 5.329070518200751e-15,
+      "max_rel": 3.067954379116491e-15,
+      "max_abs_plus_rel": 6.395369982740091e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "long-row-16511-full",
+      "max_abs": 4.440892098500626e-15,
+      "max_rel": 9.20831922534347e-16,
+      "max_abs_plus_rel": 5.361724021034974e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "long-row-three-separate-in-order",
+      "max_abs": 4.440892098500626e-15,
+      "max_rel": 9.20831922534347e-16,
+      "max_abs_plus_rel": 5.361724021034974e-15,
+      "allclose_1e9": true
+    },
+    {
+      "name": "long-row-separate-reverse-by-id",
+      "max_abs": 4.440892098500626e-15,
+      "max_rel": 9.20831922534347e-16,
+      "max_abs_plus_rel": 5.361724021034974e-15,
+      "allclose_1e9": true
+    }
+  ],
+  "memory": [
+    {
+      "case": "grid[0,0,s13]",
+      "api": "torch",
+      "max_self_cpu_memory_usage": 296,
+      "limit": 32768,
+      "pass": true,
+      "top": [
+        {
+          "name": "aten::to",
+          "self_cpu_memory_usage": 296,
+          "cpu_memory_usage": 296
+        },
+        {
+          "name": "aten::_to_copy",
+          "self_cpu_memory_usage": 296,
+          "cpu_memory_usage": 296
+        },
+        {
+          "name": "aten::empty_strided",
+          "self_cpu_memory_usage": 296,
+          "cpu_memory_usage": 296
+        },
+        {
+          "name": "aten::to",
+          "self_cpu_memory_usage": 296,
+          "cpu_memory_usage": 296
+        },
+        {
+          "name": "aten::_to_copy",
+          "self_cpu_memory_usage": 296,
+          "cpu_memory_usage": 296
+        },
+        {
+          "name": "aten::empty_strided",
+          "self_cpu_memory_usage": 296,
+          "cpu_memory_usage": 296
+        },
+        {
+          "name": "aten::sub",
+          "self_cpu_memory_usage": 296,
+          "cpu_memory_usage": 296
+        },
+        {
+          "name": "aten::exp",
+          "self_cpu_memory_usage": 296,
+          "cpu_memory_usage": 296
+        }
+      ]
+    },
+    {
+      "case": "grid[0,0,s61]",
+      "api": "torch",
+      "max_self_cpu_memory_usage": 304,
+      "limit": 32768,
+      "pass": true,
+      "top": [
+        {
+          "name": "aten::sub",
+          "self_cpu_memory_usage": 304,
+          "cpu_memory_usage": 304
+        },
+        {
+          "name": "aten::exp",
+          "self_cpu_memory_usage": 296,
+          "cpu_memory_usage": 296
+        },
+        {
+          "name": "aten::to",
+          "self_cpu_memory_usage": 296,
+          "cpu_memory_usage": 296
+        },
+        {
+          "name": "aten::_to_copy",
+          "self_cpu_memory_usage": 296,
+          "cpu_memory_usage": 296
+        },
+        {
+          "name": "aten::empty_strided",
+          "self_cpu_memory_usage": 296,
+          "cpu_memory_usage": 296
+        },
+        {
+          "name": "aten::to",
+          "self_cpu_memory_usage": 296,
+          "cpu_memory_usage": 296
+        },
+        {
+          "name": "aten::_to_copy",
+          "self_cpu_memory_usage": 296,
+          "cpu_memory_usage": 296
+        },
+        {
+          "name": "aten::empty_strided",
+          "self_cpu_memory_usage": 296,
+          "cpu_memory_usage": 296
+        }
+      ]
+    },
+    {
+      "case": "grid[0,0,s97]",
+      "api": "torch",
+      "max_self_cpu_memory_usage": 304,
+      "limit": 32768,
+      "pass": true,
+      "top": [
+        {
+          "name": "aten::sub",
+          "self_cpu_memory_usage": 304,
+          "cpu_memory_usage": 304
+        },
+        {
+          "name": "aten::exp",
+          "self_cpu_memory_usage": 296,
+          "cpu_memory_usage": 296
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 160,
+          "cpu_memory_usage": 160
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 160,
+          "cpu_memory_usage": 160
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 160,
+          "cpu_memory_usage": 160
+        },
+        {
+          "name": "aten::sum",
+          "self_cpu_memory_usage": 160,
+          "cpu_memory_usage": 160
+        },
+        {
+          "name": "aten::sum",
+          "self_cpu_memory_usage": 160,
+          "cpu_memory_usage": 160
+        },
+        {
+          "name": "aten::as_strided",
+          "self_cpu_memory_usage": 160,
+          "cpu_memory_usage": 160
+        }
+      ]
+    },
+    {
+      "case": "grid[0,1,s13]",
+      "api": "torch",
+      "max_self_cpu_memory_usage": 4088,
+      "limit": 32768,
+      "pass": true,
+      "top": [
+        {
+          "name": "aten::exp",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        },
+        {
+          "name": "aten::exp",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 2056,
+          "cpu_memory_usage": 2056
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 2056,
+          "cpu_memory_usage": 2056
+        },
+        {
+          "name": "aten::sum",
+          "self_cpu_memory_usage": 2056,
+          "cpu_memory_usage": 2056
+        },
+        {
+          "name": "aten::sum",
+          "self_cpu_memory_usage": 2056,
+          "cpu_memory_usage": 2056
+        },
+        {
+          "name": "aten::as_strided",
+          "self_cpu_memory_usage": 2056,
+          "cpu_memory_usage": 2056
+        },
+        {
+          "name": "aten::mul",
+          "self_cpu_memory_usage": 2056,
+          "cpu_memory_usage": 2056
+        }
+      ]
+    },
+    {
+      "case": "grid[0,1,s61]",
+      "api": "torch",
+      "max_self_cpu_memory_usage": 2056,
+      "limit": 32768,
+      "pass": true,
+      "top": [
+        {
+          "name": "aten::sum",
+          "self_cpu_memory_usage": 2056,
+          "cpu_memory_usage": 2056
+        },
+        {
+          "name": "aten::sum",
+          "self_cpu_memory_usage": 2056,
+          "cpu_memory_usage": 2056
+        },
+        {
+          "name": "aten::as_strided",
+          "self_cpu_memory_usage": 2056,
+          "cpu_memory_usage": 2056
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 2056,
+          "cpu_memory_usage": 2056
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 2056,
+          "cpu_memory_usage": 2056
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 2056,
+          "cpu_memory_usage": 2056
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 2056,
+          "cpu_memory_usage": 2056
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 2056,
+          "cpu_memory_usage": 2056
+        }
+      ]
+    },
+    {
+      "case": "grid[0,1,s97]",
+      "api": "torch",
+      "max_self_cpu_memory_usage": 4088,
+      "limit": 32768,
+      "pass": true,
+      "top": [
+        {
+          "name": "aten::exp",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        },
+        {
+          "name": "aten::exp",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        },
+        {
+          "name": "aten::to",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        },
+        {
+          "name": "aten::_to_copy",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        },
+        {
+          "name": "aten::empty_strided",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 2744,
+          "cpu_memory_usage": 2744
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 2744,
+          "cpu_memory_usage": 2744
+        },
+        {
+          "name": "aten::sum",
+          "self_cpu_memory_usage": 2056,
+          "cpu_memory_usage": 2056
+        }
+      ]
+    },
+    {
+      "case": "grid[1,0,s13]",
+      "api": "torch",
+      "max_self_cpu_memory_usage": 2184,
+      "limit": 32768,
+      "pass": true,
+      "top": [
+        {
+          "name": "aten::empty",
+          "self_cpu_memory_usage": 2184,
+          "cpu_memory_usage": 2184
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 312,
+          "cpu_memory_usage": 312
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 312,
+          "cpu_memory_usage": 312
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 312,
+          "cpu_memory_usage": 312
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 312,
+          "cpu_memory_usage": 312
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 312,
+          "cpu_memory_usage": 312
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 312,
+          "cpu_memory_usage": 312
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 312,
+          "cpu_memory_usage": 312
+        }
+      ]
+    },
+    {
+      "case": "grid[1,0,s61]",
+      "api": "torch",
+      "max_self_cpu_memory_usage": 2256,
+      "limit": 32768,
+      "pass": true,
+      "top": [
+        {
+          "name": "aten::empty",
+          "self_cpu_memory_usage": 2256,
+          "cpu_memory_usage": 2256
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 312,
+          "cpu_memory_usage": 312
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 312,
+          "cpu_memory_usage": 312
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 312,
+          "cpu_memory_usage": 312
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 312,
+          "cpu_memory_usage": 312
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 312,
+          "cpu_memory_usage": 312
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 312,
+          "cpu_memory_usage": 312
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 312,
+          "cpu_memory_usage": 312
+        }
+      ]
+    },
+    {
+      "case": "grid[1,0,s97]",
+      "api": "torch",
+      "max_self_cpu_memory_usage": 2256,
+      "limit": 32768,
+      "pass": true,
+      "top": [
+        {
+          "name": "aten::empty",
+          "self_cpu_memory_usage": 2256,
+          "cpu_memory_usage": 2256
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 312,
+          "cpu_memory_usage": 312
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 312,
+          "cpu_memory_usage": 312
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 312,
+          "cpu_memory_usage": 312
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 312,
+          "cpu_memory_usage": 312
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 312,
+          "cpu_memory_usage": 312
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 312,
+          "cpu_memory_usage": 312
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 312,
+          "cpu_memory_usage": 312
+        }
+      ]
+    },
+    {
+      "case": "grid[1,1,s13]",
+      "api": "torch",
+      "max_self_cpu_memory_usage": 4104,
+      "limit": 32768,
+      "pass": true,
+      "top": [
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        }
+      ]
+    },
+    {
+      "case": "grid[1,1,s61]",
+      "api": "torch",
+      "max_self_cpu_memory_usage": 4104,
+      "limit": 32768,
+      "pass": true,
+      "top": [
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        }
+      ]
+    },
+    {
+      "case": "grid[1,1,s97]",
+      "api": "torch",
+      "max_self_cpu_memory_usage": 4104,
+      "limit": 32768,
+      "pass": true,
+      "top": [
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        }
+      ]
+    },
+    {
+      "case": "long-row-16511",
+      "api": "torch",
+      "max_self_cpu_memory_usage": 4104,
+      "limit": 32768,
+      "pass": true,
+      "top": [
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        }
+      ]
+    },
+    {
+      "case": "long-row-id7",
+      "api": "torch",
+      "max_self_cpu_memory_usage": 4096,
+      "limit": 32768,
+      "pass": true,
+      "top": [
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4096,
+          "cpu_memory_usage": 4096
+        },
+        {
+          "name": "aten::to",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        },
+        {
+          "name": "aten::_to_copy",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        },
+        {
+          "name": "aten::empty_strided",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        },
+        {
+          "name": "aten::to",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        },
+        {
+          "name": "aten::_to_copy",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        },
+        {
+          "name": "aten::empty_strided",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        },
+        {
+          "name": "aten::to",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        }
+      ]
+    },
+    {
+      "case": "long-row-id12",
+      "api": "torch",
+      "max_self_cpu_memory_usage": 4104,
+      "limit": 32768,
+      "pass": true,
+      "top": [
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::to",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        },
+        {
+          "name": "aten::_to_copy",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        }
+      ]
+    },
+    {
+      "case": "long-row-id17",
+      "api": "torch",
+      "max_self_cpu_memory_usage": 4104,
+      "limit": 32768,
+      "pass": true,
+      "top": [
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::to",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        },
+        {
+          "name": "aten::_to_copy",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        }
+      ]
+    },
+    {
+      "case": "reorder[1,1,97]",
+      "api": "torch",
+      "max_self_cpu_memory_usage": 4104,
+      "limit": 32768,
+      "pass": true,
+      "top": [
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::exp",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        },
+        {
+          "name": "aten::exp",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        },
+        {
+          "name": "aten::to",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        },
+        {
+          "name": "aten::_to_copy",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        },
+        {
+          "name": "aten::empty_strided",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        },
+        {
+          "name": "aten::sub",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        }
+      ]
+    },
+    {
+      "case": "subbatch[1,1,97]/g0",
+      "api": "torch",
+      "max_self_cpu_memory_usage": 4104,
+      "limit": 32768,
+      "pass": true,
+      "top": [
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104,
+          "cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::exp",
+          "self_cpu_memory_usage": 4088,
+          "cpu_memory_usage": 4088
+        },
+        {
+          "name": "aten::masked_fill",
+          "self_cpu_memory_usage": 2304,
+          "cpu_memory_usage": 2304
+        },
+        {
+          "name": "aten::mul",
+          "self_cpu_memory_usage": 2056,
+          "cpu_memory_usage": 2056
+        },
+        {
+          "name": "aten::sum",
+          "self_cpu_memory_usage": 2056,
+          "cpu_memory_usage": 2056
+        },
+        {
+          "name": "aten::sum",
+          "self_cpu_memory_usage": 2056,
+          "cpu_memory_usage": 2056
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 2056,
+          "cpu_memory_usage": 2056
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 2056,
+          "cpu_memory_usage": 2056
+        }
+      ]
+    },
+    {
+      "case": "grid[1,1,s97]",
+      "api": "autograd",
+      "max_self_cpu_memory_usage": 4104,
+      "limit": 32768,
+      "pass": true,
+      "top": [
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        }
+      ]
+    },
+    {
+      "case": "long-row-16511",
+      "api": "autograd",
+      "max_self_cpu_memory_usage": 4104,
+      "limit": 32768,
+      "pass": true,
+      "top": [
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        },
+        {
+          "name": "aten::remainder",
+          "self_cpu_memory_usage": 4104
+        }
+      ]
+    }
+  ],
+  "baseline_memory": [
+    {
+      "case": "naive-grid[1,1,s97]",
+      "max_self_cpu_memory_usage": 513616,
+      "top": [
+        [
+          "aten::add",
+          513616
+        ],
+        [
+          "aten::remainder",
+          513616
+        ],
+        [
+          "aten::empty_like",
+          513616
+        ]
+      ]
+    },
+    {
+      "case": "naive-long-row-16511",
+      "max_self_cpu_memory_usage": 528352,
+      "top": [
+        [
+          "aten::copy_",
+          528352
+        ],
+        [
+          "aten::add",
+          396264
+        ],
+        [
+          "aten::remainder",
+          396264
+        ]
+      ]
+    }
+  ],
+  "failures": [],
+  "finished_at": "2026-12-11T00:30:08",
+  "elapsed_seconds": 3.36,
+  "total_checks": 205,
+  "passed_checks": 205,
+  "failed_checks": 0,
+  "overall_pass": true
+}

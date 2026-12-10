@@ -1,0 +1,240 @@
+==============================================================================
+AI-003 本地验收 run_tests.py
+python=/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro231-290-20261211/runtime/bin/python (3.11.16) torch=2.2.2 threads=1 platform=macOS-26.6.2-arm64-arm-64bit
+tolerance=atol+rtol 1e-09; mem limit=32768B; chunk=256 cols
+==============================================================================
+
+-- 1. 随题样例（question.json 前四项）--
+[PASS] public-sample-first4 -- rows=5 (published total=5); max diff vs published literals=8.882e-16
+  row0: [0.0, 0.0, 0.0]
+  row1: [-1.0000881972391615, 0.0003613069378309385, 1.0]
+  row2: [-2.999996258289264, 2.9999961232100163, 1.0]
+  row3: [-2.8018094319961855, 0.7033372315909684, 1.0]
+  row4: [1.9999915444999936, 2.9999981487267746, 1.0]
+
+-- 2. make(A,B,seed) 四组合 × 种子 13/61/97 (+冗余) 数值对照 --
+[PASS] numeric[make(A=0,B=0,seed=13)] -- shape=(5, 3) dtype=torch.float64 max_abs=8.882e-16 max_rel=3.001e-16 max(abs+rel)=1.184e-15 allclose(atol=rtol=1e-9)=True
+[PASS] numeric[make(A=0,B=0,seed=61)] -- shape=(5, 3) dtype=torch.float64 max_abs=8.882e-16 max_rel=4.315e-16 max(abs+rel)=1.320e-15 allclose(atol=rtol=1e-9)=True
+[PASS] numeric[make(A=0,B=0,seed=97)] -- shape=(5, 3) dtype=torch.float64 max_abs=8.882e-16 max_rel=4.439e-16 max(abs+rel)=1.332e-15 allclose(atol=rtol=1e-9)=True
+[PASS] numeric[make(A=0,B=0,seed=7)] -- shape=(5, 3) dtype=torch.float64 max_abs=8.882e-16 max_rel=3.093e-16 max(abs+rel)=1.111e-15 allclose(atol=rtol=1e-9)=True
+[PASS] numeric[make(A=0,B=0,seed=42)] -- shape=(5, 3) dtype=torch.float64 max_abs=8.882e-16 max_rel=2.961e-16 max(abs+rel)=1.184e-15 allclose(atol=rtol=1e-9)=True
+[PASS] numeric[make(A=0,B=0,seed=2026)] -- shape=(5, 3) dtype=torch.float64 max_abs=4.441e-16 max_rel=2.220e-16 max(abs+rel)=5.931e-16 allclose(atol=rtol=1e-9)=True
+[PASS] numeric[make(A=0,B=1,seed=13)] -- shape=(5, 3) dtype=torch.float64 max_abs=3.553e-15 max_rel=1.264e-15 max(abs+rel)=4.451e-15 allclose(atol=rtol=1e-9)=True
+[PASS] numeric[make(A=0,B=1,seed=61)] -- shape=(5, 3) dtype=torch.float64 max_abs=2.665e-15 max_rel=7.242e-16 max(abs+rel)=3.114e-15 allclose(atol=rtol=1e-9)=True
+[PASS] numeric[make(A=0,B=1,seed=97)] -- shape=(5, 3) dtype=torch.float64 max_abs=5.329e-15 max_rel=1.554e-15 max(abs+rel)=6.395e-15 allclose(atol=rtol=1e-9)=True
+[PASS] numeric[make(A=0,B=1,seed=7)] -- shape=(5, 3) dtype=torch.float64 max_abs=1.332e-15 max_rel=8.691e-16 max(abs+rel)=1.996e-15 allclose(atol=rtol=1e-9)=True
+[PASS] numeric[make(A=0,B=1,seed=42)] -- shape=(5, 3) dtype=torch.float64 max_abs=3.553e-15 max_rel=8.912e-16 max(abs+rel)=4.145e-15 allclose(atol=rtol=1e-9)=True
+[PASS] numeric[make(A=0,B=1,seed=2026)] -- shape=(5, 3) dtype=torch.float64 max_abs=2.665e-15 max_rel=5.921e-16 max(abs+rel)=3.109e-15 allclose(atol=rtol=1e-9)=True
+[PASS] numeric[make(A=1,B=0,seed=13)] -- shape=(91, 3) dtype=torch.float64 max_abs=1.776e-15 max_rel=5.686e-16 max(abs+rel)=2.220e-15 allclose(atol=rtol=1e-9)=True
+[PASS] numeric[make(A=1,B=0,seed=61)] -- shape=(94, 3) dtype=torch.float64 max_abs=3.553e-15 max_rel=2.164e-15 max(abs+rel)=4.145e-15 allclose(atol=rtol=1e-9)=True
+[PASS] numeric[make(A=1,B=0,seed=97)] -- shape=(94, 3) dtype=torch.float64 max_abs=1.776e-15 max_rel=3.409e-15 max(abs+rel)=3.618e-15 allclose(atol=rtol=1e-9)=True
+[PASS] numeric[make(A=1,B=0,seed=7)] -- shape=(94, 3) dtype=torch.float64 max_abs=2.665e-15 max_rel=4.622e-16 max(abs+rel)=3.127e-15 allclose(atol=rtol=1e-9)=True
+[PASS] numeric[make(A=1,B=0,seed=42)] -- shape=(93, 3) dtype=torch.float64 max_abs=1.776e-15 max_rel=1.730e-15 max(abs+rel)=2.341e-15 allclose(atol=rtol=1e-9)=True
+[PASS] numeric[make(A=1,B=0,seed=2026)] -- shape=(88, 3) dtype=torch.float64 max_abs=1.776e-15 max_rel=4.440e-16 max(abs+rel)=2.094e-15 allclose(atol=rtol=1e-9)=True
+[PASS] numeric[make(A=1,B=1,seed=13)] -- shape=(91, 3) dtype=torch.float64 max_abs=3.553e-15 max_rel=1.929e-14 max(abs+rel)=1.983e-14 allclose(atol=rtol=1e-9)=True
+[PASS] numeric[make(A=1,B=1,seed=61)] -- shape=(94, 3) dtype=torch.float64 max_abs=3.553e-15 max_rel=1.231e-15 max(abs+rel)=4.148e-15 allclose(atol=rtol=1e-9)=True
+[PASS] numeric[make(A=1,B=1,seed=97)] -- shape=(94, 3) dtype=torch.float64 max_abs=5.329e-15 max_rel=3.068e-15 max(abs+rel)=6.395e-15 allclose(atol=rtol=1e-9)=True
+[PASS] numeric[make(A=1,B=1,seed=7)] -- shape=(94, 3) dtype=torch.float64 max_abs=4.885e-15 max_rel=9.289e-15 max(abs+rel)=9.802e-15 allclose(atol=rtol=1e-9)=True
+[PASS] numeric[make(A=1,B=1,seed=42)] -- shape=(93, 3) dtype=torch.float64 max_abs=4.441e-15 max_rel=2.279e-15 max(abs+rel)=5.346e-15 allclose(atol=rtol=1e-9)=True
+[PASS] numeric[make(A=1,B=1,seed=2026)] -- shape=(88, 3) dtype=torch.float64 max_abs=4.441e-15 max_rel=1.020e-15 max(abs+rel)=5.351e-15 allclose(atol=rtol=1e-9)=True
+
+-- 3. 全遮挡行 / 邻行 / 边界掩码 --
+[PASS] masked-zero[0,0,s13,z=0] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[0,0,s61,z=0] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[0,0,s97,z=0] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[0,0,s7,z=0] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[0,0,s42,z=0] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[0,0,s2026,z=0] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[0,1,s13,z=0] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[0,1,s61,z=0] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[0,1,s97,z=0] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[0,1,s7,z=0] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[0,1,s42,z=0] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[0,1,s2026,z=0] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s13,z=0] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s13,z=11] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s13,z=22] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s13,z=33] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s13,z=44] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s13,z=55] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s13,z=66] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s13,z=77] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s13,z=88] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s61,z=0] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s61,z=11] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s61,z=22] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s61,z=33] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s61,z=44] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s61,z=55] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s61,z=66] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s61,z=77] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s61,z=88] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s97,z=0] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s97,z=11] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s97,z=22] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s97,z=33] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s97,z=44] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s97,z=55] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s97,z=66] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s97,z=77] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s97,z=88] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s7,z=0] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s7,z=11] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s7,z=22] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s7,z=33] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s7,z=44] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s7,z=55] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s7,z=66] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s7,z=77] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s7,z=88] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s42,z=0] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s42,z=11] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s42,z=22] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s42,z=33] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s42,z=44] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s42,z=55] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s42,z=66] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s42,z=77] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s42,z=88] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s2026,z=0] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s2026,z=11] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s2026,z=22] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s2026,z=33] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s2026,z=44] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s2026,z=55] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s2026,z=66] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,0,s2026,z=77] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s13,z=0] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s13,z=11] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s13,z=22] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s13,z=33] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s13,z=44] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s13,z=55] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s13,z=66] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s13,z=77] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s13,z=88] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s61,z=0] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s61,z=11] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s61,z=22] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s61,z=33] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s61,z=44] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s61,z=55] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s61,z=66] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s61,z=77] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s61,z=88] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s97,z=0] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s97,z=11] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s97,z=22] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s97,z=33] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s97,z=44] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s97,z=55] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s97,z=66] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s97,z=77] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s97,z=88] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s7,z=0] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s7,z=11] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s7,z=22] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s7,z=33] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s7,z=44] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s7,z=55] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s7,z=66] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s7,z=77] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s7,z=88] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s42,z=0] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s42,z=11] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s42,z=22] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s42,z=33] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s42,z=44] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s42,z=55] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s42,z=66] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s42,z=77] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s42,z=88] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s2026,z=0] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s2026,z=11] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s2026,z=22] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s2026,z=33] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s2026,z=44] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s2026,z=55] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s2026,z=66] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-zero[1,1,s2026,z=77] -- out=[0.0, 0.0, 0.0]
+[PASS] masked-row-count -- 共核对 118 个 z%11==0 的全遮挡行（期望 ≥12）
+[PASS] sandwiched-ID11-vs-reference -- shape=(3, 3) dtype=torch.float64 max_abs=8.882e-16 max_rel=5.719e-16 max(abs+rel)=1.460e-15 allclose(atol=rtol=1e-9)=True
+[PASS] sandwiched-middle-exact-zero -- id10=[-5.938695200928749, 2.9795650677252663, 1.0] id11=[0.0, 0.0, 0.0] id12=[1.552911206930754, 1.269886503967166, 1.0]
+[PASS] edge-n1-mod7-full-mask -- shape=(3, 3) dtype=torch.float64 max_abs=0.000e+00 max_rel=0.000e+00 max(abs+rel)=0.000e+00 allclose(atol=rtol=1e-9)=True
+[PASS] edge-n1-expected-readings -- got=[[0.0, 0.0, 0.0], [-6.0, 0.0, 1.0], [0.0, 0.0, 0.0]] ref=[[0.0, 0.0, 0.0], [-6.0, 0.0, 1.0], [0.0, 0.0, 0.0]]
+
+-- 4. 批内行顺序变化不改变原 ID 结果 --
+[PASS] reorder-ref[0,0,s13] -- shape=(5, 3) dtype=torch.float64 max_abs=8.882e-16 max_rel=3.001e-16 max(abs+rel)=1.184e-15 allclose(atol=rtol=1e-9)=True
+[PASS] reorder-id-map[0,0,s13] -- perm=[1, 0, 2, 3, 4] max mapped-vs-original abs diff=0.000e+00
+[PASS] reorder-ref[0,0,s61] -- shape=(5, 3) dtype=torch.float64 max_abs=8.882e-16 max_rel=4.315e-16 max(abs+rel)=1.320e-15 allclose(atol=rtol=1e-9)=True
+[PASS] reorder-id-map[0,0,s61] -- perm=[3, 2, 0, 1, 4] max mapped-vs-original abs diff=0.000e+00
+[PASS] reorder-ref[0,0,s97] -- shape=(5, 3) dtype=torch.float64 max_abs=8.882e-16 max_rel=4.439e-16 max(abs+rel)=1.332e-15 allclose(atol=rtol=1e-9)=True
+[PASS] reorder-id-map[0,0,s97] -- perm=[3, 0, 1, 4, 2] max mapped-vs-original abs diff=0.000e+00
+[PASS] reorder-ref[0,1,s13] -- shape=(5, 3) dtype=torch.float64 max_abs=3.553e-15 max_rel=1.264e-15 max(abs+rel)=4.451e-15 allclose(atol=rtol=1e-9)=True
+[PASS] reorder-id-map[0,1,s13] -- perm=[2, 4, 3, 0, 1] max mapped-vs-original abs diff=0.000e+00
+[PASS] reorder-ref[0,1,s61] -- shape=(5, 3) dtype=torch.float64 max_abs=2.665e-15 max_rel=7.242e-16 max(abs+rel)=3.114e-15 allclose(atol=rtol=1e-9)=True
+[PASS] reorder-id-map[0,1,s61] -- perm=[4, 2, 1, 3, 0] max mapped-vs-original abs diff=0.000e+00
+[PASS] reorder-ref[0,1,s97] -- shape=(5, 3) dtype=torch.float64 max_abs=5.329e-15 max_rel=1.554e-15 max(abs+rel)=6.395e-15 allclose(atol=rtol=1e-9)=True
+[PASS] reorder-id-map[0,1,s97] -- perm=[1, 3, 2, 0, 4] max mapped-vs-original abs diff=0.000e+00
+[PASS] reorder-ref[1,0,s13] -- shape=(91, 3) dtype=torch.float64 max_abs=1.776e-15 max_rel=5.686e-16 max(abs+rel)=2.220e-15 allclose(atol=rtol=1e-9)=True
+[PASS] reorder-id-map[1,0,s13] -- perm=[44, 16, 51, 1, 26, 50, 81, 33, 14, 7, 38, 59, 84, 74, 49, 34, 47, 83, 21, 67, 9, 65, 39, 82, 87, 23, 62, 89, 4, 76, 90, 58, 12, 54, 27, 77, 63, 60, 61, 68, 73, 48, 8, 88, 19, 6, 11, 53, 69, 71, 3, 5, 41, 35, 30, 56, 17, 0, 37, 72, 13, 85, 28, 18, 42, 36, 57, 24, 75, 15, 29, 31, 79, 45, 78, 70, 43, 52, 10, 40, 46, 2, 22, 64, 66, 80, 55, 25, 32, 20, 86] max mapped-vs-original abs diff=0.000e+00
+[PASS] reorder-ref[1,0,s61] -- shape=(94, 3) dtype=torch.float64 max_abs=3.553e-15 max_rel=2.164e-15 max(abs+rel)=4.145e-15 allclose(atol=rtol=1e-9)=True
+[PASS] reorder-id-map[1,0,s61] -- perm=[10, 50, 6, 89, 60, 73, 3, 13, 41, 36, 19, 45, 22, 59, 35, 32, 85, 66, 20, 37, 25, 5, 67, 83, 82, 40, 71, 18, 21, 46, 61, 38, 2, 68, 16, 24, 42, 86, 26, 93, 65, 4, 79, 91, 31, 33, 62, 53, 8, 88, 15, 14, 55, 69, 92, 81, 47, 77, 12, 56, 29, 58, 0, 1, 28, 39, 11, 51, 74, 64, 80, 7, 75, 70, 72, 44, 76, 49, 54, 90, 78, 27, 30, 57, 87, 48, 43, 84, 23, 17, 34, 52, 9, 63] max mapped-vs-original abs diff=0.000e+00
+[PASS] reorder-ref[1,0,s97] -- shape=(94, 3) dtype=torch.float64 max_abs=1.776e-15 max_rel=3.409e-15 max(abs+rel)=3.618e-15 allclose(atol=rtol=1e-9)=True
+[PASS] reorder-id-map[1,0,s97] -- perm=[14, 49, 83, 24, 36, 72, 12, 65, 74, 10, 91, 88, 5, 93, 66, 71, 0, 39, 34, 42, 7, 92, 54, 29, 32, 44, 16, 9, 90, 61, 30, 48, 11, 63, 28, 25, 4, 26, 73, 53, 1, 37, 33, 57, 59, 47, 13, 43, 15, 17, 82, 78, 31, 68, 40, 77, 67, 23, 51, 41, 81, 84, 64, 20, 35, 87, 2, 50, 69, 75, 19, 56, 27, 21, 6, 60, 55, 70, 3, 18, 46, 79, 62, 8, 85, 89, 52, 76, 80, 22, 38, 86, 45, 58] max mapped-vs-original abs diff=0.000e+00
+[PASS] reorder-ref[1,1,s13] -- shape=(91, 3) dtype=torch.float64 max_abs=3.553e-15 max_rel=1.929e-14 max(abs+rel)=1.983e-14 allclose(atol=rtol=1e-9)=True
+[PASS] reorder-id-map[1,1,s13] -- perm=[3, 85, 18, 58, 54, 61, 80, 47, 69, 28, 82, 42, 27, 25, 89, 90, 60, 2, 75, 30, 13, 37, 34, 48, 88, 22, 12, 83, 53, 43, 38, 21, 17, 0, 67, 84, 68, 87, 86, 44, 76, 72, 79, 5, 24, 19, 51, 81, 59, 6, 11, 16, 32, 4, 39, 49, 45, 1, 20, 57, 26, 71, 55, 10, 56, 66, 31, 29, 7, 46, 41, 73, 35, 64, 36, 78, 74, 40, 62, 77, 23, 8, 9, 50, 70, 33, 65, 15, 63, 14, 52] max mapped-vs-original abs diff=0.000e+00
+[PASS] reorder-ref[1,1,s61] -- shape=(94, 3) dtype=torch.float64 max_abs=3.553e-15 max_rel=1.231e-15 max(abs+rel)=4.148e-15 allclose(atol=rtol=1e-9)=True
+[PASS] reorder-id-map[1,1,s61] -- perm=[56, 76, 58, 13, 93, 20, 66, 7, 67, 14, 52, 46, 37, 22, 47, 75, 23, 72, 10, 74, 77, 12, 40, 15, 31, 25, 39, 87, 55, 89, 38, 73, 86, 60, 2, 70, 45, 71, 26, 54, 29, 64, 61, 36, 68, 41, 88, 83, 17, 27, 82, 79, 85, 0, 63, 30, 28, 80, 21, 16, 84, 44, 5, 19, 65, 69, 49, 62, 43, 50, 6, 59, 51, 4, 81, 8, 1, 53, 35, 48, 11, 90, 57, 24, 34, 32, 33, 92, 91, 78, 9, 18, 3, 42] max mapped-vs-original abs diff=0.000e+00
+[PASS] reorder-ref[1,1,s97] -- shape=(94, 3) dtype=torch.float64 max_abs=5.329e-15 max_rel=3.068e-15 max(abs+rel)=6.395e-15 allclose(atol=rtol=1e-9)=True
+[PASS] reorder-id-map[1,1,s97] -- perm=[93, 68, 28, 1, 73, 88, 24, 77, 55, 87, 59, 57, 2, 5, 39, 15, 85, 74, 33, 69, 66, 13, 81, 11, 8, 34, 22, 79, 30, 41, 86, 53, 52, 46, 49, 38, 84, 76, 92, 10, 44, 89, 72, 4, 18, 50, 12, 3, 63, 17, 40, 27, 35, 47, 45, 56, 14, 21, 51, 29, 37, 23, 65, 83, 42, 25, 60, 58, 20, 0, 54, 19, 82, 71, 36, 80, 43, 61, 64, 62, 31, 91, 90, 70, 78, 16, 7, 48, 26, 75, 6, 32, 67, 9] max mapped-vs-original abs diff=0.000e+00
+
+-- 5. 子批拆分与超长行分开到达 --
+[PASS] subbatch-rebuild[0,0,s13] -- shape=(5, 3) dtype=torch.float64 max_abs=8.882e-16 max_rel=3.001e-16 max(abs+rel)=1.184e-15 allclose(atol=rtol=1e-9)=True
+[PASS] subbatch-rebuild[0,1,s13] -- shape=(5, 3) dtype=torch.float64 max_abs=3.553e-15 max_rel=1.264e-15 max(abs+rel)=4.451e-15 allclose(atol=rtol=1e-9)=True
+[PASS] subbatch-rebuild[1,0,s13] -- shape=(91, 3) dtype=torch.float64 max_abs=1.776e-15 max_rel=5.686e-16 max(abs+rel)=2.220e-15 allclose(atol=rtol=1e-9)=True
+[PASS] subbatch-rebuild[1,1,s13] -- shape=(91, 3) dtype=torch.float64 max_abs=3.553e-15 max_rel=1.929e-14 max(abs+rel)=1.983e-14 allclose(atol=rtol=1e-9)=True
+[PASS] subbatch-rebuild[1,1,s97] -- shape=(94, 3) dtype=torch.float64 max_abs=5.329e-15 max_rel=3.068e-15 max(abs+rel)=6.395e-15 allclose(atol=rtol=1e-9)=True
+[PASS] subbatch-shuffled-id-map[1,1,97] -- shape=(94, 3) dtype=torch.float64 max_abs=5.329e-15 max_rel=3.068e-15 max(abs+rel)=6.395e-15 allclose(atol=rtol=1e-9)=True
+[PASS] long-row-16511-full -- shape=(3, 3) dtype=torch.float64 max_abs=4.441e-15 max_rel=9.208e-16 max(abs+rel)=5.362e-15 allclose(atol=rtol=1e-9)=True
+[PASS] long-row-three-separate-in-order -- shape=(3, 3) dtype=torch.float64 max_abs=4.441e-15 max_rel=9.208e-16 max(abs+rel)=5.362e-15 allclose(atol=rtol=1e-9)=True
+[PASS] long-row-separate-reverse-by-id -- shape=(3, 3) dtype=torch.float64 max_abs=4.441e-15 max_rel=9.208e-16 max(abs+rel)=5.362e-15 allclose(atol=rtol=1e-9)=True
+
+-- 6. 确定性（同输入两次调用逐位一致）--
+[PASS] deterministic-bitwise -- equal=True
+
+-- 7. PyTorch CPU profiler 资源核验（阈值 32768B）--
+[PASS] memory[grid[0,0,s13]/torch] -- max self_cpu_memory_usage=296B (limit 32768B, margin 32472B); top=[('aten::to', 296), ('aten::_to_copy', 296), ('aten::empty_strided', 296)]
+[PASS] memory[grid[0,0,s61]/torch] -- max self_cpu_memory_usage=304B (limit 32768B, margin 32464B); top=[('aten::sub', 304), ('aten::exp', 296), ('aten::to', 296)]
+[PASS] memory[grid[0,0,s97]/torch] -- max self_cpu_memory_usage=304B (limit 32768B, margin 32464B); top=[('aten::sub', 304), ('aten::exp', 296), ('aten::remainder', 160)]
+[PASS] memory[grid[0,1,s13]/torch] -- max self_cpu_memory_usage=4088B (limit 32768B, margin 28680B); top=[('aten::exp', 4088), ('aten::exp', 4088), ('aten::remainder', 2056)]
+[PASS] memory[grid[0,1,s61]/torch] -- max self_cpu_memory_usage=2056B (limit 32768B, margin 30712B); top=[('aten::sum', 2056), ('aten::sum', 2056), ('aten::as_strided', 2056)]
+[PASS] memory[grid[0,1,s97]/torch] -- max self_cpu_memory_usage=4088B (limit 32768B, margin 28680B); top=[('aten::exp', 4088), ('aten::exp', 4088), ('aten::to', 4088)]
+[PASS] memory[grid[1,0,s13]/torch] -- max self_cpu_memory_usage=2184B (limit 32768B, margin 30584B); top=[('aten::empty', 2184), ('aten::remainder', 312), ('aten::remainder', 312)]
+[PASS] memory[grid[1,0,s61]/torch] -- max self_cpu_memory_usage=2256B (limit 32768B, margin 30512B); top=[('aten::empty', 2256), ('aten::remainder', 312), ('aten::remainder', 312)]
+[PASS] memory[grid[1,0,s97]/torch] -- max self_cpu_memory_usage=2256B (limit 32768B, margin 30512B); top=[('aten::empty', 2256), ('aten::remainder', 312), ('aten::remainder', 312)]
+[PASS] memory[grid[1,1,s13]/torch] -- max self_cpu_memory_usage=4104B (limit 32768B, margin 28664B); top=[('aten::remainder', 4104), ('aten::remainder', 4104), ('aten::remainder', 4104)]
+[PASS] memory[grid[1,1,s61]/torch] -- max self_cpu_memory_usage=4104B (limit 32768B, margin 28664B); top=[('aten::remainder', 4104), ('aten::remainder', 4104), ('aten::remainder', 4104)]
+[PASS] memory[grid[1,1,s97]/torch] -- max self_cpu_memory_usage=4104B (limit 32768B, margin 28664B); top=[('aten::remainder', 4104), ('aten::remainder', 4104), ('aten::remainder', 4104)]
+[PASS] memory[long-row-16511/torch] -- max self_cpu_memory_usage=4104B (limit 32768B, margin 28664B); top=[('aten::remainder', 4104), ('aten::remainder', 4104), ('aten::remainder', 4104)]
+[PASS] memory[long-row-id7/torch] -- max self_cpu_memory_usage=4096B (limit 32768B, margin 28672B); top=[('aten::remainder', 4096), ('aten::to', 4088), ('aten::_to_copy', 4088)]
+[PASS] memory[long-row-id12/torch] -- max self_cpu_memory_usage=4104B (limit 32768B, margin 28664B); top=[('aten::remainder', 4104), ('aten::remainder', 4104), ('aten::remainder', 4104)]
+[PASS] memory[long-row-id17/torch] -- max self_cpu_memory_usage=4104B (limit 32768B, margin 28664B); top=[('aten::remainder', 4104), ('aten::remainder', 4104), ('aten::remainder', 4104)]
+[PASS] memory[reorder[1,1,97]/torch] -- max self_cpu_memory_usage=4104B (limit 32768B, margin 28664B); top=[('aten::remainder', 4104), ('aten::remainder', 4104), ('aten::exp', 4088)]
+[PASS] memory[subbatch[1,1,97]/g0/torch] -- max self_cpu_memory_usage=4104B (limit 32768B, margin 28664B); top=[('aten::remainder', 4104), ('aten::exp', 4088), ('aten::masked_fill', 2304)]
+[PASS] memory[grid[1,1,s97]/autograd] -- max self_cpu_memory_usage=4104B (limit 32768B, margin 28664B); top=[('aten::remainder', 4104), ('aten::remainder', 4104), ('aten::remainder', 4104)]
+[PASS] memory[long-row-16511/autograd] -- max self_cpu_memory_usage=4104B (limit 32768B, margin 28664B); top=[('aten::remainder', 4104), ('aten::remainder', 4104), ('aten::remainder', 4104)]
+
+-- 7b. 原始 fixture.reference 资源对照（预期越界，仅作对照）--
+[PASS] baseline-naive-exceeds-budget[naive-grid[1,1,s97]] -- fixture.reference max self=513616B (> 32768B); top=[('aten::add', 513616), ('aten::remainder', 513616), ('aten::empty_like', 513616)]
+[PASS] baseline-naive-exceeds-budget[naive-long-row-16511] -- fixture.reference max self=528352B (> 32768B); top=[('aten::copy_', 528352), ('aten::add', 396264), ('aten::remainder', 396264)]
+[PASS] cpu-only-tensor-ops -- output devices=cpu,cpu; torch=2.2.2
+
+==============================================================================
+CHECKS 205/205 passed; elapsed 3.4s
+RESOURCE solution max self_cpu_memory_usage = 4104B (limit 32768B)
+RESOURCE naive fixture.reference max (contrast) = 528352B
+RUN_TESTS_RESULT: PASS
+report -> /Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro231-290-20261211/runs/pro233/round-1/attempt-1/workspace/test_report.json
+log    -> /Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro231-290-20261211/runs/pro233/round-1/attempt-1/workspace/test_run.log
+==============================================================================
