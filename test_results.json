@@ -1,0 +1,113 @@
+{
+  "task": "AI-023 含真实换行的CSV标签何时成为一条样本",
+  "python": "3.11.16",
+  "executable": "/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro231-290-20261211/runtime/bin/python",
+  "platform": "darwin",
+  "cwd": "/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro231-290-20261211/runs/pro253/round-1/attempt-1/workspace",
+  "total_checks": 12,
+  "passed": 12,
+  "failed": 0,
+  "wall_seconds": 0.909,
+  "peak_rss_mib": 47.6,
+  "resource_readings": {
+    "python": "3.11.16",
+    "platform": "darwin",
+    "interpreter": "/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro231-290-20261211/runtime/bin/python",
+    "seed13_stream_bytes": 468,
+    "scale_stream_bytes": 936000,
+    "scale_records": 24000,
+    "scale_random_chunk_seconds": 0.293,
+    "scale_tracemalloc_peak_kib": 8312.0,
+    "giant_wire_bytes": 380021,
+    "giant_field_chars": 200000,
+    "giant_bytewise_seconds": 0.209,
+    "giant_tracemalloc_peak_kib": 2661.4,
+    "max_rss_mib": 47.6
+  },
+  "results": [
+    {
+      "name": "public sample contract (48-byte head / first event / 12 total)",
+      "ok": true,
+      "detail": "head==stream[:48]; first event exact; 12 events; prefix publishes 1/12",
+      "error": "",
+      "elapsed_s": 0.0002
+    },
+    {
+      "name": "fixture segment events across 81 seeds",
+      "ok": true,
+      "detail": "81 seeds, 972 segment events",
+      "error": "",
+      "elapsed_s": 0.0101
+    },
+    {
+      "name": "arbitrary chunkings (whole/byte/fixed/random/merged)",
+      "ok": true,
+      "detail": "1581 chunking runs across 31 seeds",
+      "error": "",
+      "elapsed_s": 0.0855
+    },
+    {
+      "name": "exhaustive pause offsets: zero under/over publication",
+      "ok": true,
+      "detail": "1874 pause offsets + 469 two-chunk splits",
+      "error": "",
+      "elapsed_s": 0.0673
+    },
+    {
+      "name": "incremental random chunk-walk invariant after every arrival",
+      "ok": true,
+      "detail": "3000 randomized incremental chunk walks (60 seeds)",
+      "error": "",
+      "elapsed_s": 0.182
+    },
+    {
+      "name": "CR/LF and quote split boundaries",
+      "ok": true,
+      "detail": "186 CR/LF/quote split probes (108 quotes)",
+      "error": "",
+      "elapsed_s": 0.0088
+    },
+    {
+      "name": "burst: previous tail + next opening quote",
+      "ok": true,
+      "detail": "55 tail/opening-quote burst scenarios",
+      "error": "",
+      "elapsed_s": 0.0026
+    },
+    {
+      "name": "interior-field pauses never publish",
+      "ok": true,
+      "detail": "489 interior-pause / split-character probes",
+      "error": "",
+      "elapsed_s": 0.0102
+    },
+    {
+      "name": "EOF and CSV dialect edge cases",
+      "ok": true,
+      "detail": "17 wire cases + EOF/split/bytes-like checks",
+      "error": "",
+      "elapsed_s": 0.0001
+    },
+    {
+      "name": "random generated CSV property vs original rows + csv.reader",
+      "ok": true,
+      "detail": "40 generated streams, 644 random rows",
+      "error": "",
+      "elapsed_s": 0.016
+    },
+    {
+      "name": "scale and resource readings",
+      "ok": true,
+      "detail": "936000 bytes / 24000 records in 0.29s; giant 380021B field byte-wise in 0.21s; peak RSS 47.6 MiB",
+      "error": "",
+      "elapsed_s": 0.5071
+    },
+    {
+      "name": "CLI JSONL smoke",
+      "ok": true,
+      "detail": "12 JSONL records via stdin CLI",
+      "error": "",
+      "elapsed_s": 0.0193
+    }
+  ]
+}
