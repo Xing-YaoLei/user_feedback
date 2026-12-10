@@ -1,0 +1,51 @@
+========================================================================
+AI-028 本地测试：MIME 近似边界 / 任意分块 / 512B 恢复状态
+解释器: /Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro231-290-20261211/runtime/bin/python
+Python: 3.11.16 (CPython)
+平台: macOS-26.6.2-arm64-arm-64bit
+工作目录: /Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro231-290-20261211/runs/pro258/round-1/attempt-1/workspace
+题目录: /Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro231-290-20261211/runs/pro258/round-1/attempt-1/workspace
+公开样例: 流首 48 字节；首事件 [0, 32, 3559596439]；总事件 9
+========================================================================
+    实际首事件 = [0, 32, 3559596439]；总事件 = 9；流长度 = 453 字节
+ok    test_public_sample_contract  (0.000s)
+ok    test_fixture_exact_seed13  (0.000s)
+ok    test_seed_sweep  (0.008s)
+ok    test_maturity_byte_offsets  (0.000s)
+ok    test_arbitrary_chunking  (0.002s)
+ok    test_idle_open_stream_completeness  (0.000s)
+    逐偏移迁移 454 次；最大恢复资料 41 字节（cut=26，上限 512）
+ok    test_resume_every_offset_fixture  (0.008s)
+ok    test_resume_random_rest_chunking  (0.003s)
+ok    test_shared_waves_contract  (0.003s)
+    多波逐偏移迁移 1783 次；最大恢复资料 41 字节
+ok    test_resume_exhaustive_waves  (0.121s)
+ok    test_resume_three_groups_187  (0.024s)
+ok    test_half_boundary_split_every_position  (0.001s)
+ok    test_near_boundary_decoys_are_body  (0.001s)
+ok    test_large_body_bounded_state  (0.014s)
+ok    test_state_blob_validation  (0.000s)
+ok    test_malformed_stream_and_failed_state  (0.000s)
+ok    test_public_api_types  (0.000s)
+------------------------------------------------------------------------
+资源与覆盖读数:
+  first_event_observed: [0, 32, 3559596439]
+  total_events_observed: 9
+  maturity_offsets: [57, 105, 154, 204, 254, 302, 351, 401, 453]
+  fixture_exhaustive_cuts: 454
+  fixture_worst_state_bytes: 41
+  fixture_worst_state_cut: 26
+  wave_bytes: 1782
+  wave_events: 36
+  wave_exhaustive_cuts: 1783
+  wave_worst_state_bytes: 41
+  restore_points_187: 187
+  half_boundary_split_checks: 74
+  large_body_mid_state_bytes: 41
+  byte_scan_worst_state_4k: 41
+  STATE_LIMIT: 512 字节；blob magic=b'MP28' version=1
+  ru_maxrss: 31670272 raw ru_maxrss(macOS 为字节)
+  用例耗时: 0.19s
+------------------------------------------------------------------------
+通过 17 / 共 17
+全部断言通过：公开验收条件（事件逐项一致 / 成熟即发 / 任意分块 / 512B 可迁移恢复且不重发）均已覆盖。
