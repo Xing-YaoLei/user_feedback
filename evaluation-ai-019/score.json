@@ -1,0 +1,13 @@
+{
+  "project": "pro249",
+  "question": "AI-019",
+  "title": "交错工具参数在封口时属于哪个调用",
+  "score": 2,
+  "reason": "交错通道、复用 ID 的短参数能正确封口。435 个 ASCII 字符加一个四字节表情的参数，在外层 UTF-8 只到一字节时需要 680 字节恢复资料，超过 512，无法交接。",
+  "initial_commit": "d5a42cd0f388bda47df1ee71fa8c918a082c0209",
+  "artifact_commit": "8a410523c9f03ebab90adffc78762efc188f190f",
+  "artifact_sha256": "741180b6af13e9a0dce29785022a780a42d67ad63178e9f43c53122549f852ab",
+  "batch_id": "32a48cb81895458b8298255ccb4d5f05",
+  "assessment": "independent_prompt_review_45",
+  "checks_sha256": "f9072be23d3dc975a01f050fb63046a27466eeba7429aa32b2c968fbed7604c0"
+}
