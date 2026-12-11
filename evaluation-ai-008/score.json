@@ -1,0 +1,13 @@
+{
+  "project": "pro238",
+  "question": "AI-008",
+  "title": "分叉解码在公共前缀末端的状态",
+  "score": 2,
+  "reason": "替换题设模型服务后，默认解码仍返回旧公式的结果，实测调用服务 0 次。跨版本回放还会把请求按 ID 重排。显式注入服务时单 ID 解码可用、普通批次最多计费 115 个标量。",
+  "initial_commit": "f8c1069687d2b5c4a1c1095fc58ddf281db70c55",
+  "artifact_commit": "ab05f72f4026805944a7555c1ed95992e15d6626",
+  "artifact_sha256": "96190864e8b241a31cbb6437fbda7f608d580bbea0d2a0961c432174b7da7921",
+  "batch_id": "32a48cb81895458b8298255ccb4d5f05",
+  "assessment": "independent_prompt_review_45",
+  "checks_sha256": "8f49dca7a8a865162afac93fa90841e36a9a23100eb17be7dced708ba51a3471"
+}
