@@ -1,0 +1,237 @@
+{
+  "checks": [
+    {
+      "name": "编译 N12.cpp",
+      "status": "PASS",
+      "detail": "无警告无错误"
+    },
+    {
+      "name": "编译 solution.cpp",
+      "status": "PASS",
+      "detail": "无警告无错误"
+    },
+    {
+      "name": "优化解保持单线程（无线程/并行原语）",
+      "status": "PASS",
+      "detail": "命中: 无"
+    },
+    {
+      "name": "样例结果项数 == 32",
+      "status": "PASS",
+      "detail": "实际 32"
+    },
+    {
+      "name": "样例指纹 == 2268401937998143620",
+      "status": "PASS",
+      "detail": "实际 2268401937998143620"
+    },
+    {
+      "name": "样例前 12 项预览逐项一致",
+      "status": "PASS",
+      "detail": "实际 [1504, -1744, -6921, -1076, 1164, -3809, -9545, 2123, -6707, -13178, -10638, -4660]"
+    },
+    {
+      "name": "基线二进制同样复现公开样例指纹",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "variant=0 seed=     1 全 32 项逐值相等",
+      "status": "PASS",
+      "detail": "指纹 1098817617335169892 / 项数 32"
+    },
+    {
+      "name": "variant=0 seed=    17 全 32 项逐值相等",
+      "status": "PASS",
+      "detail": "指纹 2268401937998143620 / 项数 32"
+    },
+    {
+      "name": "variant=0 seed=    42 全 32 项逐值相等",
+      "status": "PASS",
+      "detail": "指纹 3795851020146377440 / 项数 32"
+    },
+    {
+      "name": "variant=0 seed= 12345 全 32 项逐值相等",
+      "status": "PASS",
+      "detail": "指纹 4681485893184944954 / 项数 32"
+    },
+    {
+      "name": "variant=0 seed=999999 全 32 项逐值相等",
+      "status": "PASS",
+      "detail": "指纹 7610911762672620361 / 项数 32"
+    },
+    {
+      "name": "variant=1 seed=     1 全 8192 项逐值相等",
+      "status": "PASS",
+      "detail": "指纹 15984699151637739979 / 项数 8192"
+    },
+    {
+      "name": "variant=1 seed=    17 全 8192 项逐值相等",
+      "status": "PASS",
+      "detail": "指纹 985204657872825237 / 项数 8192"
+    },
+    {
+      "name": "variant=1 seed=    42 全 8192 项逐值相等",
+      "status": "PASS",
+      "detail": "指纹 16690867724750609520 / 项数 8192"
+    },
+    {
+      "name": "variant=1 seed= 12345 全 8192 项逐值相等",
+      "status": "PASS",
+      "detail": "指纹 16724703583703148478 / 项数 8192"
+    },
+    {
+      "name": "variant=1 seed=999999 全 8192 项逐值相等",
+      "status": "PASS",
+      "detail": "指纹 12763180713173115671 / 项数 8192"
+    },
+    {
+      "name": "variant=2 seed=     1 全 8192 项逐值相等",
+      "status": "PASS",
+      "detail": "指纹 6537720641465811567 / 项数 8192"
+    },
+    {
+      "name": "variant=2 seed=    17 全 8192 项逐值相等",
+      "status": "PASS",
+      "detail": "指纹 2789447439508463412 / 项数 8192"
+    },
+    {
+      "name": "variant=2 seed=    42 全 8192 项逐值相等",
+      "status": "PASS",
+      "detail": "指纹 1226835052662570046 / 项数 8192"
+    },
+    {
+      "name": "variant=2 seed= 12345 全 8192 项逐值相等",
+      "status": "PASS",
+      "detail": "指纹 2110598674573677432 / 项数 8192"
+    },
+    {
+      "name": "variant=2 seed=999999 全 8192 项逐值相等",
+      "status": "PASS",
+      "detail": "指纹 9062667868981588223 / 项数 8192"
+    },
+    {
+      "name": "variant=1 达到 12 倍门槛（每轮均满足）",
+      "status": "PASS",
+      "detail": "最差加速比 527.04x"
+    },
+    {
+      "name": "variant=2 达到 12 倍门槛（每轮均满足）",
+      "status": "PASS",
+      "detail": "最差加速比 570.49x"
+    },
+    {
+      "name": "边界用例「全零表」FWHT == 朴素卷积",
+      "status": "PASS",
+      "detail": "n=64，输出和=0"
+    },
+    {
+      "name": "边界用例「单点非零」FWHT == 朴素卷积",
+      "status": "PASS",
+      "detail": "n=64，输出和=-63"
+    },
+    {
+      "name": "边界用例「全 +50」FWHT == 朴素卷积",
+      "status": "PASS",
+      "detail": "n=64，输出和=10240000"
+    },
+    {
+      "name": "边界用例「正负 ±50 交替」FWHT == 朴素卷积",
+      "status": "PASS",
+      "detail": "n=64，输出和=0"
+    },
+    {
+      "name": "边界用例「含稀疏零权(模5置零)」FWHT == 朴素卷积",
+      "status": "PASS",
+      "detail": "n=64，输出和=1120"
+    },
+    {
+      "name": "边界用例「n=32 随机」FWHT == 朴素卷积",
+      "status": "PASS",
+      "detail": "n=32，输出和=6534"
+    },
+    {
+      "name": "FWHT 谱分量上界 <= n*50 = 409600",
+      "status": "PASS",
+      "detail": "实测最大 |谱| a=409600 b=409600"
+    },
+    {
+      "name": "谱乘积最大绝对值 <= (n*50)^2 ~ 1.68e11 且用例非退化(>0)",
+      "status": "PASS",
+      "detail": "实测 167772160000"
+    },
+    {
+      "name": "逆变换中间量上界 < INT64_MAX",
+      "status": "PASS",
+      "detail": "上界 1374389534720000 (~1.37e+15) vs 9223372036854775807 (~9.22e18)"
+    },
+    {
+      "name": "逆谱各项可被 n 精确整除（无浮点、整除精确）",
+      "status": "PASS",
+      "detail": ""
+    }
+  ],
+  "performance": [
+    {
+      "variant": 1,
+      "baseline_ms_medians": [
+        18.9074,
+        19.2628,
+        19.1777
+      ],
+      "solution_ms_medians": [
+        0.035875,
+        0.036542,
+        0.032792
+      ],
+      "speedup_per_trial": [
+        527.0355400696865,
+        527.1413715724372,
+        584.8286167357892
+      ],
+      "worst_speedup": 527.0355400696865,
+      "required_speedup": 12.0
+    },
+    {
+      "variant": 2,
+      "baseline_ms_medians": [
+        18.3721,
+        18.3271,
+        18.2995
+      ],
+      "solution_ms_medians": [
+        0.031916,
+        0.032125,
+        0.031917
+      ],
+      "speedup_per_trial": [
+        575.6391778418348,
+        570.4933852140078,
+        573.3464924648306
+      ],
+      "worst_speedup": 570.4933852140078,
+      "required_speedup": 12.0
+    }
+  ],
+  "cross_checks": {
+    "max_abs_spectrum_a": 409600,
+    "max_abs_spectrum_b": 409600,
+    "max_abs_spectrum_product": 167772160000,
+    "inverse_intermediate_bound": 1374389534720000,
+    "int64_max": 9223372036854775807
+  },
+  "environment": {
+    "python": "3.11.16",
+    "python_executable": "/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro291-350-20261212/runtime/bin/python",
+    "platform": "macOS-26.6.2-arm64-arm-64bit",
+    "machine": "arm64",
+    "compiler": "Apple clang version 21.0.0 (clang-2100.1.1.101)",
+    "compile_command": "/usr/bin/clang++ -std=c++17 -O2 <src> -o <bin>",
+    "threading": "单进程单线程；源码不含 std::thread/pthread/OpenMP，编译无并行选项",
+    "source_sha256": {
+      "N12.cpp": "4de739f35ecb21238204c324e5515ca47849171c5f59fe6b7f5ae1f8af9390ba",
+      "solution.cpp": "c249339733508f22000c26dc8bc729997dcbab65ce440283a4d51935275e1439"
+    },
+    "solution_max_rss_bytes": 1835008
+  }
+}
