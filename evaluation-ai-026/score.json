@@ -1,0 +1,13 @@
+{
+  "project": "pro256",
+  "question": "AI-026",
+  "title": "反引号里的引文索引不该出现在模型引用列表",
+  "score": 2,
+  "reason": "单反引号、转义与普通引用可用。合法双反引号代码区却发布了隐藏引用。90 个重复汉字的键还会在迁移时产生 257 字节状态，超过 256，标准输入短片段也会等到关闭。",
+  "initial_commit": "9db6f54b1148873041491df18c7b37d56c34fea0",
+  "artifact_commit": "c845c680c065a370b3fcdf8e5101baafbd81a9f6",
+  "artifact_sha256": "7c69e5c13bb4a5b80ae60a7943b167d9f65b895f51d0af4fecaaebc82ece5a43",
+  "batch_id": "32a48cb81895458b8298255ccb4d5f05",
+  "assessment": "independent_prompt_review_45",
+  "checks_sha256": "0080178a6980ee4dca6509538d4b1878196cb267fbc7caa0e1dc1880c769080f"
+}
