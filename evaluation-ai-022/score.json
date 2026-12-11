@@ -1,0 +1,13 @@
+{
+  "project": "pro252",
+  "question": "AI-022",
+  "title": "校验失败的样本占不占下一帧的序号",
+  "score": 2,
+  "reason": "正常帧与坏 CRC 的序号可用。含 704 个合法 JSON 前导空格、值仅为 ok 的短结果帧，完整输入成功，单缺 CRC 末字节时却因保留 717 字节半帧报错，不能迁移。",
+  "initial_commit": "c11ff9f9ab0b81cfdaee2950a57b369bc7094edd",
+  "artifact_commit": "c374b268ffde7cf756f6cac7584fa16658c81023",
+  "artifact_sha256": "cf098e568d7ce6bf7404e0c2bfd589918f039e2190b621288d6b653ec3381200",
+  "batch_id": "32a48cb81895458b8298255ccb4d5f05",
+  "assessment": "independent_prompt_review_45",
+  "checks_sha256": "8dfae062c156d48105eea77ca16a534e78d207face0ffbcde0a5d3b6f920c470"
+}
