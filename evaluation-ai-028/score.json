@@ -1,0 +1,13 @@
+{
+  "project": "pro258",
+  "question": "AI-028",
+  "title": "几乎长得像MIME边界的一行混进了二进制正文",
+  "score": 2,
+  "reason": "普通和近似边界可用。带合法尾随空格和 TAB 的普通 MIME 边界没有被识别，两段各 1 字节的正文合为一段 22 字节，ID 和 CRC 随之错误。",
+  "initial_commit": "ea72929068151724bb6ccad5e4d41b7c11222bd5",
+  "artifact_commit": "9664606df3cee368e7702fb70087fdf42b594823",
+  "artifact_sha256": "182fd6524244b436361794bb9fd6c6f46acca9b0e6119c62de3f3a5ff51d729d",
+  "batch_id": "32a48cb81895458b8298255ccb4d5f05",
+  "assessment": "independent_prompt_review_45",
+  "checks_sha256": "4a843f8987f70708d5b3136abc4abed6244aa6e013e993d7dea0e9a86634810d"
+}
