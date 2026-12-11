@@ -1,0 +1,13 @@
+{
+  "project": "pro247",
+  "question": "AI-017",
+  "title": "坏记录后面的训练样本从哪个字节开始",
+  "score": 3,
+  "reason": "分块、UTF-8、普通坏行后的绝对字节偏移可用。非法 JSON 常量 NaN 被当成有效值。命令行收到完整换行后仍等待更多输入，关闭管道才发布。",
+  "initial_commit": "867a44996f7f22f26447201794bc89dc1f0c03a5",
+  "artifact_commit": "c2a0440a0b58a2882408814a26faa66c9c2e23f1",
+  "artifact_sha256": "aa40b53fc9deadf500be8a2b24f9aad2177461b2ded1a9532a4455740ca8907e",
+  "batch_id": "32a48cb81895458b8298255ccb4d5f05",
+  "assessment": "independent_prompt_review_45",
+  "checks_sha256": "9d3597ea5f5fdf1980b437183ff259e7c878b8033728c63812ebe9e743c18edc"
+}
