@@ -1,0 +1,13 @@
+{
+  "project": "pro251",
+  "question": "AI-021",
+  "title": "音频标注里的Base64在半个字符组处换块",
+  "score": 3,
+  "reason": "条目结束时的 ID、字节数和 CRC，以及带空白 Base64 的逐字节迁移均可用。但合法 ID 从 48 增到 49 个 ASCII 字节，整块输入就被直接拒绝。",
+  "initial_commit": "788fea8c36b271b64d429172861c54dc8e1e2771",
+  "artifact_commit": "1c7977842509082cccc9c053498400ba7174feca",
+  "artifact_sha256": "7f7ea6295204d1657966cc1a9b8aa51b7da3463f1b45695c07970d39a7e0b48c",
+  "batch_id": "32a48cb81895458b8298255ccb4d5f05",
+  "assessment": "independent_prompt_review_45",
+  "checks_sha256": "1b5cd246e8564e2183118202090c3cf7a118f4931fb6184d719e98782f0625a6"
+}
