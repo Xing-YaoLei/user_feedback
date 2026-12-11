@@ -1,0 +1,13 @@
+{
+  "project": "pro248",
+  "question": "AI-018",
+  "title": "恢复后的SSE片段沿用哪个事件ID",
+  "score": 2,
+  "reason": "随题种子 13 的第 90 字节只有 CR 时即发事件，到第 91 字节的 LF 才应发布。多个结束空行都能复现，整段事件数量正确。",
+  "initial_commit": "71c4835a6f1ec01b2df774ece30e09a243a50d57",
+  "artifact_commit": "6de3941d2a10e4d578c3cafda370d8ff0407f981",
+  "artifact_sha256": "e6aececb4e0a30a1bda9e78879efca061e881056a326a33e218a71b51aafe04d",
+  "batch_id": "32a48cb81895458b8298255ccb4d5f05",
+  "assessment": "independent_prompt_review_45",
+  "checks_sha256": "f506faa8c2512303a585d7b0ac8c5b1095f9d62d4866fb707156ff4f58a1596a"
+}
