@@ -1,0 +1,14 @@
+{
+  "batch_id": "32a48cb81895458b8298255ccb4d5f05",
+  "project": "pro280",
+  "question": "AI-050",
+  "title": "整段观察期至少出现一次的概率",
+  "score": 2,
+  "reason": "初次与七次发布的概率在随题范围内准确，内存峰值7240字节。种子13每批更正19个间隔，却触发一次对782个历史概率的完整回读，七批共5474次，违反更正时历史间隔不可重读的明示要求。",
+  "initial_commit": "a1890be0c391b019e7e21149e7dd2f5105706f8b",
+  "artifact_commit": "a3bc9e3aba00d37f9150db4eecaadfa5ba248f24",
+  "artifact_sha256": "fb576d586ce92c202b7afdc29f33551f87bc5294a9ceef36406ed62dd1bba056",
+  "previous_score": 5,
+  "assessment": "independent_prompt_review",
+  "checks_sha256": "9f8120bb02c4c1cbb0e09f9e47f159ec7d7af496042fe549c7498b4332ef1e80"
+}
