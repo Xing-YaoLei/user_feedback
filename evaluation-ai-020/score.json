@@ -1,0 +1,13 @@
+{
+  "project": "pro250",
+  "question": "AI-020",
+  "title": "未写完的JSON文本被下一枚记录分隔符取代",
+  "score": 2,
+  "reason": "完整读入时能正确中止未完成 JSON 并发布后继记录。把同一前缀中的合法缩进增至 700 字节，中止前迁移便抛出 ResumeTooLarge，无法在 256 字节内续接。600 字节的对照可以迁移。",
+  "initial_commit": "d6443acacc8e5cec9779cd6180c1a5d456c8a7fc",
+  "artifact_commit": "443e98ed68a596beeaf0b2de4e78dfd39d9db37f",
+  "artifact_sha256": "caaeb70bc267bc3ef36ec0bb8ecbd8c49066997748c7ba6126ca95d142a35a5e",
+  "batch_id": "32a48cb81895458b8298255ccb4d5f05",
+  "assessment": "independent_prompt_review_45",
+  "checks_sha256": "fb3fb8a6816df6ef907c6adfab9d8b905275d19690346451aa3029fab224c338"
+}
