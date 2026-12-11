@@ -1,0 +1,49 @@
+==============================================================================
+AI-20261211-N26 三角组逐标签计数：本地对照断言与性能核验
+解释器: /Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro291-350-20261212/runtime/bin/python 3.11.16
+环境  : macOS-26.6.2-arm64-arm-64bit arm64 | Apple clang version 21.0.0 (clang-2100.1.1.101)
+编译  : /usr/bin/clang++ -std=c++17 -O2 （单线程）
+==============================================================================
+
+[build] OK (1.437s)
+
+[edge cases] edge checks: 32/32 passed
+  
+  edge checks: 32/32 passed
+  ALL EDGE CASES PASS
+  -> ALL EDGE CASES PASS
+
+[baseline integrity] n=28 fp=7854382043652141434 preview=[291, 291, 291, 291, 291, 304, 291, 291, 291, 291, 291, 291] -> OK
+
+[public sample: variant0 seed17 vs question.json]
+  items=28 (published 28)
+  fp   =7854382043652141434 (published 7854382043652141434)
+  preview=[291, 291, 291, 291, 291, 304, 291, 291, 291, 291, 291, 291]
+  independent Python oracle: n=28 fp=7854382043652141434 all28_match=True -> OK
+
+[pointwise equivalence: solution vs unmodified N26 reference]
+   variant       seed     n  fp_equal  all_values  oracle   base_ms   sol_ms
+         0         17    28      True        True    True     0.013    0.003
+         0          3    28      True        True    True     0.010    0.001
+         1         17  2200      True        True    True   267.317    7.387
+         1          1  2200      True        True    True   254.671    7.220
+         1         42  2200      True        True    True   260.299    7.226
+         2         17  2200      True        True    True   151.838    5.011
+         2          7  2200      True        True    True   151.581    5.416
+  -> ALL POINTWISE MATCH
+
+[budget: median solution time < 20% of same-machine baseline]
+  variant 1 variant1 n=2200 mod7 随机边较密 + 22 热标签强制共现
+    baseline median   258.185 ms (process medians [257.736, 258.449, 258.185, 258.996, 257.246])
+    solution median     7.373 ms (process medians [7.2265, 7.4025, 7.3371, 7.3848, 7.3728])
+    ratio=0.0286  speedup=35.02x  limit<0.20 -> PASS
+  variant 2 variant2 n=2200 mod11 随机边较疏 + 22 热标签强制共现
+    baseline median   152.293 ms (process medians [151.253, 153.416, 158.433, 152.293, 150.976])
+    solution median     5.079 ms (process medians [4.9213, 5.0789, 5.152, 5.2342, 5.0245])
+    ratio=0.0333  speedup=29.99x  limit<0.20 -> PASS
+  resource: solution peak RSS ~ 13.6 MiB (/usr/bin/time -l, variant1); children maxrss(raw)=130449408
+
+[report] wrote /Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro291-350-20261212/runs/pro333/round-1/attempt-3/workspace/test_report.json
+
+ALL TESTS PASSED
+elapsed 21.67s

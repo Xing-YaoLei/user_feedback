@@ -1,0 +1,302 @@
+{
+  "task": "AI-20261211-N26",
+  "entry": "run_tests.py",
+  "environment": {
+    "python": "3.11.16",
+    "python_executable": "/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro291-350-20261212/runtime/bin/python",
+    "platform": "macOS-26.6.2-arm64-arm-64bit",
+    "machine": "arm64",
+    "processor": "arm",
+    "cpu_count_logical": 10,
+    "clang": "Apple clang version 21.0.0 (clang-2100.1.1.101)",
+    "cxx_flags": [
+      "-std=c++17",
+      "-O2"
+    ],
+    "cwd": "/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro291-350-20261212/runs/pro333/round-1/attempt-3/workspace",
+    "time": "2026-12-12 02:27:51"
+  },
+  "checks": [
+    {
+      "name": "build",
+      "pass": true,
+      "detail": {
+        "cxx": "/usr/bin/clang++",
+        "flags": [
+          "-std=c++17",
+          "-O2"
+        ],
+        "clang": "Apple clang version 21.0.0 (clang-2100.1.1.101)",
+        "binaries": {
+          "base": "/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro291-350-20261212/runs/pro333/round-1/attempt-3/workspace/.rt_build/N26_base",
+          "solution": "/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro291-350-20261212/runs/pro333/round-1/attempt-3/workspace/.rt_build/N26_solution",
+          "edge": "/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro291-350-20261212/runs/pro333/round-1/attempt-3/workspace/.rt_build/edge_test"
+        },
+        "build_seconds": 1.437
+      }
+    },
+    {
+      "name": "edge_cases",
+      "pass": true,
+      "detail": {
+        "pass_count": 32,
+        "failures": [],
+        "summary": "edge checks: 32/32 passed",
+        "tail": [
+          "",
+          "edge checks: 32/32 passed",
+          "ALL EDGE CASES PASS"
+        ]
+      }
+    },
+    {
+      "name": "baseline_sample_integrity",
+      "pass": true,
+      "detail": {
+        "items": 28,
+        "fingerprint": 7854382043652141434,
+        "preview": [
+          291,
+          291,
+          291,
+          291,
+          291,
+          304,
+          291,
+          291,
+          291,
+          291,
+          291,
+          291
+        ]
+      }
+    },
+    {
+      "name": "sample_replay",
+      "pass": true,
+      "detail": {
+        "items": 28,
+        "fingerprint": 7854382043652141434,
+        "published_items": 28,
+        "published_fp": 7854382043652141434,
+        "preview": [
+          291,
+          291,
+          291,
+          291,
+          291,
+          304,
+          291,
+          291,
+          291,
+          291,
+          291,
+          291
+        ],
+        "published_preview": [
+          291,
+          291,
+          291,
+          291,
+          291,
+          304,
+          291,
+          291,
+          291,
+          291,
+          291,
+          291
+        ],
+        "oracle_items": 28,
+        "oracle_fp": 7854382043652141434,
+        "oracle_all28_match": true
+      }
+    },
+    {
+      "name": "pointwise_equivalence",
+      "pass": true,
+      "detail": {
+        "cases": [
+          {
+            "variant": 0,
+            "seed": 17,
+            "n": 28,
+            "base_fp": 7854382043652141434,
+            "sol_fp": 7854382043652141434,
+            "fingerprint_equal": true,
+            "item_count_equal": true,
+            "all_values_equal": true,
+            "printed_values": 28,
+            "oracle_fp": null,
+            "oracle_match": true,
+            "base_single_ms": 0.013,
+            "sol_single_ms": 0.003
+          },
+          {
+            "variant": 0,
+            "seed": 3,
+            "n": 28,
+            "base_fp": 17311112925152570726,
+            "sol_fp": 17311112925152570726,
+            "fingerprint_equal": true,
+            "item_count_equal": true,
+            "all_values_equal": true,
+            "printed_values": 28,
+            "oracle_fp": null,
+            "oracle_match": true,
+            "base_single_ms": 0.01,
+            "sol_single_ms": 0.001
+          },
+          {
+            "variant": 1,
+            "seed": 17,
+            "n": 2200,
+            "base_fp": 7010352466947953796,
+            "sol_fp": 7010352466947953796,
+            "fingerprint_equal": true,
+            "item_count_equal": true,
+            "all_values_equal": true,
+            "printed_values": 2200,
+            "oracle_fp": 7010352466947953796,
+            "oracle_match": true,
+            "base_single_ms": 267.317,
+            "sol_single_ms": 7.387
+          },
+          {
+            "variant": 1,
+            "seed": 1,
+            "n": 2200,
+            "base_fp": 6173670196457914054,
+            "sol_fp": 6173670196457914054,
+            "fingerprint_equal": true,
+            "item_count_equal": true,
+            "all_values_equal": true,
+            "printed_values": 2200,
+            "oracle_fp": null,
+            "oracle_match": true,
+            "base_single_ms": 254.671,
+            "sol_single_ms": 7.22
+          },
+          {
+            "variant": 1,
+            "seed": 42,
+            "n": 2200,
+            "base_fp": 16356085343168407851,
+            "sol_fp": 16356085343168407851,
+            "fingerprint_equal": true,
+            "item_count_equal": true,
+            "all_values_equal": true,
+            "printed_values": 2200,
+            "oracle_fp": null,
+            "oracle_match": true,
+            "base_single_ms": 260.299,
+            "sol_single_ms": 7.226
+          },
+          {
+            "variant": 2,
+            "seed": 17,
+            "n": 2200,
+            "base_fp": 12117418925058415047,
+            "sol_fp": 12117418925058415047,
+            "fingerprint_equal": true,
+            "item_count_equal": true,
+            "all_values_equal": true,
+            "printed_values": 2200,
+            "oracle_fp": 12117418925058415047,
+            "oracle_match": true,
+            "base_single_ms": 151.838,
+            "sol_single_ms": 5.011
+          },
+          {
+            "variant": 2,
+            "seed": 7,
+            "n": 2200,
+            "base_fp": 15884368223503352615,
+            "sol_fp": 15884368223503352615,
+            "fingerprint_equal": true,
+            "item_count_equal": true,
+            "all_values_equal": true,
+            "printed_values": 2200,
+            "oracle_fp": null,
+            "oracle_match": true,
+            "base_single_ms": 151.581,
+            "sol_single_ms": 5.416
+          }
+        ]
+      }
+    },
+    {
+      "name": "budget_1_of_5",
+      "pass": true,
+      "detail": {
+        "variants": [
+          {
+            "variant": 1,
+            "label": "variant1 n=2200 mod7 随机边较密 + 22 热标签强制共现",
+            "seed": 17,
+            "inner_repeats_per_process": 7,
+            "outer_trials": 5,
+            "baseline_median_ms": 258.185,
+            "solution_median_ms": 7.3728,
+            "baseline_process_medians_ms": [
+              257.736,
+              258.449,
+              258.185,
+              258.996,
+              257.246
+            ],
+            "solution_process_medians_ms": [
+              7.2265,
+              7.4025,
+              7.3371,
+              7.3848,
+              7.3728
+            ],
+            "ratio": 0.02856,
+            "speedup": 35.02,
+            "limit_strict_lt": 0.2,
+            "pass": true
+          },
+          {
+            "variant": 2,
+            "label": "variant2 n=2200 mod11 随机边较疏 + 22 热标签强制共现",
+            "seed": 17,
+            "inner_repeats_per_process": 7,
+            "outer_trials": 5,
+            "baseline_median_ms": 152.293,
+            "solution_median_ms": 5.0789,
+            "baseline_process_medians_ms": [
+              151.253,
+              153.416,
+              158.433,
+              152.293,
+              150.976
+            ],
+            "solution_process_medians_ms": [
+              4.9213,
+              5.0789,
+              5.152,
+              5.2342,
+              5.0245
+            ],
+            "ratio": 0.03335,
+            "speedup": 29.99,
+            "limit_strict_lt": 0.2,
+            "pass": true
+          }
+        ],
+        "rss_solution_v1": {
+          "rss_bytes": 14303232,
+          "returncode": 0
+        },
+        "rss_baseline_v1": {
+          "rss_bytes": 13647872,
+          "returncode": 0
+        },
+        "rusage_children_maxrss": 130449408
+      }
+    }
+  ],
+  "pass": true,
+  "elapsed_seconds": 21.67
+}
