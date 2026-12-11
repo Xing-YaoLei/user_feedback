@@ -1,0 +1,13 @@
+{
+  "project": "pro254",
+  "question": "AI-024",
+  "title": "时间差已经闭合，为什么还要等整包时标",
+  "score": 3,
+  "reason": "增量 API 在每个完整有符号增量到达时发布，跨包与迁移通过。产物自带的标准输入入口却读至 EOF，通道 7 的首个成熟时间戳 81 在上游保持开放时收不到。",
+  "initial_commit": "e05f76e4be5b1a8b0b6084de1a61d6495a134dcd",
+  "artifact_commit": "6518015b80c4328f4dcada654aecc9689987967b",
+  "artifact_sha256": "bf272c67f7ac38cf53507b6f14a3fcc32371a3232a9a223d5e9a59aa78224483",
+  "batch_id": "32a48cb81895458b8298255ccb4d5f05",
+  "assessment": "independent_prompt_review_45",
+  "checks_sha256": "1e6a834f8a69bb3d2b6118768627f9c83d24f5caace5ee092d640ab19cbd4f99"
+}
