@@ -1,0 +1,351 @@
+{
+  "task": "AI-20261211-S10",
+  "title": "删掉一个同分样本仍须对回原编号",
+  "generated_at": "2026-12-12T02:17:17+0800",
+  "all_passed": true,
+  "environment": {
+    "python": "/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro291-350-20261212/runtime/bin/python",
+    "python_version": "3.11.16",
+    "platform": "macOS-26.6.2-arm64-arm-64bit",
+    "machine": "arm64",
+    "numpy": "1.26.3",
+    "cpu_count": 10,
+    "thread_env": {
+      "OMP_NUM_THREADS": "1",
+      "OPENBLAS_NUM_THREADS": "1",
+      "MKL_NUM_THREADS": "1",
+      "NUMEXPR_NUM_THREADS": "1",
+      "VECLIB_MAXIMUM_THREADS": "1",
+      "BLIS_NUM_THREADS": "1"
+    },
+    "perf_counter_resolution_ns": 41.66666666666667,
+    "self_maxrss_raw": 89882624,
+    "self_maxrss_unit": "bytes",
+    "self_user_cpu_s": 3.16452,
+    "self_system_cpu_s": 0.063889,
+    "single_thread_env_forced": true,
+    "numpy_threading_note": "仅用 argsort/where 等单数组 ufunc，无 BLAS 多线程调用"
+  },
+  "metrics": {
+    "sample_replay": {
+      "size_ok": true,
+      "preview_ok": true,
+      "full_ok": true,
+      "cli_ok": true
+    },
+    "exact_fixture": {
+      "tier0_seed17": {
+        "n": 31,
+        "bitwise_exact": true
+      },
+      "tier0_seed1": {
+        "n": 31,
+        "bitwise_exact": true
+      },
+      "tier0_seed2": {
+        "n": 31,
+        "bitwise_exact": true
+      },
+      "tier0_seed3": {
+        "n": 31,
+        "bitwise_exact": true
+      },
+      "tier0_seed7": {
+        "n": 31,
+        "bitwise_exact": true
+      },
+      "tier0_seed42": {
+        "n": 31,
+        "bitwise_exact": true
+      },
+      "tier0_seed99": {
+        "n": 31,
+        "bitwise_exact": true
+      },
+      "tier0_seed2026": {
+        "n": 31,
+        "bitwise_exact": true
+      },
+      "tier1_seed17": {
+        "n": 3600,
+        "bitwise_exact": true
+      },
+      "tier1_seed1": {
+        "n": 3600,
+        "bitwise_exact": true
+      },
+      "tier1_seed2": {
+        "n": 3600,
+        "bitwise_exact": true
+      },
+      "tier1_seed3": {
+        "n": 3600,
+        "bitwise_exact": true
+      },
+      "tier1_seed7": {
+        "n": 3600,
+        "bitwise_exact": true
+      },
+      "tier1_seed42": {
+        "n": 3600,
+        "bitwise_exact": true
+      },
+      "tier1_seed99": {
+        "n": 3600,
+        "bitwise_exact": true
+      },
+      "tier1_seed2026": {
+        "n": 3600,
+        "bitwise_exact": true
+      },
+      "tier2_seed17": {
+        "n": 3600,
+        "bitwise_exact": true
+      },
+      "tier2_seed1": {
+        "n": 3600,
+        "bitwise_exact": true
+      },
+      "tier2_seed2": {
+        "n": 3600,
+        "bitwise_exact": true
+      },
+      "tier2_seed3": {
+        "n": 3600,
+        "bitwise_exact": true
+      },
+      "tier2_seed7": {
+        "n": 3600,
+        "bitwise_exact": true
+      },
+      "tier2_seed42": {
+        "n": 3600,
+        "bitwise_exact": true
+      },
+      "tier2_seed99": {
+        "n": 3600,
+        "bitwise_exact": true
+      },
+      "tier2_seed2026": {
+        "n": 3600,
+        "bitwise_exact": true
+      }
+    },
+    "exhaustive_small": {
+      "cases": 687,
+      "failures": []
+    },
+    "half_unit": {
+      "constructs": 4,
+      "failures": [],
+      "exact_half_value": 1125899906842624.5
+    },
+    "large_stress": {
+      "fixture_like": true,
+      "all_equal": true,
+      "two_blocks": true,
+      "narrow": true,
+      "wide_signed": true,
+      "float_integer": true,
+      "list_input": true
+    },
+    "budget": {
+      "n31": {
+        "reference_median_ms": 0.12904,
+        "candidate_median_ms": 0.00442,
+        "reference_min_ms": 0.11962,
+        "candidate_min_ms": 0.00433,
+        "speedup_median": 29.21,
+        "candidate_over_reference": 0.034229,
+        "budget_ratio_1_15": 0.066667,
+        "within_budget": true,
+        "bitwise_exact": true,
+        "candidate_samples_ms": [
+          0.00504,
+          0.00483,
+          0.00467,
+          0.00458,
+          0.00475,
+          0.007,
+          0.00471,
+          0.00462,
+          0.00446,
+          0.00438,
+          0.00442,
+          0.00458,
+          0.00433,
+          0.00438,
+          0.00438,
+          0.00442,
+          0.00438,
+          0.00438,
+          0.00442,
+          0.00438,
+          0.00433,
+          0.00438,
+          0.00438,
+          0.00438,
+          0.00442
+        ],
+        "reference_samples_ms": [
+          0.13579,
+          0.12225,
+          0.12625,
+          0.13087,
+          0.13287,
+          0.12087,
+          0.12883,
+          0.13125,
+          0.13054,
+          0.12687,
+          0.12837,
+          0.13017,
+          0.12904,
+          0.11962,
+          0.12987,
+          0.13296,
+          0.12775,
+          0.122,
+          0.12996,
+          0.13012,
+          0.12587,
+          0.12067,
+          0.13054,
+          0.12996,
+          0.12542
+        ]
+      },
+      "n3600": {
+        "reference_median_ms": 34.12742,
+        "candidate_median_ms": 0.08596,
+        "reference_min_ms": 33.55221,
+        "candidate_min_ms": 0.08404,
+        "speedup_median": 397.02,
+        "candidate_over_reference": 0.002519,
+        "budget_ratio_1_15": 0.066667,
+        "within_budget": true,
+        "bitwise_exact": true,
+        "candidate_samples_ms": [
+          0.10158,
+          0.08733,
+          0.08554,
+          0.08504,
+          0.08483,
+          0.09,
+          0.09054,
+          0.08538,
+          0.08721,
+          0.08425,
+          0.08458,
+          0.08417,
+          0.09475,
+          0.08817,
+          0.08596,
+          0.08671,
+          0.08413,
+          0.08687,
+          0.08417,
+          0.08679,
+          0.08404,
+          0.08438,
+          0.08683,
+          0.08413,
+          0.08675
+        ],
+        "reference_samples_ms": [
+          34.69275,
+          34.932,
+          35.10321,
+          35.01087,
+          35.00988,
+          34.88179,
+          33.87079,
+          33.55221,
+          33.63363,
+          34.12742,
+          34.16783,
+          34.13567,
+          34.23125,
+          34.31275,
+          34.31008,
+          33.74417,
+          33.57792,
+          34.22413,
+          33.78192,
+          33.83929,
+          33.77354,
+          33.74271,
+          33.67854,
+          33.58117,
+          33.61254
+        ]
+      },
+      "n3600_tier2": {
+        "reference_median_ms": 34.43979,
+        "candidate_median_ms": 0.0845,
+        "reference_min_ms": 33.64058,
+        "candidate_min_ms": 0.08425,
+        "speedup_median": 407.57,
+        "candidate_over_reference": 0.002454,
+        "budget_ratio_1_15": 0.066667,
+        "within_budget": true,
+        "bitwise_exact": true,
+        "candidate_samples_ms": [
+          0.08829,
+          0.087,
+          0.08971,
+          0.08521,
+          0.08488,
+          0.085,
+          0.08467,
+          0.08463,
+          0.08458,
+          0.08492,
+          0.0845,
+          0.08446,
+          0.08425,
+          0.08467,
+          0.0845,
+          0.0845,
+          0.08442,
+          0.08454,
+          0.08446,
+          0.08438,
+          0.08446,
+          0.08442,
+          0.08425,
+          0.08446,
+          0.08425
+        ],
+        "reference_samples_ms": [
+          33.66108,
+          33.67246,
+          33.64058,
+          33.7575,
+          34.02567,
+          34.21654,
+          34.27717,
+          34.30329,
+          34.41488,
+          34.53233,
+          34.43979,
+          34.40113,
+          34.39154,
+          34.25371,
+          34.60808,
+          35.09708,
+          35.07225,
+          35.25604,
+          35.10754,
+          35.11658,
+          35.33354,
+          35.18183,
+          35.19171,
+          35.07792,
+          34.84938
+        ]
+      }
+    }
+  },
+  "failures": []
+}
