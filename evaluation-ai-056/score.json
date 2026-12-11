@@ -1,0 +1,13 @@
+{
+  "project": "pro286",
+  "question": "AI-056",
+  "title": "权重同步放大以后抽样名单变了",
+  "score": 2,
+  "reason": "公开与独立种子的普通名单、内存、三倍速度门槛均通过。可用有理数精确证明的真实同分落在第 11 名时，产物返回 ID 9，正确答案为较小的 ID 2。",
+  "initial_commit": "b18aef8d77cb5081698c95493ca063a2783f9c4b",
+  "artifact_commit": "5f360d1052a717219ad06e71e2303bd42d6faff7",
+  "artifact_sha256": "8c095733d17ee086e3b6d405ebc71375eb25d3c5ea59f0de9afbe67cd159324c",
+  "batch_id": "32a48cb81895458b8298255ccb4d5f05",
+  "assessment": "independent_prompt_review_45",
+  "checks_sha256": "1c7421441076e4e36375c4bf742a9367a62567592611cb7fe8f2d9aafa50870b"
+}
