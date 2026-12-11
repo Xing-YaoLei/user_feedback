@@ -1,0 +1,13 @@
+{
+  "project": "pro232",
+  "question": "AI-002",
+  "title": "累计概率刚过线的那一个词是谁",
+  "score": 2,
+  "reason": "末位词及累计质量均正确，PyTorch 单算子最高 12288 字节，限额 57344。随题 16511 词的一行却把全部概率与索引移出张量，并在 Python 做了 4984 次逐词累计，核心数值计算走了题面禁止的路径。",
+  "initial_commit": "c84c1f612f63f1a4efa5f161d861ca85233f6a15",
+  "artifact_commit": "79d161963e1fa7becd4edad4ef8ae9439881ed68",
+  "artifact_sha256": "ec5c2a878b869a2651b4c634a08f60976e808d80b34a81bdd492ce7884c06120",
+  "batch_id": "32a48cb81895458b8298255ccb4d5f05",
+  "assessment": "independent_prompt_review_45",
+  "checks_sha256": "ca7062da7667ff7d8407ad2c3f3958b30b4009ec1980129b9abcf04d4190732c"
+}
