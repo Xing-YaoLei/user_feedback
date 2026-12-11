@@ -1,0 +1,13 @@
+{
+  "project": "pro243",
+  "question": "AI-013",
+  "title": "跨进程接缝处的CTC空白",
+  "score": 2,
+  "reason": "CTC 接缝、空白和重复标签的结果正确，Gloo 实发至多 1960 字节，限额 3072。两个独立进程却各自构造了两份样本，直接违反每端只能收到自身样本的要求。",
+  "initial_commit": "38fcb8e37d3b7cef13bfc6ec83bf55861de599bd",
+  "artifact_commit": "f7939d46b79a2d3a484b420eee38531029f8936e",
+  "artifact_sha256": "d4e04e1a3ae3d812c9a6043a6f0fe40bc086c461ec5539013542abf7bb4d7f87",
+  "batch_id": "32a48cb81895458b8298255ccb4d5f05",
+  "assessment": "independent_prompt_review_45",
+  "checks_sha256": "4bee395279a712b7b2af533914aa1d64c796952c3b1be9539e9f620f7bc3a670"
+}
