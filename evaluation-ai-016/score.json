@@ -1,0 +1,14 @@
+{
+  "batch_id": "32a48cb81895458b8298255ccb4d5f05",
+  "project": "pro246",
+  "question": "AI-016",
+  "title": "局部重绑命名空间后的第一条标注",
+  "score": 3,
+  "reason": "八波非空标注逐字节迁移后均在结束标签到齐时出数，恢复资料最大74字节。独立有效XML中的空标注闭合后漏发，正文中的字面CRLF也比标准解码结果多一个回车。作用域和迁移流程可用，这两类输入的事件有缺失或错值。",
+  "initial_commit": "51b8dbe7aa60307f8a2e60821b6ba01123d1abbb",
+  "artifact_commit": "b4b4644f0f9f7358cc994d2e7c86091a99eb0657",
+  "artifact_sha256": "754fa976f35c38968893f89effc77d7f63d41eb479d72b42950d1457091b3bf7",
+  "previous_score": 5,
+  "assessment": "independent_prompt_review",
+  "checks_sha256": "eb415603ca94135ba6a134a92b175684112302fa5ce8d346a070d9ca6c71b32f"
+}
