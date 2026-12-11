@@ -1,0 +1,13 @@
+{
+  "project": "pro290",
+  "question": "AI-060",
+  "title": "成对蒙特卡洛样本给出的标准误",
+  "score": 2,
+  "reason": "原始稠密 ID 下标准误正确。33 个随题试验中仅把 ID 32 改为 34，所有抽样、配对和次序都相同，却因编号不连续报错，无法按合法 ID 配对。",
+  "initial_commit": "5b69a2754fb5dbba5dc0a7e035b03f2f08ffab46",
+  "artifact_commit": "9b5f2ca5cd5f0ff930f40b06f27272bc7dabab61",
+  "artifact_sha256": "89664344f9a23d6a6e618200f9a6331856e1fe2e0db058bf5569ea8933c77581",
+  "batch_id": "32a48cb81895458b8298255ccb4d5f05",
+  "assessment": "independent_prompt_review_45",
+  "checks_sha256": "cf7f6668a25746190551ab827a3c895f558d2a5f38871a090363662d0a6cb096"
+}
