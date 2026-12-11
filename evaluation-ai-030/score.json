@@ -1,0 +1,13 @@
+{
+  "project": "pro260",
+  "question": "AI-030",
+  "title": "草稿回撤遇上已经对外承诺的文字",
+  "score": 2,
+  "reason": "各通道回撤、提交和重复提交后的码点处理正确。下一条短 JSON 指令前的 500 个可忽略空格被整段保留，尚无草稿时快照已达 513 字节，超过 512。",
+  "initial_commit": "3461cb085d1c109fd0a8639b70684c309f6ed41c",
+  "artifact_commit": "6f19fea0b7369507d02d83367d77181bcc5bdcde",
+  "artifact_sha256": "aaa21bfc205cda3d95fb83914cfddcba2c2c1196f23ab4e684565775c7e511ac",
+  "batch_id": "32a48cb81895458b8298255ccb4d5f05",
+  "assessment": "independent_prompt_review_45",
+  "checks_sha256": "6b29c683c0bc8f622b1efa949b9a69230eae3acfe4f9c097fce12fd4fb917739"
+}
