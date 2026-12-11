@@ -1,0 +1,233 @@
+{
+  "checks": [
+    {
+      "name": "pinned runtime versions present (Python 3.11 / NumPy 1.26.3 / SciPy 1.13.1)",
+      "ok": true,
+      "detail": "py=3.11 numpy=1.26.3 scipy=1.13.1"
+    },
+    {
+      "name": "public preview value from question.json is 0.013671875",
+      "ok": true,
+      "detail": "preview=0.013671875"
+    },
+    {
+      "name": "tier0 seed17 solution equals shipped preview exactly",
+      "ok": true,
+      "detail": "got=0.013671875 bits=0000000000008c3f"
+    },
+    {
+      "name": "tier0 seed17 bit-identical to S28.ref",
+      "ok": true,
+      "detail": "solution=0.013671875 ref=0.013671875"
+    },
+    {
+      "name": "shipped S28.py CLI tier0 seed17 prints the sample",
+      "ok": true,
+      "detail": "cli value=0.013671875"
+    },
+    {
+      "name": "target fixture is the 22-pair prompt case with 3 zero magnitudes",
+      "ok": true,
+      "detail": "n=22, zeros=3, observed=89, sum=147"
+    },
+    {
+      "name": "target exact qualifying count is 79568 (9946 nonzero subsets x 2^3)",
+      "ok": true,
+      "detail": "count=79568"
+    },
+    {
+      "name": "target probability equals the calibrated standard result",
+      "ok": true,
+      "detail": "got=0.018970489501953125"
+    },
+    {
+      "name": "target probability bit-identical to shipped S28.ref",
+      "ok": true,
+      "detail": "solution=0.018970489501953125 (00000000006d933f) ref=0.018970489501953125 (00000000006d933f)"
+    },
+    {
+      "name": "target count independently reproduced by meet-in-the-middle oracle",
+      "ok": true,
+      "detail": "mitm_count=79568, mitm_p=0.018970489501953125"
+    },
+    {
+      "name": "target count reproduced by independent NumPy doubling copy",
+      "ok": true,
+      "detail": "numpy_count=79568"
+    },
+    {
+      "name": "seed sweep seeds1..60 x tiers0/1 (120 cases) bit-identical to S28.ref",
+      "ok": true,
+      "detail": "mismatches=[]"
+    },
+    {
+      "name": "tier=2 replay cases bit-identical",
+      "ok": true,
+      "detail": "mismatches=[]"
+    },
+    {
+      "name": "hand case [0, 0, 1, 2] obs=2: two zero pairs x two extreme sign combos qualify at T=2",
+      "ok": true,
+      "detail": "dp_count=8, brute_count=8, p=0.5, expected_c=8, expected_p=0.5"
+    },
+    {
+      "name": "hand case [0, 3] obs=3: zero sign duplicates; both signs of 3 reach |sum|=3",
+      "ok": true,
+      "detail": "dp_count=4, brute_count=4, p=1.0, expected_c=4, expected_p=1.0"
+    },
+    {
+      "name": "hand case [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] obs=0: all-zero 22 pairs: all 2^22 sign vectors satisfy |0|>=0",
+      "ok": true,
+      "detail": "dp_count=4194304, brute_count=4194304, p=1.0, expected_c=4194304, expected_p=1.0"
+    },
+    {
+      "name": "hand case [0, 0, 0] obs=0: all-zero n=3",
+      "ok": true,
+      "detail": "dp_count=8, brute_count=8, p=1.0, expected_c=8, expected_p=1.0"
+    },
+    {
+      "name": "hand case [1, 2] obs=3: equality at observed total 3 is included",
+      "ok": true,
+      "detail": "dp_count=2, brute_count=2, p=0.5, expected_c=2, expected_p=0.5"
+    },
+    {
+      "name": "hand case [1, 2] obs=-3: negative observed uses absolute threshold",
+      "ok": true,
+      "detail": "dp_count=2, brute_count=2, p=0.5, expected_c=2, expected_p=0.5"
+    },
+    {
+      "name": "hand case [1, 2] obs=4: threshold above total magnitude -> no outcome",
+      "ok": true,
+      "detail": "dp_count=0, brute_count=0, p=0.0, expected_c=0, expected_p=0.0"
+    },
+    {
+      "name": "hand case [1, 1, 1] obs=3: all same magnitudes, observed=3 (all aligned)",
+      "ok": true,
+      "detail": "dp_count=2, brute_count=2, p=0.25, expected_c=2, expected_p=0.25"
+    },
+    {
+      "name": "hand case [] obs=0: empty input: single empty sign vector",
+      "ok": true,
+      "detail": "dp_count=1, brute_count=1, p=1.0, expected_c=1, expected_p=1.0"
+    },
+    {
+      "name": "zero multiplicity factor 2^z is present in the reported count",
+      "ok": true,
+      "detail": "c=8, nonzero_subset_count=2, z=2, naive_undercount_p=0.125 (correct p=0.5)"
+    },
+    {
+      "name": "240 random small cases (n<=10, zeros frequent) match exhaustive itertools oracle in count and float bits",
+      "ok": true,
+      "detail": "cases=240"
+    },
+    {
+      "name": "56 crafted n=22 cases match NumPy reference and MITM oracle",
+      "ok": true,
+      "detail": "failures=[]"
+    },
+    {
+      "name": "large-integer / sparse-DP cases match MITM and NumPy references",
+      "ok": true,
+      "detail": "cases=5, failures=[]"
+    },
+    {
+      "name": "22-pair median time <= baseline/5 (speedup >= 5x)",
+      "ok": true,
+      "detail": "baseline=4.3602 ms, solution=0.03879 ms, speedup=112.4x (need >= 5x)"
+    },
+    {
+      "name": "cross-process CLI medians also satisfy the 1/5 bound and agree",
+      "ok": true,
+      "detail": "S28=4.3296ms (0.018970489501953125), solution=0.03762ms (0.018970489501953125), x115.1"
+    }
+  ],
+  "timing": {
+    "in_process": {
+      "baseline_S28_ref_ms_median": 4.36025,
+      "baseline_repeats": 15,
+      "baseline_readings_ms": [
+        4.380125,
+        4.297125,
+        4.3445,
+        4.40775,
+        4.429167,
+        4.36025,
+        4.455125,
+        4.273292,
+        4.363792,
+        4.251041,
+        4.384542,
+        4.272709,
+        4.426083,
+        4.272833,
+        4.235291
+      ],
+      "solution_ms_median": 0.038792,
+      "solution_repeats": 201,
+      "solution_readings_ms_sample": [
+        0.044916,
+        0.036666,
+        0.037083,
+        0.037042,
+        0.036417,
+        0.036958,
+        0.037209,
+        0.037,
+        0.036583,
+        0.037,
+        0.037,
+        0.037,
+        0.03675,
+        0.038791,
+        0.038166,
+        0.03675,
+        0.036333,
+        0.0365,
+        0.036583,
+        0.038959,
+        0.04
+      ],
+      "speedup": 112.40075273252216,
+      "required_speedup": 5.0,
+      "rule": "solution_median_ms <= baseline_median_ms / 5"
+    },
+    "cli_cross_process": {
+      "S28_py_reference_ms": 4.329583,
+      "solution_py_ms": 0.037625,
+      "speedup": 115.07197342192693,
+      "S28_value": 0.018970489501953125,
+      "solution_value": 0.018970489501953125
+    }
+  },
+  "environment": {
+    "python": "3.11.16 (main, Aug 25 2026, 13:50:51) [Clang 22.1.3 ]",
+    "python_executable": "/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro291-350-20261212/runtime/bin/python",
+    "numpy": "1.26.3",
+    "scipy": "1.13.1",
+    "mpmath": "1.3.0",
+    "platform": "macOS-26.6.2-arm64-arm-64bit",
+    "machine": "arm64",
+    "thread_env": {
+      "OMP_NUM_THREADS": "1",
+      "OPENBLAS_NUM_THREADS": "1",
+      "MKL_NUM_THREADS": "1",
+      "NUMEXPR_NUM_THREADS": "1",
+      "VECLIB_MAXIMUM_THREADS": "1"
+    },
+    "cwd": "/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro291-350-20261212/runs/pro349/round-1/attempt-1/workspace",
+    "here": "/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro291-350-20261212/runs/pro349/round-1/attempt-1/workspace"
+  },
+  "resources": {
+    "ru_maxrss_self": 254279680,
+    "ru_maxrss_children": 252133376,
+    "note": "macOS ru_maxrss is in bytes; Linux is kilobytes",
+    "cpu_count_os": 10
+  },
+  "summary": {
+    "total": 28,
+    "passed": 28,
+    "failed": [],
+    "elapsed_seconds": 4.085407875,
+    "required_speedup": 5.0
+  }
+}

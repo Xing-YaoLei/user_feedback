@@ -1,0 +1,34 @@
+=== S28 run_tests (cwd=/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro291-350-20261212/runs/pro349/round-1/attempt-1/workspace) ===
+[INFO] environment={"python": "3.11.16 (main, Aug 25 2026, 13:50:51) [Clang 22.1.3 ]", "python_executable": "/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro291-350-20261212/runtime/bin/python", "numpy": "1.26.3", "scipy": "1.13.1", "mpmath": "1.3.0", "platform": "macOS-26.6.2-arm64-arm-64bit", "machine": "arm64", "thread_env": {"OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "NUMEXPR_NUM_THREADS": "1", "VECLIB_MAXIMUM_THREADS": "1"}, "cwd": "/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro291-350-20261212/runs/pro349/round-1/attempt-1/workspace", "here": "/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro291-350-20261212/runs/pro349/round-1/attempt-1/workspace"}
+[PASS] pinned runtime versions present (Python 3.11 / NumPy 1.26.3 / SciPy 1.13.1)  — py=3.11 numpy=1.26.3 scipy=1.13.1
+[PASS] public preview value from question.json is 0.013671875  — preview=0.013671875
+[PASS] tier0 seed17 solution equals shipped preview exactly  — got=0.013671875 bits=0000000000008c3f
+[PASS] tier0 seed17 bit-identical to S28.ref  — solution=0.013671875 ref=0.013671875
+[PASS] shipped S28.py CLI tier0 seed17 prints the sample  — cli value=0.013671875
+[PASS] target fixture is the 22-pair prompt case with 3 zero magnitudes  — n=22, zeros=3, observed=89, sum=147
+[PASS] target exact qualifying count is 79568 (9946 nonzero subsets x 2^3)  — count=79568
+[PASS] target probability equals the calibrated standard result  — got=0.018970489501953125
+[PASS] target probability bit-identical to shipped S28.ref  — solution=0.018970489501953125 (00000000006d933f) ref=0.018970489501953125 (00000000006d933f)
+[PASS] target count independently reproduced by meet-in-the-middle oracle  — mitm_count=79568, mitm_p=0.018970489501953125
+[PASS] target count reproduced by independent NumPy doubling copy  — numpy_count=79568
+[PASS] seed sweep seeds1..60 x tiers0/1 (120 cases) bit-identical to S28.ref  — mismatches=[]
+[PASS] tier=2 replay cases bit-identical  — mismatches=[]
+[PASS] hand case [0, 0, 1, 2] obs=2: two zero pairs x two extreme sign combos qualify at T=2  — dp_count=8, brute_count=8, p=0.5, expected_c=8, expected_p=0.5
+[PASS] hand case [0, 3] obs=3: zero sign duplicates; both signs of 3 reach |sum|=3  — dp_count=4, brute_count=4, p=1.0, expected_c=4, expected_p=1.0
+[PASS] hand case [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] obs=0: all-zero 22 pairs: all 2^22 sign vectors satisfy |0|>=0  — dp_count=4194304, brute_count=4194304, p=1.0, expected_c=4194304, expected_p=1.0
+[PASS] hand case [0, 0, 0] obs=0: all-zero n=3  — dp_count=8, brute_count=8, p=1.0, expected_c=8, expected_p=1.0
+[PASS] hand case [1, 2] obs=3: equality at observed total 3 is included  — dp_count=2, brute_count=2, p=0.5, expected_c=2, expected_p=0.5
+[PASS] hand case [1, 2] obs=-3: negative observed uses absolute threshold  — dp_count=2, brute_count=2, p=0.5, expected_c=2, expected_p=0.5
+[PASS] hand case [1, 2] obs=4: threshold above total magnitude -> no outcome  — dp_count=0, brute_count=0, p=0.0, expected_c=0, expected_p=0.0
+[PASS] hand case [1, 1, 1] obs=3: all same magnitudes, observed=3 (all aligned)  — dp_count=2, brute_count=2, p=0.25, expected_c=2, expected_p=0.25
+[PASS] hand case [] obs=0: empty input: single empty sign vector  — dp_count=1, brute_count=1, p=1.0, expected_c=1, expected_p=1.0
+[PASS] zero multiplicity factor 2^z is present in the reported count  — c=8, nonzero_subset_count=2, z=2, naive_undercount_p=0.125 (correct p=0.5)
+[PASS] 240 random small cases (n<=10, zeros frequent) match exhaustive itertools oracle in count and float bits  — cases=240
+[PASS] 56 crafted n=22 cases match NumPy reference and MITM oracle  — failures=[]
+[PASS] large-integer / sparse-DP cases match MITM and NumPy references  — cases=5, failures=[]
+[PASS] 22-pair median time <= baseline/5 (speedup >= 5x)  — baseline=4.3602 ms, solution=0.03879 ms, speedup=112.4x (need >= 5x)
+[PASS] cross-process CLI medians also satisfy the 1/5 bound and agree  — S28=4.3296ms (0.018970489501953125), solution=0.03762ms (0.018970489501953125), x115.1
+[INFO] maxrss self=254279680 children=252133376 (platform units); os.cpu_count=10
+
+28/28 checks passed in 4.1s
+ALL S28 CHECKS PASSED
