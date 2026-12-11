@@ -1,0 +1,334 @@
+{
+  "task": "AI-20261211-S02",
+  "title": "接近满置信的窄区间仍有概率",
+  "generated_at": "2026-12-12T02:14:20+0800",
+  "all_passed": true,
+  "environment": {
+    "python": "/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro291-350-20261212/runtime/bin/python",
+    "python_version": "3.11.16",
+    "platform": "macOS-26.6.2-arm64-arm-64bit",
+    "machine": "arm64",
+    "numpy": "1.26.3",
+    "scipy": "1.13.1",
+    "mpmath": "1.3.0",
+    "cpu_count": 10,
+    "thread_env": {
+      "OMP_NUM_THREADS": "1",
+      "OPENBLAS_NUM_THREADS": "1",
+      "MKL_NUM_THREADS": "1",
+      "NUMEXPR_NUM_THREADS": "1"
+    },
+    "perf_counter_resolution_ns": 41.66666666666667
+  },
+  "native_build": {
+    "status": "prebuilt",
+    "log_tail": []
+  },
+  "checks": [
+    {
+      "name": "public tier-0 sample matches question.json preview (2e-10 rel)",
+      "passed": true,
+      "detail": "n=12 worst_rel=1.688e-15"
+    },
+    {
+      "name": "bundled S02.py tier-0 CLI reproduces embedded preview",
+      "passed": true,
+      "detail": "worst_rel=0.000e+00"
+    },
+    {
+      "name": "tier-0 solver vs mpmath85 reference",
+      "passed": true,
+      "detail": "worst_rel=1.688e-15"
+    },
+    {
+      "name": "tier-1 seed17 96 items [auto] per-item rel<=2e-10",
+      "passed": true,
+      "detail": "worst_rel=2.602e-14 at #47 (ref=8.669681e-47, got=8.669681e-47); failures=0"
+    },
+    {
+      "name": "tier-1 seed17 96 items [numpy] per-item rel<=2e-10",
+      "passed": true,
+      "detail": "worst_rel=2.417e-14 at #33 (ref=1.584908e-46, got=1.584908e-46); failures=0"
+    },
+    {
+      "name": "tier-1 seed17 96 items [native] per-item rel<=2e-10",
+      "passed": true,
+      "detail": "worst_rel=2.602e-14 at #47 (ref=8.669681e-47, got=8.669681e-47); failures=0"
+    },
+    {
+      "name": "tier-1 extra seed 1 accuracy",
+      "passed": true,
+      "detail": "worst_rel=2.454e-14"
+    },
+    {
+      "name": "tier-1 extra seed 2 accuracy",
+      "passed": true,
+      "detail": "worst_rel=2.798e-14"
+    },
+    {
+      "name": "tier-1 extra seed 3 accuracy",
+      "passed": true,
+      "detail": "worst_rel=2.710e-14"
+    },
+    {
+      "name": "tier-1 extra seed 7 accuracy",
+      "passed": true,
+      "detail": "worst_rel=2.927e-14"
+    },
+    {
+      "name": "tier-1 extra seed 42 accuracy",
+      "passed": true,
+      "detail": "worst_rel=2.728e-14"
+    },
+    {
+      "name": "synthetic near-1 edge cases accuracy",
+      "passed": true,
+      "detail": "worst_rel=2.152e-14"
+    },
+    {
+      "name": "batch speed >= 30x bundled high-precision baseline (median ratio)",
+      "passed": true,
+      "detail": "ours=0.0112 ms  ref=3.0565 ms  ratio=273.7x  limit=0.1019 ms"
+    },
+    {
+      "name": "native backend speed >= 30x baseline",
+      "passed": true,
+      "detail": "native=0.0113 ms ratio=269.7x"
+    }
+  ],
+  "metrics": {
+    "accuracy": {
+      "tier0_seed17_vs_preview": {
+        "n": 12,
+        "worst_rel": 1.6877488357094306e-15,
+        "max_index": 10
+      },
+      "tier1_seed17": {
+        "auto": {
+          "n": 96,
+          "worst_rel": 2.601990840307287e-14,
+          "worst_index": 47,
+          "failures_above_tol": 0,
+          "worst_reference": 8.669680935380448e-47,
+          "worst_output": 8.669680935380223e-47
+        },
+        "numpy": {
+          "n": 96,
+          "worst_rel": 2.4172021654820915e-14,
+          "worst_index": 33,
+          "failures_above_tol": 0,
+          "worst_reference": 1.5849083023095814e-46,
+          "worst_output": 1.5849083023095431e-46
+        },
+        "native": {
+          "n": 96,
+          "worst_rel": 2.601990840307287e-14,
+          "worst_index": 47,
+          "failures_above_tol": 0,
+          "worst_reference": 8.669680935380448e-47,
+          "worst_output": 8.669680935380223e-47
+        }
+      },
+      "extra_seeds": {
+        "1": {
+          "n": 96,
+          "worst_rel": 2.4544794648967834e-14,
+          "failures": 0
+        },
+        "2": {
+          "n": 96,
+          "worst_rel": 2.7982353223665146e-14,
+          "failures": 0
+        },
+        "3": {
+          "n": 96,
+          "worst_rel": 2.709960984112696e-14,
+          "failures": 0
+        },
+        "7": {
+          "n": 96,
+          "worst_rel": 2.9273535016785274e-14,
+          "failures": 0
+        },
+        "42": {
+          "n": 96,
+          "worst_rel": 2.728268456121444e-14,
+          "failures": 0
+        }
+      },
+      "synthetic_edges": [
+        {
+          "case": [
+            1,
+            3,
+            0.99998,
+            0.999984
+          ],
+          "ref": 3.904000000011713e-15,
+          "got": 3.904000000011722e-15,
+          "rel": 2.2227125915484362e-15
+        },
+        {
+          "case": [
+            10,
+            15,
+            0.9997,
+            0.999718
+          ],
+          "ref": 1.131527503857873e-47,
+          "got": 1.1315275038578824e-47,
+          "rel": 8.378386565986096e-15
+        },
+        {
+          "case": [
+            10,
+            15,
+            0.99998,
+            0.999984
+          ],
+          "ref": 4.132981565731452e-65,
+          "got": 4.132981565731407e-65,
+          "rel": 1.0815175090524906e-14
+        },
+        {
+          "case": [
+            1,
+            15,
+            0.9997,
+            0.999718
+          ],
+          "ref": 8.676901741709557e-54,
+          "got": 8.676901741709697e-54,
+          "rel": 1.6164105777373327e-14
+        },
+        {
+          "case": [
+            6,
+            9,
+            0.999999,
+            0.99999901
+          ],
+          "ref": 1.7313760999301934e-52,
+          "got": 1.7313760999302034e-52,
+          "rel": 5.784333402349624e-15
+        },
+        {
+          "case": [
+            10,
+            3,
+            0.999,
+            0.9995
+          ],
+          "ref": 1.9111240691616146e-07,
+          "got": 1.9111240691616125e-07,
+          "rel": 1.1080297727947652e-15
+        },
+        {
+          "case": [
+            2,
+            12,
+            0.99,
+            0.991
+          ],
+          "ref": 9.238918415687046e-24,
+          "got": 9.238918415686973e-24,
+          "rel": 7.952056033057798e-15
+        },
+        {
+          "case": [
+            9,
+            14,
+            0.99995,
+            0.9999575
+          ],
+          "ref": 1.7504785676310883e-55,
+          "got": 1.750478567631126e-55,
+          "rel": 2.152075761710119e-14
+        }
+      ]
+    },
+    "timing_ms": {
+      "protocol": "perf_counter_ns, median of 25 after 3 warmups; inputs resident; timed call includes conversion + assembly",
+      "candidate_auto_median_ms": 0.011167,
+      "candidate_auto_min_ms": 0.00975,
+      "reference_mpmath85_median_ms": 3.0565,
+      "reference_mpmath85_min_ms": 2.876042,
+      "speedup_median_ratio": 273.7082475149996,
+      "required_speedup": 30.0,
+      "candidate_limit_ms_ref_over_30": 0.10188333333333334,
+      "candidate_auto_samples_ms": [
+        0.00975,
+        0.009875,
+        0.009917,
+        0.009917,
+        0.009958,
+        0.010041,
+        0.010208,
+        0.010208,
+        0.010333,
+        0.010875,
+        0.011,
+        0.011042,
+        0.011167,
+        0.011292,
+        0.011333,
+        0.011541,
+        0.011542,
+        0.011666,
+        0.011708,
+        0.011916,
+        0.0125,
+        0.012875,
+        0.013,
+        0.014,
+        0.577583
+      ],
+      "reference_samples_ms": [
+        2.876042,
+        2.928584,
+        2.93375,
+        2.989834,
+        2.995167,
+        2.999291,
+        3.014458,
+        3.040292,
+        3.041458,
+        3.042792,
+        3.043292,
+        3.054292,
+        3.0565,
+        3.060542,
+        3.06375,
+        3.078291,
+        3.086833,
+        3.090709,
+        3.106042,
+        3.110625,
+        3.122209,
+        3.135292,
+        3.139791,
+        3.142791,
+        3.143917
+      ],
+      "backend": "native",
+      "candidate_native_median_ms": 0.011333,
+      "candidate_native_min_ms": 0.011042,
+      "native_speedup": 269.6991087973176,
+      "candidate_numpy_median_ms": 0.047167,
+      "candidate_numpy_min_ms": 0.042458,
+      "numpy_speedup": 64.80166217906587,
+      "s02_cli_tier1_reference_ms_median21": 2.998208,
+      "s02_cli_tier1_values_match_seed17": true
+    },
+    "resources": {
+      "self_maxrss_raw": 90734592,
+      "self_maxrss_unit": "bytes",
+      "self_user_cpu_s": 0.321329,
+      "self_system_cpu_s": 0.06630699999999999,
+      "children_user_cpu_s": 0.49850999999999995,
+      "children_system_cpu_s": 0.069538,
+      "single_thread_env_forced": true,
+      "numpy_threading_note": "solver uses elementwise ufuncs on <=96x10 arrays and no BLAS calls; thread pools set to 1"
+    }
+  }
+}

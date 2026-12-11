@@ -1,0 +1,24 @@
+environment: {"python": "/Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro291-350-20261212/runtime/bin/python", "python_version": "3.11.16", "platform": "macOS-26.6.2-arm64-arm-64bit", "machine": "arm64", "numpy": "1.26.3", "scipy": "1.13.1", "mpmath": "1.3.0", "cpu_count": 10, "thread_env": {"OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "NUMEXPR_NUM_THREADS": "1"}, "perf_counter_resolution_ns": 41.66666666666667}
+native core already built: build/libbeta_interval.dylib
+solver auto backend -> native (native build: prebuilt)
+[PASS] public tier-0 sample matches question.json preview (2e-10 rel) -- n=12 worst_rel=1.688e-15
+[PASS] bundled S02.py tier-0 CLI reproduces embedded preview -- worst_rel=0.000e+00
+[PASS] tier-0 solver vs mpmath85 reference -- worst_rel=1.688e-15
+[PASS] tier-1 seed17 96 items [auto] per-item rel<=2e-10 -- worst_rel=2.602e-14 at #47 (ref=8.669681e-47, got=8.669681e-47); failures=0
+[PASS] tier-1 seed17 96 items [numpy] per-item rel<=2e-10 -- worst_rel=2.417e-14 at #33 (ref=1.584908e-46, got=1.584908e-46); failures=0
+[PASS] tier-1 seed17 96 items [native] per-item rel<=2e-10 -- worst_rel=2.602e-14 at #47 (ref=8.669681e-47, got=8.669681e-47); failures=0
+per-item comparison record: scratch/solver_tier1_seed17_comparison.json
+[PASS] tier-1 extra seed 1 accuracy -- worst_rel=2.454e-14
+[PASS] tier-1 extra seed 2 accuracy -- worst_rel=2.798e-14
+[PASS] tier-1 extra seed 3 accuracy -- worst_rel=2.710e-14
+[PASS] tier-1 extra seed 7 accuracy -- worst_rel=2.927e-14
+[PASS] tier-1 extra seed 42 accuracy -- worst_rel=2.728e-14
+[PASS] synthetic near-1 edge cases accuracy -- worst_rel=2.152e-14
+[PASS] batch speed >= 30x bundled high-precision baseline (median ratio) -- ours=0.0108 ms  ref=3.1253 ms  ratio=289.6x  limit=0.1042 ms
+[PASS] native backend speed >= 30x baseline -- native=0.0116 ms ratio=269.8x
+S02.py CLI tier1 --repeats 21 reference_ms=3.0272
+report written: /Users/yaoleyxing/Desktop/feedback-studio/outputs/ai-infra-pro291-350-20261212/runs/pro336/round-1/attempt-2/workspace/scratch/run_report.json
+========================================================================
+RUN_TESTS_OK: all acceptance conditions passed
+
+--- STDERR ---
