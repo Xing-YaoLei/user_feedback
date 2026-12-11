@@ -1,0 +1,13 @@
+{
+  "project": "pro257",
+  "question": "AI-027",
+  "title": "压缩成员的最后八个字节是否已经到达",
+  "score": 2,
+  "reason": "正常成员提交、坏 CRC 和 ISIZE 的终止行为正确。但标准 253 字节 gzip 成员在尾部仅缺一字节时，恢复资料已为 257 字节，超过 256。",
+  "initial_commit": "65b19bbb5defd0002697480553222467332e3102",
+  "artifact_commit": "12e0b3c9f0013456de181a66633253478e1dea50",
+  "artifact_sha256": "6e466324245041024f97967b4eaefeb47a26a38da8aa5270e561af5313ee54ad",
+  "batch_id": "32a48cb81895458b8298255ccb4d5f05",
+  "assessment": "independent_prompt_review_45",
+  "checks_sha256": "c248619327dbcdf683e9d99bfda8e6d3057c2038e7a76ea6720804cadab8c37e"
+}
