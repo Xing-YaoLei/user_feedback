@@ -1,0 +1,15 @@
+{
+  "batch_id": "9724289bb6874780bdcaee58418be4c6",
+  "project": "pro338",
+  "question": "AI-20261211-S06",
+  "title": "极少量命中的记录从报表里消失",
+  "score": 2,
+  "reason": "三个随题种子全部达标。将 0.999999 和 0.9999995 各取 575 个交替排列，四个结果均有限但全部超限，相对误差依次为 1.3924e-4、4.3135e-5、2.1291e-5 和 9.3312e-6。随题 65 位 Decimal 递推与独立 100 位两组二项分布卷积一致。另仅将种子 17 的 p[575] 设为 1-1e-12，数值正确，但 7 次单线程中位耗时 31.3030 ms，基准 7.5474 ms，比例 4.1475，逆序仍为 4.1968。",
+  "initial_commit": "149084af1bad01f700bdc9c9d6c578ca1b47b87a",
+  "artifact_commit": "31145695edc191deefe448c2906364d1e76cb3d3",
+  "artifact_sha256": "08a9600322a231a4b8f7a0fb8b2d9a81634a80295ef86be5ed4ba0b0a33c0fdd",
+  "assessment": "core_prompt_review",
+  "previous_score": 5,
+  "checks_sha256": "d506a34afaa246e913821c4c1f954480db9c2308265c54d9b0f15aea8f6c11a7",
+  "review_file": "core-review/results.json"
+}
