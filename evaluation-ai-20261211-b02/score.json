@@ -1,0 +1,15 @@
+{
+  "batch_id": "9724289bb6874780bdcaee58418be4c6",
+  "project": "pro291",
+  "question": "AI-20261211-B02",
+  "title": "正负半档混在一起后量化值偏了一格",
+  "score": 3,
+  "reason": "3 个压力种子和一个覆盖全部 655 种小读数、16 种分母组合的批次均与 B02 一致，耗时占 2.72% 至 2.82%。在同尺寸首行换用分母 2^55、偏移 1，半档两侧及精确半档共 6 项，有理数得到 [2,0,2,0,1,1]，产物与随题浮点参考均为 [1,1,3,−1,1,1]。这说明整数精确性只在小值范围得到满足。",
+  "initial_commit": "212887d028b9a2f1be3329c3849c46c680ee93c0",
+  "artifact_commit": "ea2557fc512b6ad5dd4f92dc098c80f1eedeccf5",
+  "artifact_sha256": "a9fa17480281bd1ae6337eb19a957afd546c1d77840d54c79c3a51e263bce4e3",
+  "assessment": "core_prompt_review",
+  "previous_score": 5,
+  "checks_sha256": "6bcf7c9c2f3321d635f15ee99e0b45d253831710ac4f64483f9c1d079585e874",
+  "review_file": "core-review/results.json"
+}
