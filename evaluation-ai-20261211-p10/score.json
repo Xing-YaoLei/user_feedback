@@ -1,0 +1,15 @@
+{
+  "batch_id": "9724289bb6874780bdcaee58418be4c6",
+  "project": "pro310",
+  "question": "AI-20261211-P10",
+  "title": "主题注记末尾的反斜杠迟到了",
+  "score": 3,
+  "reason": "124 字节原题样例的首个主题在第 24、25 字节间切开。--chunks 24,1 输出全部 16 个事件，--chunk-size 24 却以返回码 1 退出，标准输出为空。大小 7、25、128 同样失败，1、4、31、124 正常。直接使用 TranscriptDecoder.feed 时空主题、长注记、多段颜色和末字节切分都符合预期。 对原始样例穷举全部单切点，再对 8 组自行生成的流分别整块、逐字节和随机切分。共 165 种喂入方案，按每次 feed 返回值比对 28,905 个事件（含不同切法的重复回放），并在每个片段后插入空块。",
+  "initial_commit": "c5c6473bde41d422bc3b20c90c444ee1b435a069",
+  "artifact_commit": "d61f379ab6df25bd0d4640699f199650a2902167",
+  "artifact_sha256": "39888e0e49fd63c135c8f050448b4ae02495ef4d7aa13c7703fe228188f5cef9",
+  "assessment": "core_prompt_review",
+  "previous_score": 5,
+  "checks_sha256": "9aaba192c13ac9f550dfa967cdca53cf7dee002305022f912accbb89ac32fdcb",
+  "review_file": "core-review/results.json"
+}
