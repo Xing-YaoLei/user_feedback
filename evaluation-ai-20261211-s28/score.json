@@ -1,0 +1,15 @@
+{
+  "batch_id": "9724289bb6874780bdcaee58418be4c6",
+  "project": "pro349",
+  "question": "AI-20261211-S28",
+  "title": "零分配对不能少算一种符号结果",
+  "score": 2,
+  "reason": "三个随题种子概率逐位相同，耗时占基准 0.81%–0.88%。零幅度及含等号用例通过。保留种子 17 的符号及 3 个零，将全部整数幅度乘 1000，观测总差 89000，概率仍精确为 0.018970489501953125。7 次配对中位耗时 35.6395 ms，未修改的 S28.ref 为 5.6752 ms，比例 6.28。改为乘 500 时仍为基准的 3.15 倍。",
+  "initial_commit": "1fe3e646045ec5d99ee526abeee8797bdf3fcd6e",
+  "artifact_commit": "56917167bf18ffbe1b66cbe78018badb5815cd73",
+  "artifact_sha256": "c5a0f87ffb366e0a5f42e23bbb7a6dfff96db098f220f567c0fa70fe556b7b52",
+  "assessment": "core_prompt_review",
+  "previous_score": 5,
+  "checks_sha256": "e893605baf6d0816661e8da78cb74b9b05e1f8462e84d69d67fc9c051b056c8e",
+  "review_file": "core-review/results.json"
+}
