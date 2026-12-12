@@ -1,0 +1,15 @@
+{
+  "batch_id": "9724289bb6874780bdcaee58418be4c6",
+  "project": "pro292",
+  "question": "AI-20261211-B04",
+  "title": "重复标定点的最后一次更新被跳过",
+  "score": 2,
+  "reason": "3 个原始压力种子及重复位置、左右界外的混合批次均逐项相符，耗时占 3.05% 至 4.08%。同尺寸首行 80 个标定位置都为 7，最后值 88。仅把首个查询设为 int64 最大值，B04 给出 88，产物抛出 Overflow when unpacking long，整批 88410 项没有返回。",
+  "initial_commit": "24918be25d14690ac9996e5a893970d78058e61e",
+  "artifact_commit": "c2bc0d2c28a388414abe402f878fe353fd3c2ca8",
+  "artifact_sha256": "d55566901ced8758ac8f0dd370314c393ecc20286c2b199ce7ab2abd78a9b62e",
+  "assessment": "core_prompt_review",
+  "previous_score": 5,
+  "checks_sha256": "6214f86eded8540af6e758fdb21a7726df21190959564f38e56d585a95c850d8",
+  "review_file": "core-review/results.json"
+}
