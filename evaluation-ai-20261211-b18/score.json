@@ -1,0 +1,15 @@
+{
+  "batch_id": "9724289bb6874780bdcaee58418be4c6",
+  "project": "pro299",
+  "question": "AI-20261211-B18",
+  "title": "分配成整数槽后每条请求的总量不对",
+  "score": 2,
+  "reason": "3 个原始压力种子加一个重复权重、倒序 ID 和零权重混批均与 B18 一致，耗时占 1.99% 至 3.32%。一行 [1,2,3,4] 重复 35 次等比乘 10^15 后，分 100 槽有 70 项错误。另一例权重 [10^17,1,0,…]、120 槽，首项应为 120，实得 −64，行总量仅 75，140 项均错。",
+  "initial_commit": "da8176268b8c5bd60b8fbfe4796aa455d64be6c6",
+  "artifact_commit": "c4432167b4c10b2e217ff0954b8164416448a535",
+  "artifact_sha256": "b6cab3ecd11ce7ce5beda15b01281931a40c10d3cd3588b160bb89f42782e7e2",
+  "assessment": "core_prompt_review",
+  "previous_score": 5,
+  "checks_sha256": "0b142fac0df5117e3b46c1f1e470f68635a5a294004951dd0f2f84157e9a4122",
+  "review_file": "core-review/results.json"
+}
