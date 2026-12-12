@@ -1,0 +1,15 @@
+{
+  "batch_id": "9724289bb6874780bdcaee58418be4c6",
+  "project": "pro295",
+  "question": "AI-20261211-B10",
+  "title": "一帧无方向值让后续朝向集体翻转",
+  "score": 3,
+  "reason": "3 个压力种子和 1 个含零长、零帧和反向的混批均逐项匹配 B10，耗时占 0.26% 至 0.30%。首帧 [−1e−200,0,0,0]、第二帧全零、第三帧 [1,0,0,0]，按非零归一化及跨零保向应得首分量 [−1,0,−1]，产物及 B10 均给 [0,0,1]。将幅度改为 1e200 同样失败。附加核查见 signs.log，普通幅度近正交相邻帧的输出按有理数精确点积为 −5.55×10^−17，torch.dot 却为零，此舍入误差未单独扣分。",
+  "initial_commit": "71bd2846a3e2f70836f745f9320b9f93225577ae",
+  "artifact_commit": "7c97c9bf8ab26478b9fccaa2089848d816cd23f1",
+  "artifact_sha256": "c32daab296829467b37d0550f212376d984b69124b00899dadb0f342a7b04c86",
+  "assessment": "core_prompt_review",
+  "previous_score": 5,
+  "checks_sha256": "ddfd5cbfa708b98a075958e612b884e16c5f2e41efdf2a0c81c84f2062f1bac1",
+  "review_file": "core-review/results.json"
+}
