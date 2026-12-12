@@ -1,0 +1,11 @@
+{
+  "batch_id": "9724289bb6874780bdcaee58418be4c6",
+  "project": "pro293",
+  "question": "AI-20261211-B06",
+  "title": "一次重置前的增量混进了后半批",
+  "score": 2,
+  "reason": null,
+  "initial_commit": "a2d64751fbc9bfe5181a69f4cdbd46bb2f8f5658",
+  "artifact_commit": "aa6a06c348a6cf1e85531af0d1ed044266367ef7",
+  "artifact_sha256": "45a0f042ccf27ab813210b958066896a8cf2d2ae778d65d013a35400099f7050"
+}
