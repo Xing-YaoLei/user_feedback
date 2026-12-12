@@ -1,0 +1,15 @@
+{
+  "batch_id": "9724289bb6874780bdcaee58418be4c6",
+  "project": "pro331",
+  "question": "AI-20261211-N22",
+  "title": "超出间隔的上一条不能再延续趋势",
+  "score": 3,
+  "reason": "随题宽度 6100、15500 各测 seed 17、48391，四批结果逐项一致，耗时为参考的 0.14% 至 0.38%。另测上万点平台、降序后带长平台、每 2000 个相等读数后递增，逐点通过且中位数比最高 4.16%。原测试 check_cross_check 默认参数复跑得到 full_54000_cases=15，实际 11 组是 70 项，只有两种大窗口各 2 组是 54000 项。算法达到实测要求，存在范围明确的验证覆盖误报。",
+  "initial_commit": "38db9c2173337b8ad8591e27a4ba904c73146519",
+  "artifact_commit": "2d2ee346e999810e34a32e4d1ffe9588c584001d",
+  "artifact_sha256": "896af642d5e96d2a31ce1bf0df3c3939ef843f5f5618c5a346bc74f34546efe9",
+  "assessment": "core_prompt_review",
+  "previous_score": 5,
+  "checks_sha256": "4b80d440d500f03135d3807e2eda1b1f66606eac6aaa973fe27676d0a46419bf",
+  "review_file": "core-review/results.json"
+}
