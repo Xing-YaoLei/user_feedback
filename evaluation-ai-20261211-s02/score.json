@@ -1,0 +1,15 @@
+{
+  "batch_id": "9724289bb6874780bdcaee58418be4c6",
+  "project": "pro336",
+  "question": "AI-20261211-S02",
+  "title": "接近满置信的窄区间仍有概率",
+  "score": 2,
+  "reason": "三个随题种子 17、20261212、927 的 288 项精度均达标，耗时占基准 0.47%–0.56%。保留种子 17 的 96 组整数形状和左端点，仅将右端点移到指向 1 的下一个可表示数。C++ 与 NumPy 各有 96 项超限。第 89 项（从 0 起）Beta(1,11) 区间 [0.9997014461417314,0.9997014461417315] 应得 6.871155786584458e-51，实得 6.870172327287373e-51，相对误差 1.4313e-4。随题 85 位基准与 140 位反射积分的 96 项在转为 float 后一致。宽度约 1e-12、1e-11 时仍分别有 93、67 项超限。",
+  "initial_commit": "bc1558b2b6176af9169829a68c180c725f8ca73f",
+  "artifact_commit": "3ab369a04acc4a717d325eccbb4cf1c422bfd2ec",
+  "artifact_sha256": "1145938cb8d028baea904927a950e934b66a232784b75a959d5b0fffecef51c1",
+  "assessment": "core_prompt_review",
+  "previous_score": 5,
+  "checks_sha256": "fcf229589bf8f7b66f6982d0a6b9b6e8dae1be21c83faf0ea3ac1f45ec4c7ba0",
+  "review_file": "core-review/results.json"
+}
