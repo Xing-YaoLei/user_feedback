@@ -1,0 +1,15 @@
+{
+  "batch_id": "9724289bb6874780bdcaee58418be4c6",
+  "project": "pro327",
+  "question": "AI-20261211-N14",
+  "title": "采样窗一过屏障就不再完整",
+  "score": 2,
+  "reason": "随题两个压力变体各测 seed 17、48391，四批全部逐值一致，耗时占参考的 0.26% 至 0.50%。另构造 12 万点混合输入，每 2048 点一屏障，首段只有第一项是 4，后续段分别用三类均匀随机、循环或每三项洗牌。三批逐项正确，但同一进程内交替运行 101 次，耗时中位数比分别为 11.75%、16.80%、13.86%，均超过 6.67%。独立进程分别运行 3 组，每组 21 次的计时也均超限。该问题限于实测混合分布，随题原生成器没有失败。",
+  "initial_commit": "e681d2482a970ac5ffb7f4553ce05aef61099060",
+  "artifact_commit": "0b03f92b7f391e19eb48e802fdc357a3aea8a673",
+  "artifact_sha256": "8788bf0c15e37cfd02014aca9d242e467ebc6846e4f9589063c4e0e2ab2f5a76",
+  "assessment": "core_prompt_review",
+  "previous_score": 5,
+  "checks_sha256": "c7664124936e9e711c8436fa4a83a5742efe0d83582c27bd295c696541c72002",
+  "review_file": "core-review/results.json"
+}
