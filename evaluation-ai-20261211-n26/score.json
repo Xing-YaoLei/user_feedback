@@ -1,0 +1,15 @@
+{
+  "batch_id": "9724289bb6874780bdcaee58418be4c6",
+  "project": "pro333",
+  "question": "AI-20261211-N26",
+  "title": "热门标签的三方共现算了两遍",
+  "score": 2,
+  "reason": "随题两个变体各测 seed 17、48391，四批完全正确，耗时比 2.90% 至 6.08%。另测 5 张 2200 点热冷偏斜图，热标签互连且连至所有低度标签，低度标签彼此不连。每次逐点相等，单线程同进程交错运行 101 次，热标签为首两点、末两点、末四点、分散三点、末 22 点的中位耗时比分别为 28.27%、109.12%、111.81%、37.00%、106.70%。两热标签时每个热标签计 2198，其他点各计 1。独立进程分别 3 组，每组 31 次测量也均超限。",
+  "initial_commit": "e77ca0b8bfae0a7be180a9d5a728356ffb362d16",
+  "artifact_commit": "41a27f58c27be54ead7e5465a80e81928862cc5c",
+  "artifact_sha256": "27c6a3cfbf4617218d11d37bfbcd97c4fc895b4688f6715fa5fe4cc560163212",
+  "assessment": "core_prompt_review",
+  "previous_score": 5,
+  "checks_sha256": "b0ffafa2c9e820d70e78ca082f1c59178597e386fe01dfd6c97cdccdb0892989",
+  "review_file": "core-review/results.json"
+}
