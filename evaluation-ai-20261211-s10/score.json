@@ -1,0 +1,15 @@
+{
+  "batch_id": "9724289bb6874780bdcaee58418be4c6",
+  "project": "pro340",
+  "question": "AI-20261211-S10",
+  "title": "删掉一个同分样本仍须对回原编号",
+  "score": 2,
+  "reason": "三个随题种子的 10800 项全部与基准相同，耗时占基准 0.26%–0.33%。题面未把偏移限制在样例的 2^50。独立用整数频数按次序找两个中点，以两倍中位值精确核算。将 2^53 与 2^53+1 各取 1800 个交替排列，1800 个位置有误。再取 15 个 2^52 和 16 个 2^52+1，剩余 30 个时有 16 个位置丢失半单位。随题 NumPy 基准同样存在浮点限制，因此使用精确中点判定。",
+  "initial_commit": "488c87d8de1c6d65858acd0892b6fd38a11adb4f",
+  "artifact_commit": "d3f049f8b39f6b0bda6b9d645bba8b9d50f03427",
+  "artifact_sha256": "15fe5d7715cdfb43f8f1bc9329f82572a0e601510d08cc7c2461eea1c62d9c24",
+  "assessment": "core_prompt_review",
+  "previous_score": 5,
+  "checks_sha256": "78baabe2abcffa12fbcbfcda87f16c592ab37a65264fedc65bde43c614654f5f",
+  "review_file": "core-review/results.json"
+}
